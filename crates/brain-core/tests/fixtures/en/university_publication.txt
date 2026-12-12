@@ -1,0 +1,35 @@
+Energy Conservation in Discretised Pendulum Simulations
+
+Institute of Applied Mechanics, Example University
+Technical Report 2026/04
+
+Abstract
+
+We examine how well numerical schemes preserve the total energy of a
+mathematical pendulum. The explicit Euler method adds energy at every
+step, whereas the Verlet method only oscillates by a small amount around
+the initial value without drifting systematically.
+
+1 Introduction
+
+A mathematical pendulum of length l = 1.00 m and mass m = 0.50 kg is
+released in a gravitational field with g = 9.81 m/s². The equation of
+motion has no closed-form solution once the deflection angle becomes
+large, so it is integrated step by step.
+
+The step size is 0.01 s and the simulation covers 1,000 steps. The
+measure is the relative deviation of the total energy from its initial
+value. The ve-
+locity of the pendulum bob is derived from the last two positions and
+not from a separate state variable.
+
+2 Result
+
+After 1,000 steps the energy of the Euler method deviates by about
+4.2 percent from the initial value. For the Verlet method the deviation
+stays below 0.01 percent. We ﬁnd no indication that the choice of step
+size within the range studied changes the sign of the deviation.
+
+Energy con-
+servation is therefore a property of the method and not of the
+pendulum, which is modelled without losses in every case.

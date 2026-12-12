@@ -1,0 +1,35 @@
+Energieerhaltung in diskretisierten Pendelsimulationen
+
+Institut für Angewandte Mechanik, Beispieluniversität
+Technischer Bericht 2026/04
+
+Zusammenfassung
+
+Wir untersuchen, wie gut numerische Verfahren die Gesamtenergie eines
+mathematischen Pendels erhalten. Das explizite Euler-Verfahren erhöht die
+Energie in jedem Schritt; das Verlet-Verfahren schwankt dagegen nur um
+einen kleinen Betrag um den Anfangswert, ohne systematisch zu driften.
+
+1 Einleitung
+
+Ein mathematisches Pendel mit der Länge l = 1,00 m und der Masse
+m = 0,50 kg wird im Schwerefeld mit g = 9,81 m/s² ausgelenkt. Die
+Bewegungsgleichung ist nicht in geschlossener Form lösbar, sobald der
+Auslenkwinkel groß wird; deshalb wird sie schrittweise integriert.
+
+Die Schrittweite beträgt 0,01 s, die Simulation umfasst 1.000 Schritte.
+Als Maß dient die relative Abweichung der Gesamtenergie vom Startwert.
+Die Ge-
+schwindigkeit der Pendelmasse wird dabei aus den letzten beiden Orten
+bestimmt und nicht aus einer eigenen Zustandsvariablen.
+
+2 Ergebnis
+
+Nach 1.000 Schritten weicht die Energie beim Euler-Verfahren um etwa
+4,2 Prozent vom Startwert ab. Beim Verlet-Verfahren liegt die Abweichung
+unter 0,01 Prozent. Wir ﬁnden keinen Hinweis darauf, dass die Wahl der
+Schrittweite im untersuchten Bereich das Vorzeichen der Abweichung ändert.
+
+Die Ener-
+gieerhaltung ist damit eine Eigenschaft des Verfahrens und nicht des
+Pendels, das in jedem Fall verlustfrei modelliert wird.

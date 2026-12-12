@@ -1,0 +1,371 @@
+# Test support: source texts in German and English and quotes taken (or deliberately not taken)
+# from them. All texts are original and fictional.
+#
+# kind: university_publication, reference_work, tabloid, text_file, repository_file.
+# expect:
+#   exact           the quote is a verbatim part of the source file
+#   normalised      not verbatim, but identical after Unicode (NFKC), whitespace and line-break
+#                   hyphenation normalisation
+#   not_found       the language is right, but the quote is not in the source even after
+#                   normalisation (for example one word changed)
+#   wrong_language  the quote is in another language than the source
+
+[[source]]
+path = "de/university_publication.txt"
+language = "de"
+kind = "university_publication"
+
+[[source]]
+path = "en/university_publication.txt"
+language = "en"
+kind = "university_publication"
+
+[[source]]
+path = "de/reference_work.html"
+language = "de"
+kind = "reference_work"
+
+[[source]]
+path = "en/reference_work.html"
+language = "en"
+kind = "reference_work"
+
+[[source]]
+path = "de/tabloid_article.txt"
+language = "de"
+kind = "tabloid"
+
+[[source]]
+path = "en/tabloid_article.txt"
+language = "en"
+kind = "tabloid"
+
+[[source]]
+path = "de/plain_text.txt"
+language = "de"
+kind = "text_file"
+
+[[source]]
+path = "en/plain_text.txt"
+language = "en"
+kind = "text_file"
+
+[[source]]
+path = "repo_tree/docs/LIESMICH.md"
+language = "de"
+kind = "repository_file"
+
+[[source]]
+path = "repo_tree/README.md"
+language = "en"
+kind = "repository_file"
+
+[[source]]
+path = "repo_tree/src/pendulum.js"
+language = "en"
+kind = "repository_file"
+
+[[source]]
+path = "repo_tree/docs/CHANGELOG.md"
+language = "en"
+kind = "repository_file"
+
+# ---------------------------------------------------------------- German publication
+
+[[quote]]
+id = "de-univ-exact"
+source = "de/university_publication.txt"
+language = "de"
+expect = "exact"
+variant = "verbatim"
+text = "Die Schrittweite beträgt 0,01 s, die Simulation umfasst 1.000 Schritte."
+
+[[quote]]
+id = "de-univ-one-word-changed"
+source = "de/university_publication.txt"
+language = "de"
+expect = "not_found"
+variant = "one_word_changed"
+text = "Die Schrittweite beträgt 0,01 s, die Simulation umfasst 1.000 Läufe."
+
+[[quote]]
+id = "de-univ-negation-dropped"
+source = "de/university_publication.txt"
+language = "de"
+expect = "not_found"
+variant = "negation_dropped"
+text = "Bewegungsgleichung ist in geschlossener Form lösbar, sobald der"
+
+[[quote]]
+id = "de-univ-negation-kept"
+source = "de/university_publication.txt"
+language = "de"
+expect = "exact"
+variant = "verbatim"
+text = "Bewegungsgleichung ist nicht in geschlossener Form lösbar, sobald der"
+
+[[quote]]
+id = "de-univ-whitespace"
+source = "de/university_publication.txt"
+language = "de"
+expect = "normalised"
+variant = "line_break_as_space"
+text = "Das explizite Euler-Verfahren erhöht die Energie in jedem Schritt"
+
+[[quote]]
+id = "de-univ-no-break-space"
+source = "de/university_publication.txt"
+language = "de"
+expect = "normalised"
+variant = "no_break_space"
+text = "g = 9,81\u00a0m/s²"
+
+[[quote]]
+id = "de-univ-hyphenation"
+source = "de/university_publication.txt"
+language = "de"
+expect = "normalised"
+variant = "line_break_hyphenation"
+text = "Die Geschwindigkeit der Pendelmasse wird dabei aus den letzten beiden Orten bestimmt"
+
+[[quote]]
+id = "de-univ-hyphenation-compound"
+source = "de/university_publication.txt"
+language = "de"
+expect = "normalised"
+variant = "line_break_hyphenation"
+text = "Die Energieerhaltung ist damit eine Eigenschaft des Verfahrens und nicht des"
+
+[[quote]]
+id = "de-univ-ligature"
+source = "de/university_publication.txt"
+language = "de"
+expect = "normalised"
+variant = "ligature"
+text = "Wir finden keinen Hinweis darauf, dass die Wahl der"
+
+[[quote]]
+id = "de-univ-wrong-language"
+source = "de/university_publication.txt"
+language = "en"
+expect = "wrong_language"
+variant = "translation"
+text = "The step size is 0.01 s and the simulation covers 1,000 steps."
+
+# ---------------------------------------------------------------- English publication
+
+[[quote]]
+id = "en-univ-exact"
+source = "en/university_publication.txt"
+language = "en"
+expect = "exact"
+variant = "verbatim"
+text = "The step size is 0.01 s and the simulation covers 1,000 steps."
+
+[[quote]]
+id = "en-univ-one-word-changed"
+source = "en/university_publication.txt"
+language = "en"
+expect = "not_found"
+variant = "one_word_changed"
+text = "The step size is 0.01 s and the simulation covers 1,000 runs."
+
+[[quote]]
+id = "en-univ-negation-dropped"
+source = "en/university_publication.txt"
+language = "en"
+expect = "not_found"
+variant = "negation_dropped"
+text = "motion has a closed-form solution once the deflection angle becomes"
+
+[[quote]]
+id = "en-univ-negation-kept"
+source = "en/university_publication.txt"
+language = "en"
+expect = "exact"
+variant = "verbatim"
+text = "motion has no closed-form solution once the deflection angle becomes"
+
+[[quote]]
+id = "en-univ-whitespace"
+source = "en/university_publication.txt"
+language = "en"
+expect = "normalised"
+variant = "line_break_as_space"
+text = "The explicit Euler method adds energy at every step"
+
+[[quote]]
+id = "en-univ-no-break-space"
+source = "en/university_publication.txt"
+language = "en"
+expect = "normalised"
+variant = "no_break_space"
+text = "g = 9.81\u00a0m/s²"
+
+[[quote]]
+id = "en-univ-hyphenation"
+source = "en/university_publication.txt"
+language = "en"
+expect = "normalised"
+variant = "line_break_hyphenation"
+text = "The velocity of the pendulum bob is derived from the last two positions"
+
+[[quote]]
+id = "en-univ-hyphenation-compound"
+source = "en/university_publication.txt"
+language = "en"
+expect = "normalised"
+variant = "line_break_hyphenation"
+text = "Energy conservation is therefore a property of the method and not of the"
+
+[[quote]]
+id = "en-univ-ligature"
+source = "en/university_publication.txt"
+language = "en"
+expect = "normalised"
+variant = "ligature"
+text = "We find no indication that the choice of step"
+
+[[quote]]
+id = "en-univ-wrong-language"
+source = "en/university_publication.txt"
+language = "de"
+expect = "wrong_language"
+variant = "translation"
+text = "Die Schrittweite beträgt 0,01 s, die Simulation umfasst 1.000 Schritte."
+
+# ---------------------------------------------------------------- Reference work
+
+[[quote]]
+id = "de-reference-exact"
+source = "de/reference_work.html"
+language = "de"
+expect = "exact"
+variant = "verbatim"
+text = "Für kleine Auslenkungen gilt T = 2π √(l/g)."
+
+[[quote]]
+id = "de-reference-one-word-changed"
+source = "de/reference_work.html"
+language = "de"
+expect = "not_found"
+variant = "one_word_changed"
+text = "Für große Auslenkungen gilt T = 2π √(l/g)."
+
+[[quote]]
+id = "en-reference-exact"
+source = "en/reference_work.html"
+language = "en"
+expect = "exact"
+variant = "verbatim"
+text = "For small deflections T = 2π √(l/g) holds."
+
+[[quote]]
+id = "en-reference-one-word-changed"
+source = "en/reference_work.html"
+language = "en"
+expect = "not_found"
+variant = "one_word_changed"
+text = "For large deflections T = 2π √(l/g) holds."
+
+# ---------------------------------------------------------------- Tabloid
+
+[[quote]]
+id = "de-tabloid-exact"
+source = "de/tabloid_article.txt"
+language = "de"
+expect = "exact"
+variant = "verbatim"
+text = "Hobby-Erfinder behauptet, eine Maschine gebaut zu haben, die angeblich"
+
+[[quote]]
+id = "de-tabloid-whitespace"
+source = "de/tabloid_article.txt"
+language = "de"
+expect = "normalised"
+variant = "line_break_as_space"
+text = "Ein Beweis liegt bislang nicht vor, und unabhängige Messungen gibt es keine."
+
+[[quote]]
+id = "en-tabloid-exact"
+source = "en/tabloid_article.txt"
+language = "en"
+expect = "exact"
+variant = "verbatim"
+text = "It allegedly happened in a garage on the edge of town: a"
+
+[[quote]]
+id = "en-tabloid-whitespace"
+source = "en/tabloid_article.txt"
+language = "en"
+expect = "normalised"
+variant = "line_break_as_space"
+text = "There is no proof so far, and no independent measurements exist."
+
+# ---------------------------------------------------------------- Text files
+
+[[quote]]
+id = "de-text-exact"
+source = "de/plain_text.txt"
+language = "de"
+expect = "exact"
+variant = "verbatim"
+text = "Mittelwert: 40,37 s, daraus folgt eine Schwingungsdauer von 2,02 s."
+
+[[quote]]
+id = "de-text-one-word-changed"
+source = "de/plain_text.txt"
+language = "de"
+expect = "not_found"
+variant = "one_word_changed"
+text = "Mittelwert: 40,37 s, daraus folgt eine Schwingungsdauer von 2,20 s."
+
+[[quote]]
+id = "en-text-exact"
+source = "en/plain_text.txt"
+language = "en"
+expect = "exact"
+variant = "verbatim"
+text = "Mean: 40.37 s, which gives a period of 2.02 s."
+
+[[quote]]
+id = "en-text-one-word-changed"
+source = "en/plain_text.txt"
+language = "en"
+expect = "not_found"
+variant = "one_word_changed"
+text = "Mean: 40.37 s, which gives a frequency of 2.02 s."
+
+# ---------------------------------------------------------------- Repository tree
+
+[[quote]]
+id = "de-repo-exact"
+source = "repo_tree/docs/LIESMICH.md"
+language = "de"
+expect = "exact"
+variant = "verbatim"
+text = "Der Verlet-Integrator hält den Energiefehler beschränkt."
+
+[[quote]]
+id = "en-repo-exact"
+source = "repo_tree/README.md"
+language = "en"
+expect = "exact"
+variant = "verbatim"
+text = "The Verlet integrator keeps the energy error bounded."
+
+[[quote]]
+id = "en-repo-code-comment-exact"
+source = "repo_tree/src/pendulum.js"
+language = "en"
+expect = "exact"
+variant = "verbatim"
+text = "// One velocity-Verlet step. Returns a new state; the argument is not modified."
+
+[[quote]]
+id = "en-repo-one-word-changed"
+source = "repo_tree/src/pendulum.js"
+language = "en"
+expect = "not_found"
+variant = "one_word_changed"
+text = "// One velocity-Verlet step. Returns a new state; the argument is modified."
