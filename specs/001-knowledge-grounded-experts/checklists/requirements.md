@@ -34,3 +34,5 @@
 - "JavaScript", "physics" and "mathematics" name the domains of the experts the user asked for; they are scope, not an implementation choice.
 - The language model is named only as an assumed external dependency; its selection is deferred to planning.
 - Open decisions with defaults recorded in Assumptions: permitted sources are opt-in and empty by default, conflicts are decided by the user, confidence uses a coarse scale.
+- Revision 2: the knowledge base was reframed as a curated wiki (provenance, archived source versions, credibility, intake contradiction check, user-decided disagreements); user stories and requirements were renumbered accordingly.
+- Seeded-contradiction detection is set to 90% rather than 100% because semantic contradiction checks are not perfectly reliable; unsure cases are raised as possible disagreements (FR-019).
