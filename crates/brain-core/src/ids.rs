@@ -1,0 +1,256 @@
+//! Stable, portable identifiers (research R4, FR-082).
+//!
+//! Random UUIDs identify what a wiki creates itself. A source version, a quote and a model
+//! identity get UUIDs *derived* from their content, so the same inputs always give the same id.
+//! `source_id` is random per wiki; ids derived from it are therefore local to a wiki. Matching
+//! across wikis goes through [`CrossWikiKey`] (archive hash, normalised locator, normalised
+//! span) and never through these ids.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use crate::error::ValidationError;
+
+#[cfg(test)]
+#[path = "ids_tests.rs"]
+mod ids_tests;
+
+/// A fresh random id for content the wiki creates itself.
+pub fn new_id() -> Uuid {
+    Uuid::new_v4()
+}
+
+/// UUIDv5 over length-prefixed parts, in a namespace that belongs to `kind` alone.
+pub(crate) fn derive_id(kind: &str, parts: &[&[u8]]) -> Uuid {
+    let namespace = Uuid::new_v5(
+        &Uuid::NAMESPACE_URL,
+        format!("haex-brain:{kind}").as_bytes(),
+    );
+    let mut name = Vec::new();
+    for part in parts {
+        name.extend_from_slice(&(part.len() as u64).to_be_bytes());
+        name.extend_from_slice(part);
+    }
+    Uuid::new_v5(&namespace, &name)
+}
+
+macro_rules! uuid_newtype {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(Uuid);
+
+        impl $name {
+            pub fn from_uuid(uuid: Uuid) -> Self {
+                Self(uuid)
+            }
+
+            pub fn as_uuid(&self) -> Uuid {
+                self.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.fmt(f)
+            }
+        }
+    };
+}
+
+uuid_newtype!(
+    /// Random id of a source; local to one wiki.
+    SourceId
+);
+uuid_newtype!(
+    /// Derived from a source id and the hash of the archived bytes; local to one wiki.
+    SourceVersionId
+);
+uuid_newtype!(
+    /// Derived from a source-version id and a normalised span; local to one wiki.
+    QuoteId
+);
+uuid_newtype!(
+    /// Derived from every field of a model identity.
+    ModelIdentityId
+);
+
+impl SourceId {
+    pub fn new_random() -> Self {
+        Self(new_id())
+    }
+}
+
+impl SourceVersionId {
+    /// The same source and the same archived bytes always give the same version id; the same
+    /// bytes under another source give another one (identical bytes from different sources stay
+    /// distinct versions while sharing blob storage).
+    pub fn derive(source: &SourceId, archive_hash: &ArchiveHash) -> Self {
+        Self(derive_id(
+            "source-version",
+            &[source.0.as_bytes(), archive_hash.as_str().as_bytes()],
+        ))
+    }
+}
+
+impl QuoteId {
+    pub fn derive(version: &SourceVersionId, span: &NormalizedSpan) -> Self {
+        Self(derive_id(
+            "quote",
+            &[
+                version.0.as_bytes(),
+                &span.start().to_be_bytes(),
+                &span.end().to_be_bytes(),
+            ],
+        ))
+    }
+}
+
+/// Lowercase hex sha256 of stored bytes. The hash alone identifies a blob.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct BlobId(String);
+
+/// The hash of the archived bytes of a source version.
+pub type ArchiveHash = BlobId;
+
+impl BlobId {
+    pub fn of(bytes: &[u8]) -> Self {
+        let digest = Sha256::digest(bytes);
+        Self(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+    }
+
+    pub fn parse(hex: &str) -> Result<Self, ValidationError> {
+        let valid = hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        if valid {
+            Ok(Self(hex.to_owned()))
+        } else {
+            Err(ValidationError::InvalidValue {
+                field: "sha256",
+                reason: "expected 64 lowercase hex digits".into(),
+            })
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for BlobId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// A non-empty span `start..end` in the normalised extracted text of a source version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct NormalizedSpan {
+    start: u64,
+    end: u64,
+}
+
+impl NormalizedSpan {
+    pub fn new(start: u64, end: u64) -> Result<Self, ValidationError> {
+        if end > start {
+            Ok(Self { start, end })
+        } else {
+            Err(ValidationError::InvalidValue {
+                field: "span",
+                reason: format!("end {end} must be greater than start {start}"),
+            })
+        }
+    }
+
+    pub fn start(&self) -> u64 {
+        self.start
+    }
+
+    pub fn end(&self) -> u64 {
+        self.end
+    }
+}
+
+/// The id of an entity and the id it has in the package it came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntityIds {
+    id: Uuid,
+    origin_id: Uuid,
+}
+
+impl EntityIds {
+    /// Own content: `origin_id` equals `id`.
+    pub fn own(id: Uuid) -> Self {
+        Self { id, origin_id: id }
+    }
+
+    /// Imported content keeps the id it had in its package, so a re-import is idempotent.
+    pub fn imported(id: Uuid, origin_id: Uuid) -> Self {
+        Self { id, origin_id }
+    }
+
+    pub fn id(&self) -> Uuid {
+        self.id
+    }
+
+    pub fn origin_id(&self) -> Uuid {
+        self.origin_id
+    }
+}
+
+/// Folds spelling variants of a source locator: scheme and host in lowercase, default port,
+/// fragment and trailing slashes removed. Anything that is not a URL is only trimmed and loses
+/// trailing slashes.
+pub fn normalize_locator(locator: &str) -> String {
+    let locator = locator.trim();
+    let Some((scheme, rest)) = locator.split_once("://") else {
+        return locator.trim_end_matches('/').to_owned();
+    };
+    let scheme = scheme.to_ascii_lowercase();
+    let rest = rest.split('#').next().unwrap_or_default();
+    let (authority, tail) = match rest.find(['/', '?']) {
+        Some(index) => rest.split_at(index),
+        None => (rest, ""),
+    };
+    let mut authority = authority.to_ascii_lowercase();
+    let default_port = match scheme.as_str() {
+        "http" => ":80",
+        "https" => ":443",
+        _ => "",
+    };
+    if !default_port.is_empty() && authority.ends_with(default_port) {
+        authority.truncate(authority.len() - default_port.len());
+    }
+    let tail = match tail.split_once('?') {
+        Some((path, query)) => format!("{}?{query}", path.trim_end_matches('/')),
+        None => tail.trim_end_matches('/').to_owned(),
+    };
+    format!("{scheme}://{authority}{tail}")
+}
+
+/// What two wikis compare to decide that they hold the same quoted passage: the hash of the
+/// archived bytes, the normalised source locator and the normalised span. Local ids take no part.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CrossWikiKey {
+    archive_hash: ArchiveHash,
+    locator: String,
+    span: NormalizedSpan,
+}
+
+impl CrossWikiKey {
+    pub fn new(archive_hash: ArchiveHash, locator: &str, span: NormalizedSpan) -> Self {
+        Self {
+            archive_hash,
+            locator: normalize_locator(locator),
+            span,
+        }
+    }
+
+    pub fn matches(&self, other: &Self) -> bool {
+        self == other
+    }
+}
