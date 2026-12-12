@@ -8,4 +8,5 @@ pub mod lang;
 pub mod model_identity;
 pub mod ports;
 pub mod ports_fakes;
+pub mod quote;
 pub mod settings;

@@ -94,7 +94,7 @@ impl Vocabulary {
     }
 }
 
-fn primary_subtag(code: &str) -> String {
+pub(crate) fn primary_subtag(code: &str) -> String {
     code.split(['-', '_'])
         .next()
         .unwrap_or_default()
