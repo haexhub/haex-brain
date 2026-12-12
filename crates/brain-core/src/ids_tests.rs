@@ -27,6 +27,14 @@ fn blob_id_parse_accepts_only_lowercase_sha256_hex() {
 }
 
 #[test]
+fn blob_id_deserialization_validates_and_keeps_string_representation() {
+    let id = BlobId::of(b"abc");
+    let json = serde_json::to_string(&id).unwrap();
+    assert_eq!(serde_json::from_str::<BlobId>(&json).unwrap(), id);
+    assert!(serde_json::from_str::<BlobId>(r#""abc""#).is_err());
+}
+
+#[test]
 fn random_ids_differ() {
     assert_ne!(SourceId::new_random(), SourceId::new_random());
 }
@@ -113,6 +121,15 @@ fn span_must_be_non_empty_and_ordered() {
 }
 
 #[test]
+fn normalized_span_deserialization_preserves_the_non_empty_range_invariant() {
+    let span = NormalizedSpan::new(5, 6).unwrap();
+    let json = serde_json::to_string(&span).unwrap();
+    assert_eq!(serde_json::from_str::<NormalizedSpan>(&json).unwrap(), span);
+    assert!(serde_json::from_str::<NormalizedSpan>(r#"{"start":6,"end":5}"#).is_err());
+    assert!(serde_json::from_str::<NormalizedSpan>(r#"{"start":5,"end":5}"#).is_err());
+}
+
+#[test]
 fn locator_normalisation_folds_url_variants() {
     assert_eq!(
         normalize_locator("  HTTPS://Example.ORG:443/Docs/Page/#intro "),
@@ -131,6 +148,27 @@ fn locator_normalisation_folds_url_variants() {
         "https://example.org:8443/a?b=1"
     );
     assert_eq!(normalize_locator("notes/readme.txt/"), "notes/readme.txt");
+    assert_eq!(
+        normalize_locator("https://User:Pass@EXAMPLE.org:443/doc"),
+        "https://User:Pass@example.org/doc"
+    );
+    assert_eq!(
+        normalize_locator("https://[2001:DB8::1]:443/doc"),
+        "https://[2001:db8::1]/doc"
+    );
+}
+
+#[test]
+fn cross_wiki_deserialization_normalizes_locator_like_the_constructor() {
+    let expected = CrossWikiKey::new(
+        hash(7),
+        "https://example.org/doc",
+        NormalizedSpan::new(1, 4).unwrap(),
+    );
+    let mut serialized = serde_json::to_value(&expected).unwrap();
+    serialized["locator"] = serde_json::Value::String("HTTPS://EXAMPLE.ORG/doc#top".into());
+    let deserialized: CrossWikiKey = serde_json::from_value(serialized).unwrap();
+    assert!(deserialized.matches(&expected));
 }
 
 #[test]

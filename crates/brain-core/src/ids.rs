@@ -111,7 +111,7 @@ impl QuoteId {
 }
 
 /// Lowercase hex sha256 of stored bytes. The hash alone identifies a blob.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(transparent)]
 pub struct BlobId(String);
 
@@ -141,6 +141,24 @@ impl BlobId {
     }
 }
 
+impl TryFrom<String> for BlobId {
+    type Error = ValidationError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::parse(&value)
+    }
+}
+
+impl<'de> Deserialize<'de> for BlobId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        Self::parse(&value).map_err(serde::de::Error::custom)
+    }
+}
+
 impl fmt::Display for BlobId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
@@ -148,10 +166,34 @@ impl fmt::Display for BlobId {
 }
 
 /// A non-empty span `start..end` in the normalised extracted text of a source version.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub struct NormalizedSpan {
     start: u64,
     end: u64,
+}
+
+#[derive(Deserialize)]
+struct NormalizedSpanRepr {
+    start: u64,
+    end: u64,
+}
+
+impl TryFrom<NormalizedSpanRepr> for NormalizedSpan {
+    type Error = ValidationError;
+
+    fn try_from(value: NormalizedSpanRepr) -> Result<Self, Self::Error> {
+        Self::new(value.start, value.end)
+    }
+}
+
+impl<'de> Deserialize<'de> for NormalizedSpan {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = NormalizedSpanRepr::deserialize(deserializer)?;
+        Self::try_from(value).map_err(serde::de::Error::custom)
+    }
 }
 
 impl NormalizedSpan {
@@ -216,7 +258,27 @@ pub fn normalize_locator(locator: &str) -> String {
         Some(index) => rest.split_at(index),
         None => (rest, ""),
     };
-    let mut authority = authority.to_ascii_lowercase();
+    let (userinfo, host_port) = authority
+        .rsplit_once('@')
+        .map_or((None, authority), |(userinfo, host_port)| {
+            (Some(userinfo), host_port)
+        });
+    let host_end = if host_port.starts_with('[') {
+        host_port.find(']').map(|index| index + 1)
+    } else {
+        host_port.rfind(':').filter(|index| {
+            host_port[index + 1..]
+                .bytes()
+                .all(|byte| byte.is_ascii_digit())
+        })
+    }
+    .unwrap_or(host_port.len());
+    let host = host_port[..host_end].to_ascii_lowercase();
+    let port = &host_port[host_end..];
+    let mut authority = match userinfo {
+        Some(userinfo) => format!("{userinfo}@{host}{port}"),
+        None => format!("{host}{port}"),
+    };
     let default_port = match scheme.as_str() {
         "http" => ":80",
         "https" => ":443",
@@ -234,11 +296,34 @@ pub fn normalize_locator(locator: &str) -> String {
 
 /// What two wikis compare to decide that they hold the same quoted passage: the hash of the
 /// archived bytes, the normalised source locator and the normalised span. Local ids take no part.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct CrossWikiKey {
     archive_hash: ArchiveHash,
     locator: String,
     span: NormalizedSpan,
+}
+
+#[derive(Deserialize)]
+struct CrossWikiKeyRepr {
+    archive_hash: ArchiveHash,
+    locator: String,
+    span: NormalizedSpan,
+}
+
+impl From<CrossWikiKeyRepr> for CrossWikiKey {
+    fn from(value: CrossWikiKeyRepr) -> Self {
+        Self::new(value.archive_hash, &value.locator, value.span)
+    }
+}
+
+impl<'de> Deserialize<'de> for CrossWikiKey {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = CrossWikiKeyRepr::deserialize(deserializer)?;
+        Ok(Self::from(value))
+    }
 }
 
 impl CrossWikiKey {

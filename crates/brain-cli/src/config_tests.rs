@@ -70,7 +70,7 @@ fn invalid_settings_are_rejected() {
 
 #[test]
 fn the_model_endpoint_must_be_an_http_url() {
-    for endpoint in ["", "   ", "localhost:8080", "ftp://host/v1"] {
+    for endpoint in ["", "   ", "localhost:8080", "ftp://host/v1", "https://"] {
         let text = format!("[model]\nendpoint = \"{endpoint}\"");
         assert!(
             matches!(Config::parse(&text), Err(ConfigError::Invalid(_))),

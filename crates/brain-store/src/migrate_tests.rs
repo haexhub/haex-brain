@@ -164,6 +164,26 @@ fn a_failing_file_rolls_back_and_is_not_recorded() {
     assert_eq!(applied_versions(&conn).unwrap(), vec![0]);
 }
 
+#[test]
+fn transaction_control_in_a_migration_is_rejected_and_partial_changes_roll_back() {
+    let mut conn = connection();
+    let bad = migration(
+        0,
+        "0000_bad.sql",
+        "CREATE TABLE half (id INTEGER); COMMIT; SELECT * FROM missing;",
+    );
+
+    assert!(matches!(
+        migrate(&mut conn, &[bad]),
+        Err(MigrateError::Failed { .. })
+    ));
+    assert!(!has_table(&conn, "half"));
+    assert!(applied_versions(&conn).unwrap().is_empty());
+
+    let retry = migration(0, "0000_good.sql", "CREATE TABLE half (id INTEGER);");
+    assert_eq!(migrate(&mut conn, &[retry]).unwrap(), vec![0]);
+}
+
 // ---- shipped schema ----
 
 #[test]

@@ -4,6 +4,10 @@
 //! a [`PortError`], never a partial value, so a failed call cannot produce a partial claim.
 //! `ModelPort` is not here: it is defined and used by `brain-run` only.
 
+#[cfg(test)]
+#[path = "ports_tests.rs"]
+mod ports_tests;
+
 use crate::actor::Actor;
 use crate::error::PortError;
 use crate::ids::BlobId;
@@ -25,7 +29,8 @@ impl Timestamp {
 
     /// Whole days from `earlier` to `self`, rounded down; negative when `earlier` is later.
     pub fn days_since(&self, earlier: Timestamp) -> i64 {
-        (self.0 - earlier.0).div_euclid(86_400)
+        let seconds = i128::from(self.0) - i128::from(earlier.0);
+        i64::try_from(seconds.div_euclid(86_400)).expect("day count from i64 timestamps fits i64")
     }
 }
 

@@ -5,7 +5,10 @@
 //! the highest applied version is refused: numbers are final once merged. The CLI applies
 //! `cli_known_devices.sql` separately and first; the vault includes only the numbered files.
 
-use rusqlite::Connection;
+use rusqlite::{
+    hooks::{AuthAction, Authorization},
+    Connection, Transaction,
+};
 use thiserror::Error;
 
 #[cfg(test)]
@@ -84,6 +87,20 @@ fn sort_unique(migrations: &mut [Migration<'_>]) -> Result<(), MigrateError> {
     }
 }
 
+fn execute_migration(tx: &Transaction<'_>, sql: &str) -> rusqlite::Result<()> {
+    tx.authorizer(Some(deny_migration_transaction_control))?;
+    let result = tx.execute_batch(sql);
+    tx.authorizer(None::<fn(rusqlite::hooks::AuthContext<'_>) -> Authorization>)?;
+    result
+}
+
+fn deny_migration_transaction_control(context: rusqlite::hooks::AuthContext<'_>) -> Authorization {
+    match context.action {
+        AuthAction::Transaction { .. } | AuthAction::Savepoint { .. } => Authorization::Deny,
+        _ => Authorization::Allow,
+    }
+}
+
 /// The numbered migrations that ship in `schema/`, the same ones the vault includes.
 pub fn shared_migrations() -> Result<Vec<Migration<'static>>, MigrateError> {
     select_numbered(SCHEMA_FILES)
@@ -139,12 +156,11 @@ pub fn migrate(
     let mut done = Vec::new();
     for migration in pending {
         let tx = conn.transaction()?;
-        tx.execute_batch(migration.sql)
-            .map_err(|source| MigrateError::Failed {
-                version: migration.version,
-                name: migration.name.to_owned(),
-                source,
-            })?;
+        execute_migration(&tx, migration.sql).map_err(|source| MigrateError::Failed {
+            version: migration.version,
+            name: migration.name.to_owned(),
+            source,
+        })?;
         tx.execute(
             "INSERT INTO brain_schema_migrations (version, name) VALUES (?1, ?2)",
             (migration.version, migration.name),
