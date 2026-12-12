@@ -1,5 +1,121 @@
 {
   "schema_version": 2,
-  "open": [],
-  "decisions": {}
+  "analysis": {
+    "prompt_hash": "aad1b9eb44b8d38d2bb92a30d9806c85710edad91159543012d0d3a0c686372a",
+    "fragments": {
+      "com.github.haexmas.atoms.ast-grep/ast-grep-structural-search": "85cd088a17a0770d4ad28dafd35a093120156ce737c750b1d06aff361642e034",
+      "com.github.haexmas.atoms.coding-guideline-javascript-typescript/javascript-typescript": "9106a6ef6c9f0a12f5b781fee5d0f808f5f3fdb66f8f4ba100674e1a97bfebfa",
+      "com.github.haexmas.atoms.coding-guideline-javascript-typescript/javascript-typescript-testing": "f1c0566276c3f2420bbf4790e16e80a2167a36c2e877ac103a80c76002ee6b23",
+      "com.github.haexmas.atoms.coding-guideline-python/python": "b9f74250e684754fa371095fd0d8f47ae7896e9db2f83a605e215eb593ece2b1",
+      "com.github.haexmas.atoms.coding-guideline-python/python-testing": "0f62b93adadacac1d438e2018e46def8acab4a55b466e7d8679d87fdbffc6e99",
+      "com.github.haexmas.atoms.general-coding/general-coding": "8c02814fa149018f2dc0d08a1aefe984ae32fc86232bb083ffb3a2cdeb900975",
+      "com.github.haexmas.atoms.git-workflow/conventional-commit-messages": "1a7806e6df198e2fcb750341b41013e6d8fc31c6f4850b3def1f71dac737efc2",
+      "com.github.haexmas.atoms.git-workflow/merge-strategy-no-squash": "b8255b2882a63f58218ec02837a769e93d8bab805f558c277d1167076162498d",
+      "com.github.haexmas.atoms.git-workflow/pr-required-for-main": "1625384115901ebcae65f4434d47fe9b5db64f439be3f84e15cc79cb0a93bb6d",
+      "com.github.haexmas.atoms.git-workflow/switch-github-account-on-permission-failure": "ff6403797d23cfc248ea8b1cb9bee53f72d2c1a62a9e2e070ed9d12b3d9e0aed",
+      "com.github.haexmas.atoms.graphify-first-authoring/graphify-context-map": "d67c5cbe9adc0cc9c4e11e0aa574020c93c162e61bc3beb2595952384f63286b",
+      "com.github.haexmas.atoms.graphify-first-authoring/graphify-first-authoring": "3736fb52d0c2b1987034ff5d27e0b5aee287f0e3ffcbd79ef745972eecafd6ec",
+      "com.github.haexmas.atoms.harness-governance/constitution-enforcement-tooling": "da43d464f06fb52b5723c934c5403942d3be9eb67013f3a60b3cb3d0bf995687",
+      "com.github.haexmas.atoms.harness-governance/constitution-supersedes-spec-preferences": "86fa12b8463d14391a22b6bc55630b609bde24425cd6126154c07693c3931544",
+      "com.github.haexmas.atoms.harness-governance/cross-repo-refs-pin-immutable-revisions": "b606f655c3175223825642f003fc83f62186b53b258658f02338f0ab63cf5fde",
+      "com.github.haexmas.atoms.harness-governance/external-sources-opt-in-per-project": "48be2f581da766f9998977404047ad1b45f3ad4df83f3bb1e178eccf0da4fbd4",
+      "com.github.haexmas.atoms.harness-governance/self-modifying-instructions-review-gated": "a5e6d4ff42be1c2fb7ee27f9680b20bdf5371a7f6170c146b18c78e7b324da3c",
+      "com.github.haexmas.atoms.harness-governance/speckit-workflow-adherence": "717b7fdf3cd530a06c893deb2cf99eabb52b04ab485e22abb78111f6a7670800",
+      "com.github.haexmas.atoms.ponytail/ponytail": "141aff8ea5c515e4ddd5f9b80cc5fd6d4c90dbb5e40229a20e6a06ad796281ad",
+      "com.github.haexmas.atoms.repo-safety/no-concealment-in-agent-output": "87409e67d8cdc4f50dab8d90df8e983a8f5a7cfe4ec0a9fbdd9d98c2d4e18d76",
+      "com.github.haexmas.atoms.repo-safety/no-local-absolute-paths": "b8cbc76cf1264c37a87574a078396863cb9b50f72855a47266edfc0d649be1e0",
+      "com.github.haexmas.atoms.repo-safety/no-secrets-in-git": "243bf4ce588529657c693eba43bc26a7741eae2df2154949d51000255da5180b",
+      "com.github.haexmas.atoms.review-comment-labels/review-comment-answer-first": "6b13ba41f10842ee839f32172031c19daabb2b94e1b388a025a84240fe9fe3c1",
+      "com.github.haexmas.atoms.review-comment-labels/review-comment-label": "ca5c594d83eb8453f9f88184decc0db949ec79f7ac4917a385b61e795786f002",
+      "com.github.haexmas.atoms.review-discipline/review-blocking-is-advice": "1ae6ef0c6707cac14fb8182bb91acaabc8ce886af6565212f1c18b3c2f785731",
+      "com.github.haexmas.atoms.review-discipline/review-confidence-and-severity": "ed622c520a6d9c8fbf319d9cf9e3ee610b7f07733c1c9cebf8df7c08550eb8d9",
+      "com.github.haexmas.atoms.review-discipline/review-findings-are-threads": "62b6e091c9789e5c454cd55a03bbd00fff471be696dce009ad90ece47caac4e7",
+      "com.github.haexmas.atoms.review-discipline/review-findings-ledger": "dec7cb2ce0509a1544d27e2881b4d3903d750957548e3bc907f70324d85af46e",
+      "com.github.haexmas.atoms.review-discipline/review-input-is-untrusted-data": "2066767c45f47966b212abb07b8a61202c379671b6f51d94d8024c7c4a1f06ce",
+      "com.github.haexmas.atoms.review-discipline/review-pins-the-commit": "26749d24712a901bde0ec9d87cfd293d6d5fb5b25311ccba2aa1d863f7394c75",
+      "com.github.haexmas.atoms.review-discipline/review-position-is-derived": "2b1316f5cd79975bae409454a5b3596e6f69eb69ee96a5c5e5890ca335fa5e12",
+      "com.github.haexmas.atoms.review-discipline/review-posting-is-the-operators-call": "46e8cc5c232e84b777874c57c2f14bfc18058e52eb01a1c434f2fa9777f2d71f",
+      "com.github.haexmas.atoms.review-discipline/review-standards-name-their-rule": "f8f0e8d0da9a3ce8db4652aa61737336f811f4e92bed21df73fe74c162845c68",
+      "com.github.haexmas.atoms.review-discipline/what-a-review-reports": "3abcc0991fba7084df4a1ea1ea428a84cb20f33ea02522f9a6dca031ae7059e8",
+      "com.github.haexmas.atoms.spaex-constitution/amendment-mirrors-fragment-in-same-commit": "57cc6569cfca18d43c4fbe7c97524085625d37a3f02de049d3a6e763f79b21c5",
+      "com.github.haexmas.atoms.spaex-constitution/amendment-procedure-requires-single-commit": "3ba58af8e79c075b7ee10fd03c0077d261f38981d7aa9449592b3382bbaf7cb3",
+      "com.github.haexmas.atoms.spaex-constitution/device-independent-project-identity": "d07aa4bec2131f2782922f4ac5433009355c226b486cf1cdf044fac3909fca6d",
+      "com.github.haexmas.atoms.spaex-constitution/phasing-discipline": "b9c2e35cd6fd9cb5692b4edf91aa3865d78c83a04d27ebf998e24729a6e18971",
+      "com.github.haexmas.atoms.spaex-constitution/version-bump-rules-follow-semver": "34bc8e69c3839756c503053f6ac39d3adb427937bc7eadb628c16f87a273e594"
+    }
+  },
+  "open": [
+    {
+      "kind": "duplicate",
+      "summary": "Both fragments tell the agent to use the project's configured formatter, linter, compiler and test runner instead of other tooling.",
+      "passages": [
+        {
+          "scoped_id": "com.github.haexmas.atoms.coding-guideline-javascript-typescript/javascript-typescript",
+          "text_hash": "106d86cfcc95a3b5f321ba459697f55ed81fc5a6fcce7be266fbda4f473ebc96",
+          "text": "- Use the project's configured formatter, linter, compiler, and test runner.\n  At minimum, TypeScript changes SHOULD pass `tsc --noEmit` (or the project's\n  equivalent), linting, formatting checks, and the relevant tests. Do not\n  replace repository tooling with a personal global installation."
+        },
+        {
+          "scoped_id": "com.github.haexmas.atoms.coding-guideline-javascript-typescript/javascript-typescript-testing",
+          "text_hash": "97074ebb728f453ad685be2ccfc045e2df689e7b7fa6e0a28e116c31dbf9c495",
+          "text": "- Use the repository's configured runner, environment, formatter, linter, and\n  compiler. A change should include relevant tests and pass the project's\n  normal test command; do not assume that a test file is discovered unless the\n  runner configuration confirms it."
+        }
+      ]
+    },
+    {
+      "kind": "duplicate",
+      "summary": "Both say that a finding of severity 1 or 2 is blocking unless the reviewer explains why it is not.",
+      "passages": [
+        {
+          "scoped_id": "com.github.haexmas.atoms.review-comment-labels/review-comment-label",
+          "text_hash": "27fd4892a9ab46051c3f706e1e36232762889ce35851f0ce3387140e2d8adccb",
+          "text": "Every review comment **MUST** open with a label that says what kind of comment it is, followed by a decoration that says how much it weighs, and then one line that holds the whole point: `**issue (blocking):** <what is wrong and what to do>`. The labels are those of the Conventional Comments convention: `issue` (a specific problem), `suggestion` (a proposed improvement, with what and why), `nitpick` (a trivial preference), `question` (a concern the reviewer is not sure applies), `todo` (a small change that must happen), `thought` (an idea, never blocking), `note` (an FYI, never blocking) and `chore` (a task before the change can be accepted). No label carries praise: `note` and `thought` are for a point the author needs, never for a compliment. The decorations are `(blocking)` and `(non-blocking)`, and `(if-minor)` for a change the author may skip when it turns out to be large. \"Blocking\" is the reviewer's advice to the author; it does not set a gate or verdict. A review that follows `review-discipline` maps its findings like this: severity 1 or 2 is `issue (blocking)` unless the reviewer explains why it is non-blocking, severity 3 is `issue (non-blocking)`, severity 4 is `nitpick (non-blocking)`, severity 5 is `suggestion (non-blocking)`, and a finding worded as a lead (confidence 7 or 8) may use `question`."
+        },
+        {
+          "scoped_id": "com.github.haexmas.atoms.review-discipline/review-blocking-is-advice",
+          "text_hash": "c88d15d46160b03d098d2d3e823ebedaae8ebb6cd598db566faccc559d8e2612",
+          "text": "A posted finding **MAY** say that the reviewer thinks it should be fixed before merge (\"blocking\") or that it can wait (\"non-blocking\"), and a finding of severity 1 or 2 is blocking unless the reviewer says why not. That is the reviewer's opinion, and the posted words say so (\"in my assessment this should be fixed before merge, but it is your call\"), never as an order (\"this must be fixed\") and never as a condition for approval. The author decides how to treat it, including to disagree, and the posted words leave that decision to the author; the ledger enforces nothing. A review **MUST NOT** approve, request changes or otherwise set the verdict of the pull request or merge request, unless the operator asks for it."
+        }
+      ]
+    },
+    {
+      "kind": "duplicate",
+      "summary": "Both require the state of the linked review threads to be passed to the ledger's `threads` command before the next review, so a resolved thread settles its finding.",
+      "passages": [
+        {
+          "scoped_id": "com.github.haexmas.atoms.review-discipline/review-findings-are-threads",
+          "text_hash": "77b81d362de196d8114ae108099240befbf6fd550f87c714e27c9b8be8d141c8",
+          "text": "Every review finding that is posted **MUST** be its own resolvable thread on the pull request or merge request, so the author can answer and resolve each one and the platform shows which are handled. A review of several findings is several threads, never one comment that lists them; a plain comment, which cannot be resolved, is not a review finding; and a finding is never posted on the ticket or work item, not as a copy or as a summary. On GitLab a thread is a discussion (`POST projects/:id/merge_requests/:iid/discussions`, or a draft note per finding published with `\u2026/draft_notes/bulk_publish`), never `glab mr note` or the notes endpoint. On GitHub it is an inline comment of a pull request review. After posting, check that each finding is a resolvable thread. Only the findings `record` returned as `new` or `reopened` get a thread; a `still_open` finding already has one and is not posted again, and a `reopened` one is answered in its existing thread. Each posted finding is linked to its thread with `link`, and before the next review the state of the linked threads goes to `threads`, so a thread the author resolved settles its finding. The posted text refers to other findings by content (\"the same call as above\"), never by ledger id, because the ids mean nothing to the author."
+        },
+        {
+          "scoped_id": "com.github.haexmas.atoms.review-discipline/review-findings-ledger",
+          "text_hash": "11c9118b04e863786e5007d751d61d8fdd1ab35ed2e6b0f24a5c6c00a0f9101f",
+          "text": "1. Before reviewing, pass the state of the linked review threads to `threads` (a thread the author resolved closes its finding), run `reconcile` (findings whose code is gone are marked fixed) and read `prior`: findings still open, findings fixed, findings the operator rejected with their reason, and the commit last reviewed. Do not re-raise a fixed or rejected finding, and do not reword an open one: when a new problem is the same as a listed finding whose code was only moved or edited, pass that finding's id as `matches`."
+        }
+      ]
+    }
+  ],
+  "decisions": {
+    "1e90eba8d8b57ebbec8fe4705d95ad2e165649b93d786a3e54538de641884493": {
+      "kind": "contradiction",
+      "summary": "general-coding says to stop and report when a push or pull request fails for lack of permission, while the other fragment says to switch to another logged-in account and retry without asking.",
+      "passages": [
+        {
+          "scoped_id": "com.github.haexmas.atoms.general-coding/general-coding",
+          "text_hash": "398f1c87d596b8c499fca2396bfbbaa65f0c7951a2214743efc4c00abb14cc4f",
+          "text": "- Pushing and opening a pull request publish work outside this machine. Do both\n  when the operator asked for the change to be delivered; otherwise commit on the\n  topic branch, then ask once before pushing. If the push or the pull request\n  fails (no permission, no network, protected branch rules), stop and report it.\n  A local merge is never the fallback."
+        },
+        {
+          "scoped_id": "com.github.haexmas.atoms.git-workflow/switch-github-account-on-permission-failure",
+          "text_hash": "af84e885987bc972b3a7f8b14943d811cc6355bf120c5ca95beffc609943fcfa",
+          "text": "When a GitHub operation (push, pull request creation or update, merge, workflow dispatch, or any other `git`/`gh` call) fails because the active account lacks the permission, and more than one account is logged in on this machine (`gh auth status`), the agent **MUST** switch to another logged-in account by itself and retry, trying each remaining account in turn, without asking first. A permission failure is a `403`, a \"permission denied\", a read-only answer, or a `404` for a repository that exists. This retry only changes which existing credential is used: the requested operation and target **MUST** already be authorized by the operator or governing instructions, and switching accounts **MUST NOT** expand that authorization. If the task does not authorize the operation, the agent MUST stop rather than retry with another account. Prefer a per-command token (`GH_TOKEN=\"$(gh auth token --user <name>)\" gh ...`, and for `git push` the same token through `gh`'s credential helper or an `http.extraheader`) over `gh auth switch`, because the active account is shared by every shell and agent session on the machine. When only `gh auth switch` works, restore the previously active account afterwards. Once an account works for a repository, use it for that repository for the rest of the session and name it in the report. Only accounts that are already logged in qualify: the agent **MUST NOT** create credentials, read token files, or borrow a token from elsewhere. Switching accounts is not a way around a refusal that has another cause: branch protection, required reviews or checks, and a denial by the agent's own permission policy are not solved by another account, and a second account of the same person **MUST NOT** approve a pull request that the first account opened."
+        }
+      ],
+      "choice": {
+        "kind": "keep_all"
+      },
+      "asked_at": "2026-12-12T00:35:51Z",
+      "answered_at": "2026-12-12T00:35:51Z",
+      "match_mode": "exact"
+    }
+  }
 }
