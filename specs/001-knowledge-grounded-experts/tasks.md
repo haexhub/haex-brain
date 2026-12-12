@@ -42,7 +42,7 @@ description: "Task list for the knowledge-grounded multi-expert assistant"
 - [x] T007 [P] Create `crates/brain-cli/Cargo.toml` and `src/main.rs` (binary `brain`, depends on the other crates; `clap`)
 - [x] T008 Add `scripts/check-structure.sh`: fails when `brain-core` depends on an I/O crate (`tokio`, `reqwest`, `rusqlite`, `gix`, `rquickjs`), when `brain-kb` depends on `brain-run` or on any model crate, when a hand-written source file exceeds 500 lines, or when an inline `#[cfg(test)] mod x { ... }` body appears in a production file
 - [x] T009 Add `.github/workflows/ci.yml` running `cargo fmt --check`, `cargo clippy --all-targets -D warnings`, `cargo test --workspace` and `scripts/check-structure.sh`; add `rustfmt.toml` and `.gitignore` entry `target/`
-- [ ] T010 [P] Create `docs/integration.md` with the headings "Migrations", "Ports", "Chat tools", "Knowledge rights group", "Open items" so vault-side work is tracked from the start (content filled by the vault tasks below)
+- [x] T010 [P] Create `docs/integration.md` with the headings "Migrations", "Ports", "Chat tools", "Knowledge rights group", "Open items" so vault-side work is tracked from the start (content filled by the vault tasks below)
 
 ---
 
