@@ -21,6 +21,17 @@ fn a_number_takes_the_unit_that_follows_it() {
 }
 
 #[test]
+fn a_count_noun_inside_a_compound_token_does_not_hide_an_unknown_unit() {
+    for (language, text, expected) in [
+        ("en", "The rate is 12 steps/s.", "steps/s"),
+        ("de", "Die Rate beträgt 12 Schritte/s.", "Schritte/s"),
+    ] {
+        let found = scan(language, text);
+        assert_eq!(found[0].unknown_unit_text.as_deref(), Some(expected));
+    }
+}
+
+#[test]
 fn units_are_found_in_german_and_english_alike() {
     let de = scan("de", "g = 9,81\u{a0}m/s² und l = 1,00 m.");
     assert_eq!(de[0].value, 9.81);

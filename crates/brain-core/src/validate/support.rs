@@ -279,17 +279,30 @@ pub fn bind(
             if binding.has_property {
                 // The property occurrence must be the one that stands nearest to a mention of the
                 // subject: another occurrence belongs to another subject of the clause.
-                let associated = in_clause(binding.subject).iter().any(|subject| {
-                    anchors.iter().map(|a| distance(a, subject)).min()
-                        == Some(distance(anchor, subject))
+                let subjects = in_clause(binding.subject);
+                let coordinated = anchors.iter().any(|previous| {
+                    previous.end < anchor.start
+                        && ["and a", "and an", "und ein", "und eine", "und einen"]
+                            .iter()
+                            .any(|phrase| {
+                                view.text[previous.end..anchor.start]
+                                    .trim()
+                                    .to_ascii_lowercase()
+                                    .ends_with(phrase)
+                            })
                 });
+                let associated = coordinated
+                    || subjects.iter().any(|subject| {
+                        anchors.iter().map(|a| distance(a, subject)).min()
+                            == Some(distance(anchor, subject))
+                    });
                 if !associated {
                     reason = "the property occurrence belongs to another subject";
                     part = Part::Subject;
                     what = binding.subject_text.clone();
                     continue;
                 }
-                let subject_distances: Vec<_> = in_clause(binding.subject)
+                let subject_distances: Vec<_> = subjects
                     .iter()
                     .map(|subject| distance(anchor, subject))
                     .collect();

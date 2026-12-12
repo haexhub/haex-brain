@@ -159,6 +159,18 @@ fn an_order_stated_with_the_cue_first_is_read_the_other_way_round() {
 }
 
 #[test]
+fn a_colon_after_following_marks_an_enumeration() {
+    let claim = order("launch", OrderRelation::After, "shutdown");
+    assert!(run(
+        &claim,
+        "The launch report lists everything following: shutdown details.",
+        "en"
+    )
+    .is_err());
+    run(&claim, "The launch occurred following shutdown.", "en").unwrap();
+}
+
+#[test]
 fn a_denied_order_cannot_be_stored_as_the_order() {
     let quote = "The compiler was not released before the runtime.";
     let found = run(

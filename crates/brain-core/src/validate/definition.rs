@@ -58,7 +58,16 @@ impl Validator for Definition {
             let value_clause = view.clause_of(value.start);
             let starts_clause = view.text[value_clause.start..value.start]
                 .chars()
-                .all(|c| !c.is_alphanumeric());
+                .all(|c| !c.is_alphanumeric())
+                || view.text[value_clause.start..value.start]
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|word| {
+                        matches!(
+                            word.to_ascii_lowercase().as_str(),
+                            "is" | "are" | "was" | "were" | "ist" | "sind" | "war" | "waren"
+                        )
+                    });
             let subject: Vec<_> = within(&found.subject, &clause)
                 .into_iter()
                 .filter(|s| !own_text || s.end <= value.start || s.start >= value.end)

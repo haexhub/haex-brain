@@ -146,7 +146,8 @@ pub fn find(text: &str, expression: &str) -> Option<Vec<Range<usize>>> {
         }
         let (first, last) = (&window[0], &window[wanted.len() - 1]);
         let open_after = have.get(i + wanted.len()).is_some_and(|next| {
-            expression_operator(next)
+            next.span.start < last.span.end
+                || expression_operator(next)
                 || continues(&text[last.span.end..next.span.start], next, true)
         });
         let open_before = i > 0

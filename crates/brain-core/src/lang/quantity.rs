@@ -113,7 +113,12 @@ fn read_unit(
         .unwrap_or_default();
     // Counts such as “1,000 steps” are bare numbers, not unknown physical units. Keep the
     // number available to dimensionless claims and out of the competition for measured units.
-    if terms.contains("count_noun", first) {
+    if terms.find("count_noun").is_some_and(|count_noun| {
+        count_noun
+            .forms
+            .iter()
+            .any(|form| first.eq_ignore_ascii_case(form))
+    }) {
         return (None, None);
     }
     if first

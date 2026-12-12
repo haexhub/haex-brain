@@ -158,6 +158,22 @@ fn a_definition_belongs_to_its_own_subject_within_a_sentence() {
 }
 
 #[test]
+fn a_parenthetical_comma_clause_keeps_its_sentence_subject() {
+    run(
+        &defined("Alpha", None, "a scalar"),
+        "Alpha, by definition, is a scalar.",
+        "en",
+    )
+    .unwrap();
+    assert!(run(
+        &defined("Alpha", None, "a vector"),
+        "Alpha is a scalar, and Beta is a vector.",
+        "en"
+    )
+    .is_err());
+}
+
+#[test]
 fn a_supported_repetition_wins_over_the_first_unsupported_one() {
     let quote = "For integers Alpha is a number. For reals Alpha is a number.";
     let mut claim = defined("Alpha", None, "a number");

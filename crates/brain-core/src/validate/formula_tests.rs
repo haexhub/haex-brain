@@ -78,6 +78,14 @@ fn superscripts_and_carets_are_the_same_power() {
 }
 
 #[test]
+fn an_incomplete_superscript_expression_returns_a_validation_error() {
+    let incomplete = StructuredValue::new(surface("x"), None, Value::Expression("x = 2^".into()));
+    assert!(run(&incomplete, "x = 2².", "en").is_err());
+    let complete = StructuredValue::new(surface("x"), None, Value::Expression("x = 2^2".into()));
+    run(&complete, "x = 2².", "en").unwrap();
+}
+
+#[test]
 fn the_scope_of_a_formula_must_be_in_the_quote() {
     let mut claim = formula("T = 2π √(l/g)");
     claim.scope.push(surface("kleine Auslenkungen"));

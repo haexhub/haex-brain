@@ -60,6 +60,18 @@ fn a_property_occurrence_is_bound_to_the_claimed_subject() {
 }
 
 #[test]
+fn coordinated_property_occurrences_can_share_one_subject() {
+    let mut claim = measured(surface("sample"), Some(surface("mass")), measure(3.0, "kg"));
+    claim.qualifiers.push(surface("wet"));
+    run(
+        &claim,
+        "The sample has a mass of 2 kg dry and a mass of 3 kg wet.",
+        "en",
+    )
+    .unwrap();
+}
+
+#[test]
 fn comma_separated_values_still_bind_to_their_own_subject() {
     let quote = "The cart has a mass of 2 kg, the pendulum has a mass of 0.5 kg.";
     let claim = |subject: &str, value: f64| {
@@ -126,9 +138,20 @@ fn an_unknown_quoted_unit_is_not_a_missing_unit() {
 
 #[test]
 fn an_overflowing_quoted_number_supports_no_finite_claim() {
-    let claim = measured(surface("mass"), None, measure(1.5, "kg"));
-    assert!(run(&claim, "The mass is 1e400 kg.", "en").is_err());
-    assert!(run(&claim, "Die Masse ist 1e400 kg.", "de").is_err());
+    let english = measured(surface("mass"), None, measure(1.5, "kg"));
+    assert!(run(&english, "The mass is 1e400 kg.", "en").is_err());
+    let german = measured(surface("Masse"), None, measure(1.5, "kg"));
+    let found = run(&german, "Die Masse ist 1e400 kg.", "de").unwrap_err();
+    assert!(
+        found.iter().any(|failure| matches!(
+            failure,
+            ValidationFailure::Unsupported {
+                part: crate::validate::Part::Value,
+                ..
+            }
+        )),
+        "overflow should fail on the value, not subject binding: {found:?}"
+    );
     let length = measured(surface("length"), None, measure(1.5, "km"));
     assert!(run(&length, "The length is 1e308 km.", "en").is_err());
 }
@@ -187,4 +210,23 @@ fn a_preposition_next_to_a_quantity_is_no_bound() {
     let rate = measured(surface("rate"), None, measure(5.0, "m/s"));
     run(&rate, "The rate is 5 m/s over time.", "en").unwrap();
     assert!(run(&rate, "The rate is over 5 m/s.", "en").is_err());
+}
+
+#[test]
+fn a_trailing_bound_belongs_to_the_quantity_before_it() {
+    let cart_mass = mass_of("cart", 2.0);
+    run(
+        &cart_mass,
+        "The cart mass is 2 kg and at least 5 kg of cargo is required.",
+        "en",
+    )
+    .unwrap();
+    let found = run(&cart_mass, "The cart mass is 2 kg at least.", "en").unwrap_err();
+    assert!(matches!(
+        &found[..],
+        [ValidationFailure::HedgeDropped {
+            kind: HedgeKind::Bound,
+            ..
+        }]
+    ));
 }

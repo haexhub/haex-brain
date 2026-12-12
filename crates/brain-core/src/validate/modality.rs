@@ -101,7 +101,13 @@ fn check_hedges(
                 .as_ref()
                 .is_some_and(|number| near_number(view, &span, number)),
             HedgeKind::Bound => anchors.numeric_value.as_ref().is_some_and(|number| {
-                (span.end <= number.start || (cue.trailing && number.end <= span.start))
+                (span.end <= number.start
+                    || (cue.trailing
+                        && number.end <= span.start
+                        && !view.quantities.iter().any(|quantity| {
+                            quantity.start >= span.end
+                                && quantity.start - span.end < span.start - number.end
+                        })))
                     && near_number(view, &span, number)
             }),
             _ => true,
