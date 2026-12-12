@@ -1,6 +1,7 @@
 //! Pure knowledge-base logic: no I/O, no async, no host framework.
 
 pub mod actor;
+pub mod claim;
 pub mod error;
 pub mod ids;
 pub mod lang;

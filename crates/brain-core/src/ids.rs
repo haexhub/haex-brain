@@ -78,6 +78,26 @@ uuid_newtype!(
     /// Derived from every field of a model identity.
     ModelIdentityId
 );
+uuid_newtype!(
+    /// Random id of a claim.
+    ClaimId
+);
+uuid_newtype!(
+    /// Random id of a page; a frame is a page of kind `frame`.
+    PageId
+);
+
+impl ClaimId {
+    pub fn new_random() -> Self {
+        Self(new_id())
+    }
+}
+
+impl PageId {
+    pub fn new_random() -> Self {
+        Self(new_id())
+    }
+}
 
 impl SourceId {
     pub fn new_random() -> Self {

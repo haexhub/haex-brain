@@ -3,6 +3,8 @@
 
 use thiserror::Error;
 
+use crate::claim::ClaimType;
+
 #[cfg(test)]
 #[path = "error_tests.rs"]
 mod error_tests;
@@ -14,6 +16,15 @@ pub enum ValidationError {
     EmptyField(&'static str),
     #[error("invalid {field}: {reason}")]
     InvalidValue { field: &'static str, reason: String },
+}
+
+/// A claim kind that the data model forbids (FR-058).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum ClaimKindError {
+    #[error("a fact must be a structured claim or released by the user")]
+    FactNeedsStructureOrRelease,
+    #[error("a claim of type {0:?} is a position and never a fact")]
+    PositionTypeAsFact(ClaimType),
 }
 
 /// A quote that cannot be accepted.
@@ -75,6 +86,8 @@ pub enum LangError {
 pub enum BrainError {
     #[error(transparent)]
     Validation(#[from] ValidationError),
+    #[error(transparent)]
+    ClaimKind(#[from] ClaimKindError),
     #[error(transparent)]
     Quote(#[from] QuoteError),
     #[error(transparent)]
