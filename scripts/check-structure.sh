@@ -58,16 +58,18 @@ graph = {node["id"]: [d["pkg"] for d in node["deps"]] for node in metadata["reso
 
 
 def reachable_names(crate):
-    """Names of all crates reachable from a workspace crate, with one path each."""
+    """Names of reachable crates with one diagnostic path for each name."""
     start = next(i for i in ids_by_name[crate] if i in metadata["workspace_members"])
     found = {}
+    visited = {start}
     stack = [(start, [crate])]
     while stack:
         current, path = stack.pop()
         for dep in graph.get(current, []):
             name = packages[dep]
-            if name not in found:
-                found[name] = path + [name]
+            found.setdefault(name, path + [name])
+            if dep not in visited:
+                visited.add(dep)
                 stack.append((dep, path + [name]))
     return found
 
@@ -112,11 +114,87 @@ def is_test_file(path):
 inline_test_mod = re.compile(
     r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{"
 )
+
+
+def mask_rust_comments_and_literals(text):
+    """Blank comments and literals while preserving line breaks and offsets."""
+    masked = list(text)
+    index = 0
+
+    def blank(start, end):
+        for offset in range(start, end):
+            if masked[offset] != "\n":
+                masked[offset] = " "
+
+    while index < len(text):
+        if text.startswith("//", index):
+            end = text.find("\n", index)
+            if end == -1:
+                end = len(text)
+            blank(index, end)
+            index = end
+            continue
+
+        if text.startswith("/*", index):
+            end = index + 2
+            depth = 1
+            while end < len(text) and depth:
+                if text.startswith("/*", end):
+                    depth += 1
+                    end += 2
+                elif text.startswith("*/", end):
+                    depth -= 1
+                    end += 2
+                else:
+                    end += 1
+            blank(index, end)
+            index = end
+            continue
+
+        raw_start = re.match(r"(?:br|r)(#*)\"", text[index:])
+        if raw_start:
+            hashes = raw_start.group(1)
+            content_start = index + raw_start.end()
+            terminator = '"' + hashes
+            closing = text.find(terminator, content_start)
+            end = len(text) if closing == -1 else closing + len(terminator)
+            blank(index, end)
+            index = end
+            continue
+
+        char_start = re.match(r"(?:b)?'(?:\\.|[^'\\])'", text[index:])
+        if char_start:
+            end = index + char_start.end()
+            blank(index, end)
+            index = end
+            continue
+
+        string_prefix = re.match(r"(?:b|c)?\"", text[index:])
+        if string_prefix:
+            end = index + string_prefix.end()
+            while end < len(text):
+                if text[end] == "\\":
+                    end += 2
+                elif text[end] == '"':
+                    end += 1
+                    break
+                else:
+                    end += 1
+            blank(index, end)
+            index = end
+            continue
+
+        index += 1
+
+    return "".join(masked)
+
+
 for f in files:
     if not f.endswith(".rs") or is_test_file(f):
         continue
     text = (root / f).read_text(encoding="utf-8")
-    for match in inline_test_mod.finditer(text):
+    searchable_text = mask_rust_comments_and_literals(text)
+    for match in inline_test_mod.finditer(searchable_text):
         line = text.count("\n", 0, match.start()) + 1
         fail(f"rule 4: {f}:{line} has an inline test module; move it to a *_tests.rs file")
 
