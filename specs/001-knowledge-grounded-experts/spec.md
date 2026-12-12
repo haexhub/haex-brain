@@ -164,7 +164,7 @@ A user who has put effort into curating frames, definitions, concept pages or cl
 
 **Acceptance Scenarios**:
 
-1. **Given** a selection of frames, definitions and claims, **When** the user exports it, **Then** the package carries, per claim, the verbatim quote, source reference, retrieval details, source fingerprint, frame links, publisher and version, and contains no copies of sources whose license does not allow redistribution.
+1. **Given** a selection of frames, definitions and claims, **When** the user exports it, **Then** each included claim carries its verbatim quote, source reference, retrieval details, source fingerprint, frame links, publisher and version; claims whose quotes cannot be shown to be shareable are omitted and reported to the user, and the package contains no copies of sources whose license does not allow redistribution.
 2. **Given** a package, **When** another user imports it, **Then** every claim is re-verified against that user's own copy of the source and checked against the existing wiki, and nothing is integrated before the user accepts the summary.
 3. **Given** a package containing a claim whose quote cannot be found or whose source changed, **When** it is imported, **Then** the claim is reported in the summary and not integrated.
 4. **Given** an accepted import, **When** the publisher later releases an update, **Then** it arrives as proposals through the same package decision and the recipient's own decisions, positions and ratings stay untouched.
@@ -204,7 +204,7 @@ A user who has put effort into curating frames, definitions, concept pages or cl
 - Two experts deliver parts that mix conventions (geometric units with SI values, opposite metric signs): the mismatch is raised before delivery.
 - A shared package contains a claim whose quote does not occur in the importer's copy of the source (the source changed, or the claim was fabricated): the claim is reported in the import summary and not integrated.
 - The content of a source differs from the fingerprint recorded by the publisher: the claim is flagged "source changed since publication" and not integrated automatically.
-- A source's license is unknown or forbids redistribution: its archived copy is never included in an export, and the claim travels with reference, quote, fingerprint and retrieval details only.
+- A source's license is unknown or forbids redistribution: its archived copy is never included in an export; unless a separate documented basis permits redistribution of its quote, the claim is omitted from the package and reported to the user.
 - A publisher releases an update to an accepted package: the update arrives as proposals and never overwrites the importer's own claims, decisions, positions or ratings.
 - A seeded public page is vandalized or unstable at the time of seeding: the seeded content is pinned to one exact revision, and later revisions arrive as updates through intake.
 - A seeded encyclopedic page cites primary sources: the chain is recorded but the claim is not presented as verified against them unless that was checked.
@@ -325,7 +325,7 @@ A user who has put effort into curating frames, definitions, concept pages or cl
 
 **Sharing**
 
-- **FR-076**: Nothing MUST leave a wiki without an explicit export action by the user. The user MUST be able to export a selection (frames, definitions, concept pages, claims) as a portable package; for every claim the package MUST carry the verbatim quote, the source reference, retrieval details, the content fingerprint of the source version, the frame links, the publisher and the package version.
+- **FR-076**: Nothing MUST leave a wiki without an explicit export action by the user. The user MUST be able to export a selection (frames, definitions, concept pages, claims) as a portable package. For every included claim the package MUST carry the verbatim quote, the source reference, retrieval details, the content fingerprint of the source version, the frame links, the publisher and the package version. A claim MUST be included only when the system can show that its verbatim quote may be redistributed under the source license or another documented basis; otherwise the claim MUST be omitted and the omission MUST be reported to the user.
 - **FR-077**: Every source MUST carry a license status (a known license, or unknown). An export MUST include an archived copy of a source only if its license permits redistribution, and MUST carry along any attribution and share-alike obligations.
 - **FR-078**: An import MUST re-run the full intake on every claim: the quote is checked against the importer's own copy of the source, and contradictions are checked against the importer's wiki. Nothing MUST be trusted because it was shared.
 - **FR-079**: An import MUST be one explicit decision per package: before anything is integrated, the user MUST see a summary (verified, failed, conflicting, new frames, publisher) and accept or reject the package without having to judge single claims.
@@ -408,7 +408,7 @@ A user who has put effort into curating frames, definitions, concept pages or cl
 - **SC-027**: After a frame or a depended-on claim is changed in a test, 100% of dependent claims are marked "to be rechecked" without manual action.
 - **SC-028**: In a round trip test (export from one wiki, import into an empty one), 100% of claims re-verify with identical content and carry their origin.
 - **SC-029**: In an import test with seeded faulty claims (quote absent, source changed, conflicting claim), at least 95% are listed in the summary, and nothing is integrated before the package decision.
-- **SC-030**: In export tests with sources of unknown or restrictive license, no archived copy of such a source is included, and 100% of required attributions are carried along.
+- **SC-030**: In export tests with sources of unknown or restrictive license, no archived copy is included unless redistribution is permitted, claims whose quotes cannot be shown to be shareable are omitted and reported, and 100% of required attributions are carried along.
 - **SC-031**: In a seeding test with a defined slice of a public source, every item is either integrated and pinned to a revision or rejected with a stated reason, and the only user actions required are the decision on the slice and confirmations of new frames.
 - **SC-032**: After an accepted import is removed in a test, none of its items remains and the user's own content is unchanged.
 
