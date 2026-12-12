@@ -194,3 +194,18 @@ forms = ["before", "prior to", "earlier than"]
 id = "order_after"
 domain = "order"
 forms = ["after", "later than", "following"]
+
+# Phrases that contain an order word without ordering events (attribution, enumeration); the
+# longer phrase hides the order word inside it.
+
+[[term]]
+id = "not_an_order"
+domain = "order"
+forms = ["the following"]
+
+# Count nouns: a number followed by one of these is a bare count, not a quantity with a unit.
+
+[[term]]
+id = "count_noun"
+domain = "count"
+forms = ["step", "steps"]

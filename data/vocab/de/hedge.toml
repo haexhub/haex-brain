@@ -136,11 +136,13 @@ bound = "greater_than"
 form = "mindestens"
 kind = "bound"
 bound = "at_least"
+trailing = true
 
 [[cue]]
 form = "höchstens"
 kind = "bound"
 bound = "at_most"
+trailing = true
 
 [[cue]]
 form = "weniger als"

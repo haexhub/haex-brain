@@ -48,3 +48,26 @@ fn the_text_of_a_match_is_reported_with_its_range() {
     assert!(table.contains(&hit.id, text));
     assert!(!table.contains("mass", text));
 }
+
+#[test]
+fn attribution_and_enumeration_phrases_hide_the_order_word_inside_them() {
+    assert_eq!(
+        matches("de", "nach Angaben von Beteiligten"),
+        vec!["not_an_order"]
+    );
+    assert_eq!(matches("de", "nach dem Abschluss"), vec!["order_after"]);
+    assert_eq!(
+        matches("en", "the following: details"),
+        vec!["not_an_order"]
+    );
+    assert_eq!(
+        matches("en", "occurred following the end"),
+        vec!["order_after"]
+    );
+}
+
+#[test]
+fn a_number_followed_by_a_count_noun_is_found_in_both_languages() {
+    assert_eq!(matches("de", "1.000 Schritte"), vec!["count_noun"]);
+    assert_eq!(matches("en", "1,000 steps"), vec!["count_noun"]);
+}

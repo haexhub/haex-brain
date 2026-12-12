@@ -154,11 +154,13 @@ bound = "greater_than"
 form = "at least"
 kind = "bound"
 bound = "at_least"
+trailing = true
 
 [[cue]]
 form = "at most"
 kind = "bound"
 bound = "at_most"
+trailing = true
 
 [[cue]]
 form = "less than"
@@ -183,3 +185,8 @@ kind = "reported"
 [[cue]]
 form = "claimed"
 kind = "reported"
+
+# Phrases that contain a cue word without hedging: the noun in "the number of claims".
+
+[[neutral]]
+form = "of claims"

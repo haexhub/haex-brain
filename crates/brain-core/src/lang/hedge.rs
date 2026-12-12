@@ -17,6 +17,8 @@ pub struct HedgeMatch {
     pub end: usize,
     pub kind: HedgeKind,
     pub bound: Option<BoundRelation>,
+    /// The cue may also stand after the number it limits (`10 seconds at least`).
+    pub trailing: bool,
 }
 
 /// Comparator expressed by a numeric bound.
@@ -64,6 +66,9 @@ pub struct HedgeCue {
     pub kind: HedgeKind,
     #[serde(default)]
     pub bound: Option<BoundRelation>,
+    /// Whether the cue also limits a number that stands before it.
+    #[serde(default)]
+    pub trailing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -71,23 +76,43 @@ pub struct HedgeCue {
 pub struct HedgeRules {
     #[serde(rename = "cue")]
     pub cues: Vec<HedgeCue>,
+    /// Phrases that contain a cue word without hedging (`of claims`: a noun, not a verb); the
+    /// longer phrase hides the cue inside it.
+    #[serde(rename = "neutral", default)]
+    pub neutral: Vec<NeutralPhrase>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NeutralPhrase {
+    pub form: String,
 }
 
 impl HedgeRules {
     /// The hedging cues of `text`, in order. A longer cue wins over a shorter one inside it.
     pub fn find(&self, text: &str) -> Vec<HedgeMatch> {
-        let forms: Vec<(String, (HedgeKind, Option<BoundRelation>))> = self
+        type Payload = Option<(HedgeKind, Option<BoundRelation>, bool)>;
+        let forms: Vec<(String, Payload)> = self
             .cues
             .iter()
-            .map(|cue| (cue.form.clone(), (cue.kind, cue.bound)))
+            .map(|cue| (cue.form.clone(), Some((cue.kind, cue.bound, cue.trailing))))
+            .chain(
+                self.neutral
+                    .iter()
+                    .map(|phrase| (phrase.form.clone(), None)),
+            )
             .collect();
         find_forms(text, &forms)
             .into_iter()
-            .map(|hit| HedgeMatch {
-                start: hit.start,
-                end: hit.end,
-                kind: hit.payload.0,
-                bound: hit.payload.1,
+            .filter_map(|hit| {
+                let (kind, bound, trailing) = hit.payload?;
+                Some(HedgeMatch {
+                    start: hit.start,
+                    end: hit.end,
+                    kind,
+                    bound,
+                    trailing,
+                })
             })
             .collect()
     }
@@ -97,6 +122,13 @@ impl HedgeRules {
             return Err("at least one hedge cue is required".into());
         }
         let mut seen = BTreeSet::new();
+        if self
+            .neutral
+            .iter()
+            .any(|phrase| phrase.form.trim().is_empty())
+        {
+            return Err("neutral phrases must not be blank".into());
+        }
         for cue in &self.cues {
             if cue.form.trim().is_empty() {
                 return Err("hedge cues must not be blank".into());
@@ -106,6 +138,9 @@ impl HedgeRules {
             }
             if (cue.kind == HedgeKind::Bound) != cue.bound.is_some() {
                 return Err(format!("bound cue {:?} needs a comparator", cue.form));
+            }
+            if cue.trailing && cue.kind != HedgeKind::Bound {
+                return Err(format!("only a bound cue ({:?}) can be trailing", cue.form));
             }
         }
         Ok(())
