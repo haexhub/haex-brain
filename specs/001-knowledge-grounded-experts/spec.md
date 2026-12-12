@@ -17,6 +17,7 @@
 - Q: How many wrongly raised possible disagreements per 100 newly added claims are tolerable? → A: At most 5.
 - Q: What counts as a fact, and how is a statement treated when it is unclear whether it is one? → A: A statement counts as a fact only if it is structured, of a verifiable type (see the owner's definition below) and passes all mechanical checks of that type, or the user explicitly releases it; everything else is a position by default. A free-text statement that appears to contradict a structured fact is raised as a possible disagreement.
 - Owner's definition of a fact: facts are universal, verifiable things independent of anyone's belief, such as natural constants, formulas, the order of historical events, or a defect in a specific software version (for example with a vulnerability identifier). Current expert consensus is not a fact: that experts today consider a method secure is an assessment that a later finding can overturn, so it is stored as the current opinion of its holder, with date.
+- Q: What should the assistant answer when asked an unqualified classification question such as "Is Pluto a planet?" → A: Answer under the currently authoritative definition, name it, and add a short note that the definition has changed over time or that other positions exist.
 - Q: Should an archived source copy be deletable on request even though claims rely on it? → A: No routine deletion; the wiki is private to each user and its history keeps every state. In exceptional cases the owner must still be able to remove specific content permanently from the history.
 - Owner's clarification: contradictions are not always errors. On matters of opinion (social, political, philosophical, economic topics) differing positions are legitimate and may even be wanted to make differences visible. They are shown side by side with their holders and sources, and the user is not asked to decide between them.
 
@@ -63,6 +64,7 @@ Before any proposed claim is integrated, the system checks it against what the w
 6. **Given** a free-text claim that appears to contradict an existing structured fact, **When** it is checked, **Then** the suspected conflict is raised only as a "possible disagreement" for the user and is never decided automatically.
 7. **Given** two claims of the opinion kind that take different positions on the same question (for example two economic schools of thought), **When** the second is integrated, **Then** both are kept as positions attributed to their holders and sources, shown together in an overview of viewpoints, and the user is neither asked to decide nor reminded.
 8. **Given** a statement of fact inside an opinion-heavy topic (for example a statistic or a date), **When** it contradicts another factual claim, **Then** it is handled as a disagreement as in the scenarios above and not as a viewpoint.
+9. **Given** classifications of the same thing under different definitions or from different times (for example "a planet" under an older convention and "not a planet" under the current definition), **When** they are integrated, **Then** each is kept as a scoped claim naming its definition and none is marked as a disagreement.
 
 ---
 
@@ -80,6 +82,7 @@ A user submits a task that spans several fields, for example "build a black hole
 2. **Given** a task that needs only one field, **When** the user submits it, **Then** only the fitting expert is engaged.
 3. **Given** a task that needs knowledge no expert holds, **When** the user submits it, **Then** the assistant states which knowledge is missing instead of presenting an unfounded answer as fact.
 4. **Given** retrieved knowledge that differs from what the underlying model would say on its own, **When** the assistant answers, **Then** it follows the retrieved knowledge and cites it.
+5. **Given** an unqualified classification question (for example "Is Pluto a planet?"), **When** the assistant answers, **Then** it answers under the currently authoritative definition, names that definition, and notes briefly that the definition changed over time or that other positions exist, where that is the case.
 
 ---
 
@@ -152,6 +155,9 @@ When a task needs knowledge an expert does not hold, the assistant can look it u
 - A fact is replaced by a newer finding: the old fact is marked superseded with its period of validity and stays in the history; it is no longer used in answers except when a task asks for the earlier state.
 - A statement of expert consensus (for example that a cryptographic method is considered secure) is submitted: it is stored as an assessment attributed to the expert body and date, never as a fact; when the prevailing assessment changes, the earlier assessments stay visible with their dates.
 - A measured value differs between sources or experiments: the values are shown with their uncertainties and measuring sources, and the fact is marked contested rather than one value being chosen.
+- An authority adopts a new definition of a term (for example what counts as a planet, or how a unit is defined): the new definition supersedes the old one with its validity period, computed classifications are recomputed, and earlier classifications stay in the history with the definition and period they belonged to.
+- A term is used in a claim but the wiki holds no definition for it: the classification is stored as a position, marked ambiguous, until a definition is added.
+- The definition itself is disputed (for example some experts reject an official definition): the official definition is a fact about a decision, the dispute is shown as positions with their holders.
 - Content is removed from the history at the owner's request: every reference to it (a claim, a stored evaluation task, an earlier wiki state) is shown as "removed" and never silently points elsewhere.
 - The assistant's own earlier answer or a page generated by a language model is offered as a source: it is rated low by default and a statement derived from the assistant's own output is never accepted as a source.
 
@@ -247,6 +253,14 @@ When a task needs knowledge an expert does not hold, the assistant can look it u
 - **FR-058**: A claim MUST count as a fact only if its type can be verified independently of anyone's belief: a definition or mathematical statement, a formula, a measured value with its uncertainty and measuring source, a dated event or the order of events, or the behaviour or defect of a specific software version (for example with its vulnerability identifier). Normally, it MUST be structured and pass all mechanical checks of its type. The user MAY explicitly release a structured or free-text claim of a verifiable type as a fact despite a missing structure or failed or unavailable mechanical check; the system MUST mark it as "user-released" and MUST NOT present it as mechanically verified. A release MUST NOT make an assessment, expert consensus, recommendation, interpretation or forecast count as a fact; those remain positions.
 - **FR-059**: For every fact the system MUST show an evidence status computed from its sources: single source, corroborated (several independent sources of sufficient credibility agree), contested (open disagreement) or superseded (replaced by a newer finding, history kept). The system MUST show the numbers behind the status (how many independent sources agree or disagree) and MUST NOT label anything "established" or "consensus" on its own.
 
+**Definitions and classifications**
+
+- **FR-062**: A definition (of a term, a category or a unit) MUST be stored as a versioned claim with its holder (the authority or school that sets it), the date it was adopted, the period for which it holds and, where possible, its criteria in structured form; a newer definition MUST supersede an older one with the history kept.
+- **FR-063**: Every classifying claim ("X is a Y") MUST name the definition it relies on; a classifying claim without a named definition MUST be marked ambiguous and MUST NOT count as a fact.
+- **FR-064**: The same classification under different definitions or at different times MUST be kept as separate scoped claims and MUST NOT be marked as a disagreement.
+- **FR-065**: Where the criteria of a definition are structured and the relevant properties of the thing are known facts, the system MUST compute the classification by deterministic code and MUST recompute it when a definition or a property changes.
+- **FR-066**: An unqualified classification question MUST be answered under the currently authoritative definition, the answer MUST name that definition and MUST add a short note when the definition changed over time or other positions exist. If no authoritative definition is known, the answer MUST say so and show the known definitions.
+
 **Viewpoints**
 
 - **FR-054**: A claim of the opinion kind MUST be stored as a position attributed to its holder (a person, an institution or a school of thought) in addition to its source; differing positions on the same question are legitimate and MUST NOT be treated as errors.
@@ -275,6 +289,7 @@ When a task needs knowledge an expert does not hold, the assistant can look it u
 - **Credibility Rating**: A coarse, human-readable level with stated reasons, set by the system's published criteria and changeable by the user.
 - **Disagreement**: A marker linking two or more factual claims that contradict each other, with the reason, detection date and, once decided, the user's decision.
 - **User Position**: A decision or own claim of the user, stored as the user's, never replacing source claims.
+- **Definition and Classification**: A definition fixes what a term means, with holder, adoption date, validity period and, where possible, structured criteria; a classification is the derived statement that a thing falls under a term, always relative to a named definition.
 - **Position and Viewpoint Overview**: A position is an opinion-kind claim attributed to its holder; the overview groups the positions on one question side by side without ranking them and without requiring a decision.
 - **Proposal**: A claim waiting in intake, with the results of the source check, duplicate check and contradiction check.
 - **Task / Run / Check / Evaluation Task**: A user's request; one execution of it with its plan and report; an automatic verification with its outcome; and a stored, replayable run.
@@ -310,6 +325,8 @@ When a task needs knowledge an expert does not hold, the assistant can look it u
 - **SC-019**: In 100% of claims treated as facts, the claim is of a verifiable type and either is structured and passes all mechanical checks of that type or is explicitly released by the user and marked as user-released; claims of position-only types are never facts. In a test set of free-text claims that contradict structured facts, at least 90% are raised as possible disagreements.
 - **SC-020**: In a test set of expert-consensus statements (for example "this method is considered secure"), none is treated as a fact and 100% are stored with their holder and date.
 - **SC-021**: After content is removed from the history in a test, 100% of references to it are shown as "removed" and none points silently to other content.
+- **SC-022**: In a test with a term that has an earlier and a current definition, 100% of classifications name their definition, none is marked as a disagreement, and after a new definition is added 100% of computed classifications are updated without manual edits.
+- **SC-023**: In 100% of answers to unqualified classification questions where the definition changed over time or other positions exist, the answer names the definition used and mentions the change or the other positions.
 
 ## Assumptions
 
