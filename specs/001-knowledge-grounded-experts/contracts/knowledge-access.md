@@ -18,7 +18,7 @@ The user and the vault's own assistant act with their own rights (the assistant 
 |---|---|---|
 | `ask` | question text, optional expert | Claims relevant to the question, ordered deterministically; each with quote, source version, credibility and its explanation, frame, validity, evidence status; for every disagreement or position set, all sides; stated gaps |
 | `search` | terms or structured query (subject, property, scope) | Ranked claim ids with the same fields as `ask` |
-| `where_from` | claim id | Quote, archive location (which device holds the file), retrieval details, chain to the primary source |
+| `where_from` | claim id | Quote, last confirmed archive holder when its location report is current or `unknown`, retrieval details, chain to the primary source |
 | `disagreements` | optional expert | Open disagreements with claims side by side |
 | `viewpoints` | question | Positions with holders and sources, unranked |
 | `propose` | claim draft (structured or free text), source reference or supplied text, optional expert and frame | `proposal_id`, stage, check results or rejection reason. Attributed to the caller's `Actor`, starts unrated, never integrated directly |
