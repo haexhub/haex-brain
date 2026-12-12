@@ -19,6 +19,7 @@
 - Owner's definition of a fact: facts are universal, verifiable things independent of anyone's belief, such as natural constants, formulas, the order of historical events, or a defect in a specific software version (for example with a vulnerability identifier). Current expert consensus is not a fact: that experts today consider a method secure is an assessment that a later finding can overturn, so it is stored as the current opinion of its holder, with date.
 - Q: What should the assistant answer when asked an unqualified classification question such as "Is Pluto a planet?" → A: Answer under the currently authoritative definition, name it, and add a short note that the definition has changed over time or that other positions exist.
 - Q: Must every claim name its frame (definitions, axioms, assumptions, conventions) explicitly, or may a wiki define a default frame that claims inherit? → A: Every claim names its frame explicitly. A frame is a wiki page and claims reference it by link; claims may likewise reference other claims they rely on. A wiki-level default frame is only a suggestion, never applied silently.
+- Owner's request: curated content such as frames and wiki pages must be shareable so that not every user builds everything alone, and the start-up effort should be reduced by seeding the wiki from large public sources. Resulting shape: both are designed for from the start (stable identifiers, license status, origin tracking) and built after the core (priorities P7 and P8).
 - Q: Should an archived source copy be deletable on request even though claims rely on it? → A: No routine deletion; the wiki is private to each user and its history keeps every state. In exceptional cases the owner must still be able to remove specific content permanently from the history.
 - Owner's clarification: contradictions are not always errors. On matters of opinion (social, political, philosophical, economic topics) differing positions are legitimate and may even be wanted to make differences visible. They are shown side by side with their holders and sources, and the user is not asked to decide between them.
 
@@ -136,6 +137,41 @@ When a task needs knowledge an expert does not hold, the assistant can look it u
 
 ---
 
+### User Story 7 - Seed the wiki from public sources (Priority: P7)
+
+To avoid starting from an empty wiki, the user permits a public source and names a slice of it (a set of topics or categories). The system brings the slice in through the same intake as any other knowledge, pinned to exact revisions of the source, and the user decides once for the whole slice instead of judging single claims.
+
+**Why this priority**: The start-up effort of an empty wiki is large, and seeding reduces it. It builds on everything above, and the data model must allow it from the start, but the feature itself can follow the core.
+
+**Independent Test**: Permit one public source and select a defined slice. Every item must either be integrated, pinned to its revision and rated like its source, or be rejected with a stated reason, and the only user actions needed are the decision on the slice and the confirmation of new frames.
+
+**Acceptance Scenarios**:
+
+1. **Given** a permitted source and a slice, **When** seeding runs, **Then** every item passes the same intake checks as any other proposal, is pinned to the revision it was taken from, and carries the rating of its source.
+2. **Given** a source that offers an official bulk export, **When** seeding runs, **Then** the export is used instead of fetching page by page.
+3. **Given** a later revision of a seeded page, **When** it is noticed, **Then** it arrives as proposals through intake and never overwrites local content silently.
+4. **Given** a source the project has not permitted, **When** seeding is requested, **Then** nothing is fetched.
+
+---
+
+### User Story 8 - Share and import curated knowledge (Priority: P8)
+
+A user who has put effort into curating frames, definitions, concept pages or claims can export them as a package and give it to others. The recipient's system does not trust the package: it re-verifies every claim against the sources, checks for contradictions with the recipient's own wiki, and shows a summary on which the recipient decides once for the whole package. Sharing is always an explicit action; nothing leaves a wiki automatically.
+
+**Why this priority**: Sharing spares every user from building everything alone, and frames and definitions in particular are small and widely reusable. It depends on the intake and the provenance model, so it comes last, but those must be designed for it now.
+
+**Independent Test**: Export a selection from one wiki and import it into an empty wiki. Every claim must re-verify with identical content and carry its origin; a package seeded with faulty claims must show them in the summary and integrate nothing before the decision.
+
+**Acceptance Scenarios**:
+
+1. **Given** a selection of frames, definitions and claims, **When** the user exports it, **Then** the package carries, per claim, the verbatim quote, source reference, retrieval details, source fingerprint, frame links, publisher and version, and contains no copies of sources whose license does not allow redistribution.
+2. **Given** a package, **When** another user imports it, **Then** every claim is re-verified against that user's own copy of the source and checked against the existing wiki, and nothing is integrated before the user accepts the summary.
+3. **Given** a package containing a claim whose quote cannot be found or whose source changed, **When** it is imported, **Then** the claim is reported in the summary and not integrated.
+4. **Given** an accepted import, **When** the publisher later releases an update, **Then** it arrives as proposals through the same package decision and the recipient's own decisions, positions and ratings stay untouched.
+5. **Given** an accepted import, **When** the user rejects it later, **Then** the whole import can be removed as a batch without touching the user's own content.
+
+---
+
 ### Edge Cases
 
 - A source is corrected or removed after it was archived: the earlier archived copy stays; a newer copy is stored as a new version of the source, and claims that rest on the changed passage are flagged for review.
@@ -166,6 +202,12 @@ When a task needs knowledge an expert does not hold, the assistant can look it u
 - A frame page does not exist yet when a claim needs it: intake creates it as an unconfirmed frame, which cannot be used to separate otherwise contradicting claims until it is confirmed.
 - A language model assigns different frames to two contradicting claims, which would hide the contradiction: the comparison treats unconfirmed or name-only frames as the same frame, so the contradiction is still raised.
 - Two experts deliver parts that mix conventions (geometric units with SI values, opposite metric signs): the mismatch is raised before delivery.
+- A shared package contains a claim whose quote does not occur in the importer's copy of the source (the source changed, or the claim was fabricated): the claim is reported in the import summary and not integrated.
+- The content of a source differs from the fingerprint recorded by the publisher: the claim is flagged "source changed since publication" and not integrated automatically.
+- A source's license is unknown or forbids redistribution: its archived copy is never included in an export, and the claim travels with reference, quote, fingerprint and retrieval details only.
+- A publisher releases an update to an accepted package: the update arrives as proposals and never overwrites the importer's own claims, decisions, positions or ratings.
+- A seeded public page is vandalized or unstable at the time of seeding: the seeded content is pinned to one exact revision, and later revisions arrive as updates through intake.
+- A seeded encyclopedic page cites primary sources: the chain is recorded but the claim is not presented as verified against them unless that was checked.
 - Content is removed from the history at the owner's request: every reference to it (a claim, a stored evaluation task, an earlier wiki state) is shown as "removed" and never silently points elsewhere.
 - The assistant's own earlier answer or a page generated by a language model is offered as a source: it is rated low by default and a statement derived from the assistant's own output is never accepted as a source.
 
@@ -274,6 +316,23 @@ When a task needs knowledge an expert does not hold, the assistant can look it u
 - **FR-070**: Two claims MUST be kept apart as scoped claims (not a disagreement) only if their frames are confirmed and differ in a checkable respect (different axioms, definitions, conventions or validity range), not merely by name; a frame created automatically by intake and not yet confirmed MUST be treated, for this comparison, as the same frame as any other claim's frame.
 - **FR-071**: Before a result is delivered, the system MUST compare the frames of the experts' contributions and detect mismatches of conventions (such as units, sign conventions, coordinate systems and the model used), and the run report MUST name the frames the result rests on.
 
+**Seeding from public sources**
+
+- **FR-072**: The system MUST be able to seed a wiki from permitted public sources in limited slices (for example a set of topics or categories); every seeded item MUST pass the same intake as any other proposal, and seeding MUST NOT bypass any check.
+- **FR-073**: Seeded content MUST be pinned to the exact revision of the source it was taken from, and later revisions MUST arrive as updates through intake.
+- **FR-074**: Acquisition from a public source MUST follow the source's published access rules (terms of use, rate limits) and MUST prefer an official bulk export over fetching page by page where one is offered; it is allowed only from sources the project has permitted (FR-028).
+- **FR-075**: Claims seeded from a secondary source (such as an encyclopedia) MUST keep the credibility rating of that secondary source, MUST record the chain to the sources it cites where available, and MUST NOT be presented as verified against those cited sources unless that has been checked.
+
+**Sharing**
+
+- **FR-076**: Nothing MUST leave a wiki without an explicit export action by the user. The user MUST be able to export a selection (frames, definitions, concept pages, claims) as a portable package; for every claim the package MUST carry the verbatim quote, the source reference, retrieval details, the content fingerprint of the source version, the frame links, the publisher and the package version.
+- **FR-077**: Every source MUST carry a license status (a known license, or unknown). An export MUST include an archived copy of a source only if its license permits redistribution, and MUST carry along any attribution and share-alike obligations.
+- **FR-078**: An import MUST re-run the full intake on every claim: the quote is checked against the importer's own copy of the source, and contradictions are checked against the importer's wiki. Nothing MUST be trusted because it was shared.
+- **FR-079**: An import MUST be one explicit decision per package: before anything is integrated, the user MUST see a summary (verified, failed, conflicting, new frames, publisher) and accept or reject the package without having to judge single claims.
+- **FR-080**: Imported items MUST record their origin (publisher, package, version); the publisher MUST carry a credibility rating like any source and start as unrated; an accepted import MUST be removable as a batch.
+- **FR-081**: Updates from a publisher MUST arrive as proposals through the same package decision and MUST NOT silently overwrite local claims; the importer's own decisions, positions and ratings MUST remain local and untouched.
+- **FR-082**: Concepts, frames, claims and sources MUST have identifiers that are stable and portable across wikis so that content from different publishers can be matched; for concepts an established public identifier scheme SHOULD be reused where one exists.
+
 **Viewpoints**
 
 - **FR-054**: A claim of the opinion kind MUST be stored as a position attributed to its holder (a person, an institution or a school of thought) in addition to its source; differing positions on the same question are legitimate and MUST NOT be treated as errors.
@@ -305,6 +364,8 @@ When a task needs knowledge an expert does not hold, the assistant can look it u
 - **Frame**: A wiki page that fixes the basis under which claims hold: definitions, axioms, assumptions, models with their range of validity, or conventions such as units and sign conventions; versioned, with holder, date, validity and parent frames.
 - **Definition and Classification**: A definition fixes what a term means, with holder, adoption date, validity period and, where possible, structured criteria; a classification is the derived statement that a thing falls under a term, always relative to a named definition.
 - **Position and Viewpoint Overview**: A position is an opinion-kind claim attributed to its holder; the overview groups the positions on one question side by side without ranking them and without requiring a decision.
+- **Package and Publisher**: A package is a portable, versioned selection of wiki content with the evidence needed to re-verify it; a publisher is the person or group that curated and shares it, with a credibility rating like any source.
+- **License Status**: Whether a source's license is known and what it permits (redistribution, attribution, share-alike) or whether it is unknown.
 - **Proposal**: A claim waiting in intake, with the results of the source check, duplicate check and contradiction check.
 - **Task / Run / Check / Evaluation Task**: A user's request; one execution of it with its plan and report; an automatic verification with its outcome; and a stored, replayable run.
 - **Claim Class and Type**: Whether a claim is structured or free text, and its type (definition, formula, measured value, event, software behaviour, procedure, assessment or opinion).
@@ -329,7 +390,7 @@ When a task needs knowledge an expert does not hold, the assistant can look it u
 - **SC-009**: For a defined set of at least 10 cross-domain reference tasks, including the black hole simulation, at least 70% yield a result for which automatic checks cover every essential result part and all such checks pass; a result with an essential part labelled unverified under FR-032 does not count as successful.
 - **SC-010**: 100% of runs, including failed ones, produce a complete stored evaluation task, and a person who did not run it can replay it in a single step.
 - **SC-011**: No run fetches from a source that the project has not permitted.
-- **SC-012**: In 100% of integrated claims, the quote occurs in the archived source version, and in 100% of integrated structured claims every number, unit and vocabulary term occurs in the quote.
+- **SC-012**: In 100% of integrated claims, the quote occurs in the archived source version, and in 100% of integrated structured claims the quote supports each subject, property, value, scope and qualifier and binds them correctly, as checked by the validators of FR-039.
 - **SC-013**: In a test set of German and English source pairs seeded with translation traps (scale words such as "billion", decimal comma versus point, dropped negation or hedge), at least 95% of faulty proposals are rejected or flagged and none is integrated unflagged.
 - **SC-014**: A person replaying an intake observes the same proposal, decisions and wiki changes as in the original intake, even when external services are unavailable.
 - **SC-015**: Over a simulated period of three months with a realistic workload, the only actions required from the user are decisions on disagreements and their own rating overrides; no scheduled maintenance task is required.
@@ -345,6 +406,11 @@ When a task needs knowledge an expert does not hold, the assistant can look it u
 - **SC-025**: In a test with contradicting claims deliberately placed under unconfirmed or name-only-different frames, 100% are still raised as disagreements.
 - **SC-026**: In a test with deliberately mixed conventions between two expert contributions (units, sign conventions, coordinates), at least 95% of mismatches are detected before delivery.
 - **SC-027**: After a frame or a depended-on claim is changed in a test, 100% of dependent claims are marked "to be rechecked" without manual action.
+- **SC-028**: In a round trip test (export from one wiki, import into an empty one), 100% of claims re-verify with identical content and carry their origin.
+- **SC-029**: In an import test with seeded faulty claims (quote absent, source changed, conflicting claim), at least 95% are listed in the summary, and nothing is integrated before the package decision.
+- **SC-030**: In export tests with sources of unknown or restrictive license, no archived copy of such a source is included, and 100% of required attributions are carried along.
+- **SC-031**: In a seeding test with a defined slice of a public source, every item is either integrated and pinned to a revision or rejected with a stated reason, and the only user actions required are the decision on the slice and confirmations of new frames.
+- **SC-032**: After an accepted import is removed in a test, none of its items remains and the user's own content is unchanged.
 
 ## Assumptions
 
@@ -358,6 +424,10 @@ When a task needs knowledge an expert does not hold, the assistant can look it u
 - The number of revision attempts after a failed check is a project setting with a small default.
 - The assistant relies on an existing general-purpose language model supplied by the user; selecting, hosting and tuning that model is outside this milestone.
 - Automatic proof checking and formal derivation logic (for example with a proof assistant) are out of scope for this milestone; frames and dependencies are recorded and compared, not logically derived.
+- Sharing and seeding (priorities P7 and P8) may be moved to a later milestone, but this milestone's data model must already provide stable portable identifiers, license status per source and origin tracking so that they can be added without changing existing content.
+- Sharing is always an explicit user action and no central server is part of this milestone: packages are exchanged through files or a repository that the users choose.
+- Sharing excerpts and records of third-party sources can be restricted by law in some places; the system tracks license status and shares nothing it cannot show to be allowed. This specification is not legal advice.
+- Seeding starts with authoritative, well-structured public sources (standards bodies, specifications, official documentation) and uses large encyclopedic sources only in limited slices; the exact sources are chosen during planning.
 - Reading text from images (scans) is out of scope; only sources with extractable text are supported.
 - The wiki is written in German; sources are expected in English and German first. Vocabularies and the rules for numbers, negation and hedging are maintained as data per supported language; further languages can be added later.
 - Domains of this milestone (constants, formulas, software interfaces, versions) are largely structurable; where a statement cannot be structured it is stored as free text with a lower depth of checking rather than excluded.
