@@ -39,7 +39,7 @@ State transitions of a claim: `proposed → integrated` (all intake checks passe
 | **SourceVersion** | `id` (derived from `source_id` + archived-byte hash), `source_id`, `archive_hash`, `retrieved_at`, `retrieved_from`, `acquired_on_device`, `revision` (repositories: exact revision identifier, FR-053), `original_blob`, `text_blob`, `extractor_version` | A changed re-fetch creates a new version; earlier ones stay (FR-007). Identical bytes from different sources remain distinct source versions while sharing blob storage. PDFs keep both original and extracted text (FR-052). `acquired_on_device` records provenance, not current presence. |
 | **Blob** (metadata synchronised: `sha256`, `size`), **BlobLocation** (`_no_sync`: `sha256`, `vault_device_uuid`, `path_under_brain_folder`, `present`) and **ArchiveLocationReport** (synchronised: `sha256`, `vault_device_uuid`, `present`, `checked_at`) | | Blob files are content-addressed. Each device checks its local `BlobLocation` and synchronises a report, refreshed whenever the vault opens and whenever a file is added or removed; only a fresh positive report identifies a current holder. A report is fresh when `checked_at` is younger than the setting `archive_report_max_age_days` (default 30); the date of `checked_at` is always shown. If reports are absent or stale, the claim says the archive location is unknown rather than using `acquired_on_device` as proof. Removal under FR-061 deletes the file on each device that holds it and updates its report. |
 | **CredibilityRating** | `id`, `source_id`, `level` (`unrated`, `low`, `medium`, `high`), `reasons`, `set_by` (`rule`, `user`), `rule_id`, `at` | History kept (FR-009). The claim-level credibility is computed, not stored; `credibility.rs` returns the value and its explanation. |
-| **LicenseStatus** | value on Source: `known(permits: redistribution, attribution, share_alike)`, `unknown` | `unknown` blocks export of archived copies and excerpts (FR-077, Story 8). |
+| **LicenseStatus** | value on Source: `known(permits: redistribution, attribution, share_alike)`, `unknown` | A known license that forbids redistribution blocks the archived copy (and a quote only if it forbids that too); `unknown` blocks nothing and is stated as unknown, never replaced by an assumed license (FR-076, FR-077). |
 
 ## Disagreements and positions (Story 2)
 
@@ -75,7 +75,7 @@ State transitions of a claim: `proposed → integrated` (all intake checks passe
 Not built in this milestone; the above already provides what they need:
 
 - stable `id` and `origin_id` on pages, claims, frames, sources, definitions;
-- per-source `license_status` and a per-claim derived "may share excerpt" that is false whenever any quote's source has unknown or restrictive status;
+- per-source `license_status` and a per-claim derived "may share excerpt" that is false only when a quote's source has a known license forbidding it, plus a count of items with unknown license for the export summary;
 - `SourceVersion` fingerprints and `extractor_version` so an importer can re-verify quotes instead of trusting the package;
 - a `Package` manifest (`id`, `version`, `publisher_id`, `contents[]`, `created_at`) and `Publisher` with a rating like any source, kept in `brain-core::package`.
 
