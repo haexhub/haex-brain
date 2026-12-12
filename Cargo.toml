@@ -1,0 +1,62 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/brain-core",
+    "crates/brain-store",
+    "crates/brain-sources",
+    "crates/brain-kb",
+    "crates/brain-run",
+    "crates/brain-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+publish = false
+
+# Unsafe code is forbidden in every crate; each crate opts in with `[lints] workspace = true`.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[workspace.dependencies]
+# Internal crates
+brain-core = { path = "crates/brain-core" }
+brain-store = { path = "crates/brain-store" }
+brain-sources = { path = "crates/brain-sources" }
+brain-kb = { path = "crates/brain-kb" }
+brain-run = { path = "crates/brain-run" }
+
+# Pure dependencies (brain-core)
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+uuid = { version = "1", features = ["v4", "v5", "serde"] }
+sha2 = "0.11"
+unicode-normalization = "0.1"
+regex = "1"
+thiserror = "2"
+
+# Storage; same features as haex-crdt so both link one SQLCipher build
+rusqlite = { version = "0.40", features = [
+    "bundled-sqlcipher-vendored-openssl",
+    "functions",
+    "hooks",
+    "limits",
+    "preupdate_hook",
+] }
+
+# Source edge; versions of reqwest, pdf-extract and lopdf follow haex-vault
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+gix = { version = "0.91", default-features = false, features = ["sha1"] }
+pdf-extract = "0.12"
+lopdf = "0.42"
+
+# Headless JavaScript sandbox for checks
+rquickjs = "0.15"
+
+# Command line
+clap = { version = "4", features = ["derive"] }

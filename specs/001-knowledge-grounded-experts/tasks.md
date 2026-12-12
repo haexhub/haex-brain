@@ -33,13 +33,13 @@ description: "Task list for the knowledge-grounded multi-expert assistant"
 
 **Purpose**: Workspace, checks and conventions.
 
-- [ ] T001 Create the Cargo workspace in `Cargo.toml` with members `crates/brain-core`, `crates/brain-store`, `crates/brain-sources`, `crates/brain-kb`, `crates/brain-run`, `crates/brain-cli`, edition 2021, resolver 2, shared `[workspace.dependencies]`, and `#![forbid(unsafe_code)]` policy via workspace lints
-- [ ] T002 [P] Create `crates/brain-core/Cargo.toml` and `crates/brain-core/src/lib.rs` with only pure dependencies (`serde`, `serde_json`, `toml`, `uuid`, `sha2`, `unicode-normalization`, `regex`, `thiserror`); no I/O, no async, no Tauri
-- [ ] T003 [P] Create `crates/brain-store/Cargo.toml` and `src/lib.rs` (depends on `brain-core`, `rusqlite` with the same features as haex-crdt: `bundled-sqlcipher-vendored-openssl`)
-- [ ] T004 [P] Create `crates/brain-sources/Cargo.toml` and `src/lib.rs` (depends on `brain-core`; `reqwest`, `gix`, `pdf-extract` 0.12 and `lopdf` 0.42 at the vault's versions)
-- [ ] T005 [P] Create `crates/brain-kb/Cargo.toml` and `src/lib.rs` (depends on `brain-core`, `brain-store`, `brain-sources` only; no `brain-run`, no model crate)
-- [ ] T006 [P] Create `crates/brain-run/Cargo.toml` and `src/lib.rs` (depends on `brain-core`, `brain-store`, `brain-sources`, `brain-kb`; `rquickjs`)
-- [ ] T007 [P] Create `crates/brain-cli/Cargo.toml` and `src/main.rs` (binary `brain`, depends on the other crates; `clap`)
+- [x] T001 Create the Cargo workspace in `Cargo.toml` with members `crates/brain-core`, `crates/brain-store`, `crates/brain-sources`, `crates/brain-kb`, `crates/brain-run`, `crates/brain-cli`, edition 2021, resolver 2, shared `[workspace.dependencies]`, and `#![forbid(unsafe_code)]` policy via workspace lints
+- [x] T002 [P] Create `crates/brain-core/Cargo.toml` and `crates/brain-core/src/lib.rs` with only pure dependencies (`serde`, `serde_json`, `toml`, `uuid`, `sha2`, `unicode-normalization`, `regex`, `thiserror`); no I/O, no async, no Tauri
+- [x] T003 [P] Create `crates/brain-store/Cargo.toml` and `src/lib.rs` (depends on `brain-core`, `rusqlite` with the same features as haex-crdt: `bundled-sqlcipher-vendored-openssl`)
+- [x] T004 [P] Create `crates/brain-sources/Cargo.toml` and `src/lib.rs` (depends on `brain-core`; `reqwest`, `gix`, `pdf-extract` 0.12 and `lopdf` 0.42 at the vault's versions)
+- [x] T005 [P] Create `crates/brain-kb/Cargo.toml` and `src/lib.rs` (depends on `brain-core`, `brain-store`, `brain-sources` only; no `brain-run`, no model crate)
+- [x] T006 [P] Create `crates/brain-run/Cargo.toml` and `src/lib.rs` (depends on `brain-core`, `brain-store`, `brain-sources`, `brain-kb`; `rquickjs`)
+- [x] T007 [P] Create `crates/brain-cli/Cargo.toml` and `src/main.rs` (binary `brain`, depends on the other crates; `clap`)
 - [ ] T008 Add `scripts/check-structure.sh`: fails when `brain-core` depends on an I/O crate (`tokio`, `reqwest`, `rusqlite`, `gix`, `rquickjs`), when `brain-kb` depends on `brain-run` or on any model crate, when a hand-written source file exceeds 500 lines, or when an inline `#[cfg(test)] mod x { ... }` body appears in a production file
 - [ ] T009 Add `.github/workflows/ci.yml` running `cargo fmt --check`, `cargo clippy --all-targets -D warnings`, `cargo test --workspace` and `scripts/check-structure.sh`; add `rustfmt.toml` and `.gitignore` entry `target/`
 - [ ] T010 [P] Create `docs/integration.md` with the headings "Migrations", "Ports", "Chat tools", "Knowledge rights group", "Open items" so vault-side work is tracked from the start (content filled by the vault tasks below)
