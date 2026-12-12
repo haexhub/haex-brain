@@ -46,6 +46,16 @@ How to see each story work once the matching tasks are done. All commands use th
 1. Ask for a topic absent from all wikis with one source permitted.
 2. Expect: archived sources, proposals through the same intake, new claims in the right wiki, and a result that uses them. With no permitted source, expect a statement of the missing knowledge and no fetch.
 
+## Story 9: other agents and models
+
+1. Switch the assistant's own model off (CLI: no model endpoint configured). Run `brain ask`, search, `sources verify` and the history commands. Expect all to work.
+2. Propose a structured claim without a model. Expect the same pass or fail as with the model.
+3. Connect a second agent through the vault's MCP server with the `knowledge` group set to read: it gets answers with provenance, disagreements and the "quoted data" marking; with the group off it gets nothing and the attempt is logged; with read and propose its proposal appears unrated, attributed to it, and is not integrated before the checks.
+
+## Archives on another device
+
+On a second device without `brain/` files, open a claim. Expect quote, source reference, fingerprint, retrieval details and "archive on device X", and no local "verified" mark unless the recorded verification exists.
+
 ## Stories 7 and 8 (data model only in this milestone)
 
 Verify with unit tests that identifiers are stable under export and re-import of a fixture, that license status blocks excerpt export when unknown, and that history removal leaves a "removed" marker instead of a broken reference (two-replica test in the vault, research R5).

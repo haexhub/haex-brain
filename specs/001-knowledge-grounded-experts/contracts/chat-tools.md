@@ -1,6 +1,6 @@
 # Contract: Chat Tools
 
-The chat of haex-vault is the way to operate brain. The vault's agent sees these tools, registered through the chat tool offer. All results are structured and carry record ids so that every statement in an answer can be traced. Rights are checked by the vault's profile grants (one set for the whole assistant); there is nothing to configure per expert.
+The chat of haex-vault is the way to operate brain. The vault's agent sees these tools, registered through the chat tool offer. All results are structured and carry record ids so that every statement in an answer can be traced. Rights are checked by the vault's profile grants (one set for the whole assistant); there is nothing to configure per expert. The read and propose tools (`brain_ask`, `brain_where_from`, `brain_disagreements`, `brain_propose`, `brain_proposals`) are the knowledge-base interface of [knowledge-access.md](knowledge-access.md) and are also offered to other agents; the remaining tools belong to the assistant and the user.
 
 | Tool | Purpose | Input | Result |
 |---|---|---|---|

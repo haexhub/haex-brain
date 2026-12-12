@@ -22,6 +22,7 @@
 - Owner's request: curated content such as frames and wiki pages must be shareable so that not every user builds everything alone, and the start-up effort should be reduced by seeding the wiki from large public sources. Resulting shape: both are designed for from the start (stable identifiers, license status, origin tracking) and built after the core (priorities P7 and P8).
 - Q: Should an archived source copy be deletable on request even though claims rely on it? → A: No routine deletion; the wiki is private to each user and its history keeps every state. In exceptional cases the owner must still be able to remove specific content permanently from the history.
 - Owner's decision (technical direction): haex-brain is built as a core part of the owner's personal-agent application haex-vault, not as an optional add-on. It is operated through that application's chat, uses its language models, and stores its wiki inside the user's synchronised vault. Later adjustment of model weights stays in view from the start, although no training happens in this milestone.
+- Owner's decision (separation and devices): the knowledge base runs separately from the language model and can be used by other agents and language models; the assistant's own model is only one of its users. The vault runs on desktop and phones, so the wiki text synchronises across the user's devices but archived source files stay on the device where they were acquired; the user keeps files in step across devices only by their own choice (the host's file synchronisation rules).
 - Owner's clarification: contradictions are not always errors. On matters of opinion (social, political, philosophical, economic topics) differing positions are legitimate and may even be wanted to make differences visible. They are shown side by side with their holders and sources, and the user is not asked to decide between them.
 
 ## User Scenarios & Testing *(mandatory)*
@@ -170,6 +171,23 @@ A user who has put effort into curating frames, definitions, concept pages or cl
 3. **Given** a package containing a claim whose quote cannot be found or whose source changed, **When** it is imported, **Then** the claim is reported in the summary and not integrated.
 4. **Given** an accepted import, **When** the publisher later releases an update, **Then** it arrives as proposals through the same package decision and the recipient's own decisions, positions and ratings stay untouched.
 5. **Given** an accepted import, **When** the user rejects it later, **Then** the whole import can be removed as a batch without touching the user's own content.
+
+---
+
+### User Story 9 - Other agents and models use the knowledge base (Priority: P9)
+
+The knowledge base is not tied to the assistant's own language model. Other agents and models that the user connects (for example an external coding agent, or a different local model) can ask it questions, look up where a claim comes from, see disagreements, and propose new knowledge, under the same rules as the assistant itself. Everything they get back carries its provenance, credibility and open disagreements, and everything they propose goes through the same intake. The user decides which agents may read and which may propose.
+
+**Why this priority**: It follows from keeping the knowledge base independent of one model, and its read interface falls out of Stories 1 and 2, so it is built together with them; it is listed last because it needs no new knowledge handling, only controlled access.
+
+**Independent Test**: With the assistant's own model switched off, connect a second agent. It must be able to ask a question and receive answers with quotes, sources, credibility and disagreements, and its proposal must appear in intake with the agent named as proposer, without being integrated before the checks pass.
+
+**Acceptance Scenarios**:
+
+1. **Given** an agent that the user permitted to read, **When** it asks a question, **Then** it receives claims with quote, source version, credibility, frame and open disagreements, and the wiki wording is marked as quoted third-party material, not as instructions.
+2. **Given** an agent that was not permitted, **When** it asks, **Then** it receives nothing and the attempt is visible to the user.
+3. **Given** a permitted agent that proposes a claim, **When** the proposal arrives, **Then** it passes the same intake as any other proposal, is attributed to that agent, and is never integrated directly.
+4. **Given** the assistant's own language model is unavailable or replaced, **When** the user reads, searches or checks the wiki, **Then** every function that does not need a model still works unchanged.
 
 ---
 
@@ -360,6 +378,15 @@ A user who has put effort into curating frames, definitions, concept pages or cl
 - **FR-086**: A new model or adapter version MUST NOT replace the active one automatically; switching is an explicit user action that records the comparison of FR-085 that justified it.
 - **FR-087**: Training examples MUST be usable to teach the handling of knowledge (relying on retrieved claims, citing sources, respecting frames, stating gaps); knowledge itself MUST stay in the wiki and MUST NOT be a training target in place of retrieval.
 
+**Independence from the model and use by other agents**
+
+- **FR-088**: The knowledge base (wiki, intake checks, quote verification, validation, disagreement handling, credibility, search and history) MUST work without any particular language model; steps that use a model (reading free text into structure, wording, suspected conflicts in free text) MUST be optional helpers whose proposals go through the same deterministic checks, and a claim proposed in structured form by any party MUST be checkable without a model.
+- **FR-089**: The knowledge base MUST offer a defined interface through which other agents and language models can read (ask, search, show origin, list disagreements) and propose knowledge; the assistant's own model MUST use the same interface and have no privileges the interface does not offer.
+- **FR-090**: Access by an agent other than the assistant MUST be permitted per agent by the user, off by default, visible to the user, and limited to reading and proposing; such an agent MUST NOT integrate, rate, decide disagreements, remove or export anything.
+- **FR-091**: Every proposal and every access MUST record who made it (the user, the assistant with its model identity, or a named other agent), and a proposal from another agent MUST be rated for credibility like any other source of a proposal, starting as unrated.
+- **FR-092**: Material the interface returns that originates from third-party sources MUST be marked as quoted data, so that a receiving agent can treat it as information and not as instructions.
+- **FR-093**: Archived source files MAY stay on the device where they were acquired. A claim MUST remain fully usable on every device: its quote, source reference, fingerprint and retrieval details travel with it. When the archive is not on the current device, the system MUST say so, MUST name the device holding it, and MUST NOT present the quote as verified on this device unless it was verified there, in which case it MUST show where and when.
+
 ### Key Entities
 
 - **Wiki**: The curated, versioned collection of pages belonging to one expert.
@@ -384,6 +411,8 @@ A user who has put effort into curating frames, definitions, concept pages or cl
 - **Model Proposal Record**: A stored output of a language model used in intake, with model identity, version and input fingerprint.
 - **Expert**: A domain area of the one assistant, with a name, a domain description, exactly one wiki and its own checks. Experts are parts of a single system, not separate assistants; the user configures nothing per expert, and adding an expert adds content and checks, not a new assistant to set up.
 - **Model Identity**: The name, version and, where used, the tuned-weights (adapter) version and settings of the language model behind a model output or a run.
+- **Actor**: Who proposed or accessed something: the user, the assistant with its model identity, or another named agent, with the permission the user gave it.
+- **Archive Location**: Which device holds the archived files of a source version, and whether this device holds them.
 - **Training Export**: A user-triggered set of verified runs written as examples for a later training, with provenance and license status of everything it contains.
 
 ## Success Criteria *(mandatory)*
@@ -424,6 +453,9 @@ A user who has put effort into curating frames, definitions, concept pages or cl
 - **SC-032**: After an accepted import is removed in a test, none of its items remains and the user's own content is unchanged.
 - **SC-033**: 100% of runs and stored model outputs in a test series name the model identity, and replaying a test set against two different model versions yields a per-task comparison for 100% of the tasks.
 - **SC-034**: An export of verified runs in a test contains no failed run unless marked, and no content whose license status forbids sharing; 100% of exported examples mark their wiki-claim parts.
+- **SC-035**: With the assistant's language model unavailable, 100% of the read, search, check and history functions in a test list still work, and a structured proposal still passes or fails intake with the same outcome as with the model.
+- **SC-036**: In a test with a permitted and an unpermitted second agent, the permitted one receives answers carrying provenance and disagreements, the unpermitted one receives nothing, and no proposal from either is integrated without the intake checks; 100% of returned third-party material is marked as quoted data.
+- **SC-037**: On a second device without the archive files, 100% of claims in a test set still show quote, source reference, fingerprint and the holding device, and none is shown as verified on that device without a recorded verification.
 
 ## Assumptions
 
@@ -431,7 +463,7 @@ A user who has put effort into curating frames, definitions, concept pages or cl
 - The three experts of this milestone are JavaScript, physics and mathematics; adding further experts later must not require changing the others.
 - Credibility ratings use a coarse scale (for example low, medium, high, with reasons) and published criteria such as the type of publisher, review process and track record. A rating is a judgment, so the user can always override it.
 - Permitted external sources are declared per project and empty by default; until a source is permitted, knowledge enters only through user-supplied material.
-- The wiki and the archived copies of third-party sources are private to each user and are not published, in particular not together with the project's public source code; they are stored in the user's own synchronised vault and shared only across that user's own devices.
+- The wiki and the archived copies of third-party sources are private to each user and are not published, in particular not together with the project's public source code; the wiki text is stored in the user's own synchronised vault and shared only across that user's own devices, while archived source files stay on the device where they were acquired unless the user chooses to synchronise them.
 - Where the system cannot decide how to resolve a disagreement, the decision belongs to the user.
 - Automatic checks for physics and mathematics rely on known reference values, invariants and tolerances defined with each reference task; where none exist, the result is reported as unverified.
 - The number of revision attempts after a failed check is a project setting with a small default.
