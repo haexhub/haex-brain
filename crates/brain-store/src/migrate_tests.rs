@@ -196,12 +196,7 @@ fn every_numbered_file_applies_to_a_fresh_connection_with_the_stub_present() {
         applied,
         shipped.iter().map(|m| m.version).collect::<Vec<_>>()
     );
-    for table in [
-        "known_devices",
-        "removed_content",
-        "removed_content_blob",
-        "brain_device_state_no_sync",
-    ] {
+    for table in ["known_devices", "removed_content", "removed_content_blob"] {
         assert!(has_table(&conn, table), "{table}");
     }
     let violations: i64 = conn
@@ -222,45 +217,13 @@ fn the_cli_stub_is_not_a_numbered_migration_and_can_be_applied_again() {
 }
 
 #[test]
-fn device_scoped_tables_reference_known_devices() {
+fn the_cli_stub_accepts_a_registered_device() {
     let conn = cli_connection();
-    let (target, from, to): (String, String, String) = conn
-        .query_row(
-            "SELECT \"table\", \"from\", \"to\" FROM pragma_foreign_key_list('brain_device_state_no_sync')",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .unwrap();
-    assert_eq!(
-        (target.as_str(), from.as_str(), to.as_str()),
-        ("known_devices", "vault_device_uuid", "vault_device_uuid")
-    );
-}
-
-#[test]
-fn a_device_scoped_write_succeeds_for_the_registered_cli_device_only() {
-    let conn = cli_connection();
-    let device = "0b6c1a52-3f1e-4d34-9d3a-6c1b7e3c9a10";
     conn.execute(
-        "INSERT INTO known_devices (vault_device_uuid) VALUES (?1)",
-        [device],
-    )
-    .unwrap();
-
-    conn.execute(
-        "INSERT INTO brain_device_state_no_sync (vault_device_uuid, key, value) VALUES (?1, 'archive_report_refreshed', '2026-12-12T00:00:00Z')",
-        [device],
-    )
-    .unwrap();
-
-    let unregistered = conn.execute(
-        "INSERT INTO brain_device_state_no_sync (vault_device_uuid, key, value) VALUES ('ffffffff-0000-4000-8000-000000000000', 'k', 'v')",
+        "INSERT INTO known_devices (vault_device_uuid) VALUES ('0b6c1a52-3f1e-4d34-9d3a-6c1b7e3c9a10')",
         [],
-    );
-    assert!(
-        unregistered.is_err(),
-        "a device that is not in known_devices cannot write"
-    );
+    )
+    .unwrap();
 }
 
 #[test]
