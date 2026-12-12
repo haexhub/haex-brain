@@ -218,3 +218,10 @@ fn derivation_is_pinned_to_fixed_vectors() {
     assert_eq!(version.to_string(), "cc976eab-cb53-56d8-a9b0-4dad409b3a3a");
     assert_eq!(quote.to_string(), "23544a56-7576-50f9-b1b7-61cc223cccce");
 }
+
+#[test]
+fn claim_and_page_ids_are_random_and_distinct() {
+    assert_ne!(ClaimId::new_random(), ClaimId::new_random());
+    assert_ne!(PageId::new_random(), PageId::new_random());
+    assert_ne!(DisagreementId::new_random(), DisagreementId::new_random());
+}

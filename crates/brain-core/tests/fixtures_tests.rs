@@ -1,13 +1,15 @@
 //! The fixtures under `tests/fixtures` must say what their manifest says, otherwise every later
-//! quote and validator test built on them would test the wrong thing. The checks here use a
-//! small independent oracle instead of the production normaliser.
+//! quote and validator test built on them would test the wrong thing. The manifest is the ground
+//! truth; the checks run every quote through the production verifier.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
+use brain_core::error::QuoteError;
+use brain_core::ports::Timestamp;
+use brain_core::quote::{verify_quote, QuoteSubmission, VerificationContext};
 use serde::Deserialize;
-use unicode_normalization::UnicodeNormalization;
 
 #[derive(Deserialize)]
 struct Manifest {
@@ -43,13 +45,6 @@ fn manifest() -> Manifest {
 
 fn read(path: &str) -> String {
     fs::read_to_string(root().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
-}
-
-/// NFKC, line-break hyphenation removed, every run of whitespace folded to one space.
-fn oracle_normalise(text: &str) -> String {
-    let text: String = text.nfkc().collect();
-    let text = text.replace("-\n", "");
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[test]
@@ -114,6 +109,7 @@ fn quote_ids_are_unique_and_point_at_listed_sources() {
 #[test]
 fn every_quote_behaves_as_its_expectation_says() {
     let manifest = manifest();
+    let context = VerificationContext::new(Timestamp::from_unix_seconds(0), "fixture-device");
     for quote in &manifest.quote {
         let source = manifest
             .source
@@ -122,16 +118,37 @@ fn every_quote_behaves_as_its_expectation_says() {
             .unwrap();
         let raw = read(&source.path);
         let verbatim = raw.contains(&quote.text);
-        let normalised = oracle_normalise(&raw).contains(&oracle_normalise(&quote.text));
-        let same_language = quote.language == source.language;
+        let result = verify_quote(
+            &raw,
+            &source.language,
+            &QuoteSubmission {
+                text: &quote.text,
+                language: &quote.language,
+            },
+            &context,
+        );
 
         match quote.expect.as_str() {
-            "exact" => assert!(verbatim && same_language, "{}", quote.id),
-            "normalised" => {
-                assert!(!verbatim && normalised && same_language, "{}", quote.id)
+            "exact" => {
+                assert!(verbatim, "{}", quote.id);
+                assert!(result.is_ok(), "{}: {result:?}", quote.id);
             }
-            "not_found" => assert!(!verbatim && !normalised && same_language, "{}", quote.id),
-            "wrong_language" => assert!(!verbatim && !normalised && !same_language, "{}", quote.id),
+            "normalised" => {
+                assert!(!verbatim, "{}", quote.id);
+                assert!(result.is_ok(), "{}: {result:?}", quote.id);
+            }
+            "not_found" => {
+                assert!(!verbatim, "{}", quote.id);
+                assert_eq!(result, Err(QuoteError::NotFound), "{}", quote.id);
+            }
+            "wrong_language" => {
+                assert!(!verbatim, "{}", quote.id);
+                assert!(
+                    matches!(result, Err(QuoteError::WrongLanguage { .. })),
+                    "{}: {result:?}",
+                    quote.id
+                );
+            }
             other => panic!("{}: unknown expectation {other}", quote.id),
         }
     }

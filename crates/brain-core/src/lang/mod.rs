@@ -9,18 +9,23 @@ use serde::de::DeserializeOwned;
 
 use crate::error::LangError;
 
+mod dates;
 mod embedded;
 pub mod hedge;
 pub mod negation;
 pub mod numbers;
+mod quantity;
 pub mod terms;
+pub mod text;
 pub mod units;
 
-pub use hedge::{HedgeCue, HedgeKind, HedgeRules};
-pub use negation::NegationRules;
-pub use numbers::NumberFormat;
-pub use terms::{Term, TermTable};
-pub use units::{Prefix, UnitDef, UnitTable};
+pub use dates::DateToken;
+pub use hedge::{BoundRelation, HedgeCue, HedgeKind, HedgeMatch, HedgeRules};
+pub use negation::{NegationCue, NegationRules};
+pub use numbers::{NumberFormat, NumberToken};
+pub use quantity::Quantity;
+pub use terms::{Term, TermMatch, TermTable};
+pub use units::{ParsedUnit, Prefix, UnitDef, UnitTable};
 
 #[cfg(test)]
 mod mod_tests;
@@ -91,7 +96,7 @@ impl Vocabulary {
     }
 }
 
-fn primary_subtag(code: &str) -> String {
+pub(crate) fn primary_subtag(code: &str) -> String {
     code.split(['-', '_'])
         .next()
         .unwrap_or_default()

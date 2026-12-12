@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use brain_core::claim::ClaimType;
+
 use super::*;
 
 #[test]
@@ -38,7 +40,10 @@ fn every_section_is_read() {
     );
     assert_eq!(config.settings.max_revision_attempts, 2);
     assert_eq!(config.settings.archive_report_max_age_days, 14);
-    assert_eq!(config.settings.freshness.get("measured_value"), Some(&180));
+    assert_eq!(
+        config.settings.freshness.get(&ClaimType::MeasuredValue),
+        Some(&180)
+    );
 }
 
 #[test]
@@ -64,8 +69,10 @@ fn the_parse_error_names_the_offending_key() {
 fn invalid_settings_are_rejected() {
     let error = Config::parse("[settings]\nmax_revision_attempts = 0").unwrap_err();
     assert!(matches!(error, ConfigError::Invalid(_)), "{error:?}");
-    let error = Config::parse("[settings.freshness]\nrumour = 3").unwrap_err();
+    let error = Config::parse("[settings.freshness]\nmeasured_value = 0").unwrap_err();
     assert!(matches!(error, ConfigError::Invalid(_)), "{error:?}");
+    let error = Config::parse("[settings.freshness]\nrumour = 3").unwrap_err();
+    assert!(matches!(error, ConfigError::Parse(_)), "{error:?}");
 }
 
 #[test]

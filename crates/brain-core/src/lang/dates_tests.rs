@@ -1,0 +1,95 @@
+use crate::claim::PartialDate;
+use crate::lang::Vocabulary;
+
+fn dates(language: &str, text: &str) -> Vec<(PartialDate, String)> {
+    Vocabulary::builtin()
+        .unwrap()
+        .scan_dates(language, text)
+        .unwrap()
+        .into_iter()
+        .map(|t| (t.date, text[t.start..t.end].to_owned()))
+        .collect()
+}
+
+fn date(year: i32, month: Option<u8>, day: Option<u8>) -> PartialDate {
+    PartialDate { year, month, day }
+}
+
+#[test]
+fn iso_dates_are_read_in_every_language() {
+    assert_eq!(
+        dates("en", "released on 2026-03-12."),
+        vec![(date(2026, Some(3), Some(12)), "2026-03-12".into())]
+    );
+    assert_eq!(
+        dates("de", "seit 2026-03"),
+        vec![(date(2026, Some(3), None), "2026-03".into())]
+    );
+}
+
+#[test]
+fn german_dates_put_the_day_before_the_month_name() {
+    assert_eq!(
+        dates("de", "Am 12. März 2026 wurde es veröffentlicht"),
+        vec![(date(2026, Some(3), Some(12)), "12. März 2026".into())]
+    );
+    assert_eq!(
+        dates("de", "im Mai 2025"),
+        vec![(date(2025, Some(5), None), "Mai 2025".into())]
+    );
+}
+
+#[test]
+fn english_dates_accept_both_orders() {
+    assert_eq!(
+        dates("en", "on March 12, 2026 it shipped"),
+        vec![(date(2026, Some(3), Some(12)), "March 12, 2026".into())]
+    );
+    assert_eq!(
+        dates("en", "on 12 March 2026 it shipped"),
+        vec![(date(2026, Some(3), Some(12)), "12 March 2026".into())]
+    );
+    assert_eq!(
+        dates("en", "in May 2025"),
+        vec![(date(2025, Some(5), None), "May 2025".into())]
+    );
+}
+
+#[test]
+fn a_bare_year_is_a_date_but_a_grouped_number_is_not() {
+    assert_eq!(
+        dates("en", "back in 1969 they"),
+        vec![(date(1969, None, None), "1969".into())]
+    );
+    assert!(dates("en", "after 1,000 steps").is_empty());
+    assert!(dates("de", "nach 1.000 Schritten").is_empty());
+    assert!(dates("en", "a value of 12345 here").is_empty());
+}
+
+#[test]
+fn a_month_without_a_year_is_not_a_date() {
+    assert!(dates("de", "am 12. März gab es").is_empty());
+}
+
+#[test]
+fn impossible_months_and_days_are_not_dates() {
+    assert!(dates("en", "2026-13-01").is_empty());
+    assert!(dates("en", "2026-02-45").is_empty());
+}
+
+#[test]
+fn a_date_covers_the_coarser_date_it_agrees_with() {
+    let full = date(2026, Some(3), Some(12));
+    assert!(date(2026, None, None).is_covered_by(&full));
+    assert!(date(2026, Some(3), None).is_covered_by(&full));
+    assert!(full.is_covered_by(&full));
+    assert!(!date(2026, Some(4), None).is_covered_by(&full));
+    assert!(!full.is_covered_by(&date(2026, None, None)));
+}
+
+#[test]
+fn dates_come_in_text_order() {
+    let found = dates("en", "from 2020-01-02 until June 2021 and 2023");
+    let years: Vec<i32> = found.iter().map(|(d, _)| d.year).collect();
+    assert_eq!(years, vec![2020, 2021, 2023]);
+}

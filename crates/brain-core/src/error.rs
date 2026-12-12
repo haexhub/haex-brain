@@ -3,6 +3,8 @@
 
 use thiserror::Error;
 
+use crate::claim::ClaimType;
+
 #[cfg(test)]
 #[path = "error_tests.rs"]
 mod error_tests;
@@ -14,6 +16,15 @@ pub enum ValidationError {
     EmptyField(&'static str),
     #[error("invalid {field}: {reason}")]
     InvalidValue { field: &'static str, reason: String },
+}
+
+/// A claim kind that the data model forbids (FR-058).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum ClaimKindError {
+    #[error("a fact must be a structured claim or released by the user")]
+    FactNeedsStructureOrRelease,
+    #[error("a claim of type {0:?} is a position and never a fact")]
+    PositionTypeAsFact(ClaimType),
 }
 
 /// A quote that cannot be accepted.
@@ -41,6 +52,26 @@ pub enum IntakeError {
         from: &'static str,
         to: &'static str,
     },
+    #[error("a quote refers to a source version that is not known")]
+    UnknownSourceVersion,
+    #[error("a derived claim must list the claims it was derived from")]
+    DerivationMissing,
+    #[error("claims are listed as the origin of a claim that is not marked as derived")]
+    DerivationNotMarked,
+    #[error("claim declares itself frame-independent and also references a frame")]
+    ConflictingFrameDeclaration,
+    #[error("only the user may release a claim as a fact")]
+    ReleaseNotPermitted,
+    #[error("the claim has no content")]
+    EmptyContent,
+    #[error("a free-text position needs a holder")]
+    MissingPositionHolder,
+    #[error("a free-text assessment needs a date")]
+    MissingPositionDate,
+    #[error("only the user or the assistant may integrate a checked proposal")]
+    IntegrationNotPermitted,
+    #[error(transparent)]
+    ClaimKind(ClaimKindError),
 }
 
 /// A failed call across a host port.
@@ -75,6 +106,8 @@ pub enum LangError {
 pub enum BrainError {
     #[error(transparent)]
     Validation(#[from] ValidationError),
+    #[error(transparent)]
+    ClaimKind(#[from] ClaimKindError),
     #[error(transparent)]
     Quote(#[from] QuoteError),
     #[error(transparent)]

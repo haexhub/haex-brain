@@ -1,0 +1,57 @@
+# Published rules for the credibility of a source (FR-008 to FR-010, FR-044).
+#
+# A source is rated from the kind of its publisher. A kind the rules do not know leaves the
+# source "unrated", and it is shown that way; the user's rating always takes precedence.
+# The credibility of a claim is the highest level among its independent groups of sources (sources
+# that rely on one another count once); several independent sources at or above `min_level` raise
+# the claim to `raises_to`.
+
+[corroboration]
+min_independent_sources = 2
+min_level = "medium"
+raises_to = "high"
+
+[[publisher_kind]]
+id = "standards_body"
+level = "high"
+reason = "A standards body or specification publishes the definition itself."
+
+[[publisher_kind]]
+id = "peer_reviewed_journal"
+level = "high"
+reason = "Peer review checks the article before publication."
+
+[[publisher_kind]]
+id = "official_documentation"
+level = "high"
+reason = "The maintainers of the software describe their own software."
+
+[[publisher_kind]]
+id = "university_publication"
+level = "medium"
+reason = "A university institute stands behind the report, but it is not necessarily reviewed."
+
+[[publisher_kind]]
+id = "reference_work"
+level = "medium"
+reason = "A reference work is edited, but it summarises other sources."
+
+[[publisher_kind]]
+id = "code_repository"
+level = "medium"
+reason = "The code and comments of a project show its behaviour, but are not documentation."
+
+[[publisher_kind]]
+id = "news_media"
+level = "low"
+reason = "News media report quickly and are not specialised in the subject."
+
+[[publisher_kind]]
+id = "tabloid"
+level = "low"
+reason = "A tabloid publishes claims without checking them against primary sources."
+
+[[publisher_kind]]
+id = "forum_post"
+level = "low"
+reason = "A forum post is written by an unknown person and is not reviewed."

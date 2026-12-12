@@ -1,0 +1,321 @@
+//! Intake: the stages a proposed claim passes before it is part of a wiki (FR-003 to FR-005,
+//! FR-047, FR-058, FR-068). `proposed -> checked -> integrated`, or `rejected` with a reason.
+//!
+//! The checks run in a fixed order, source, quote, type validation, duplicate, frame, and the
+//! first failure rejects. Everything is decided by code; no model is called, and the outcome
+//! does not depend on who proposed (only a release as a fact, and integration, are limited to
+//! some actors). A proposal reaches `checked` only through the checks.
+
+mod checks;
+mod types;
+
+use crate::actor::Actor;
+use crate::claim::{Claim, ClaimKind, ClaimStatus, ClaimType, FactRelease};
+use crate::error::{IntakeError, QuoteError};
+use crate::ids::{ClaimId, QuoteId, SourceVersionId};
+use crate::ports::Timestamp;
+use crate::quote::VerifiedQuote;
+use crate::validate::{ValidationFailure, ValidationFlag};
+
+pub use types::{
+    Content, Context, Draft, ExistingClaim, FrameBasis, FrameLink, QuoteDraft, SourceMaterial,
+    SourceOrigin,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Proposed,
+    Checked,
+    Integrated,
+    Rejected,
+}
+
+impl Stage {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Stage::Proposed => "proposed",
+            Stage::Checked => "checked",
+            Stage::Integrated => "integrated",
+            Stage::Rejected => "rejected",
+        }
+    }
+}
+
+/// How far one check got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Check {
+    #[default]
+    NotRun,
+    Passed,
+    Failed,
+    /// Free text: nothing to check mechanically.
+    NotApplicable,
+    /// The check failed or is unavailable and the user released the claim as a fact.
+    UserReleased,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Checks {
+    pub source: Check,
+    pub quote: Check,
+    pub validation: Check,
+    pub duplicate: Check,
+    pub frame: Check,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckName {
+    Source,
+    Quote,
+    TypeValidation,
+    Frame,
+}
+
+/// Why a proposal was rejected, typed so that callers can act on it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Reason {
+    Intake(IntakeError),
+    Quote {
+        index: usize,
+        error: QuoteError,
+    },
+    /// The failures of each quote, in the order the quotes were proposed.
+    Validation {
+        failures: Vec<Vec<ValidationFailure>>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rejection {
+    pub check: CheckName,
+    pub reason: Reason,
+}
+
+impl Rejection {
+    /// The reason as a sentence for the person who proposed.
+    pub fn describe(&self) -> String {
+        match &self.reason {
+            Reason::Intake(error) => error.to_string(),
+            Reason::Quote { index, error } => format!("quote {}: {error}", index + 1),
+            Reason::Validation { failures } => failures
+                .iter()
+                .enumerate()
+                .flat_map(|(index, list)| {
+                    list.iter()
+                        .map(move |failure| format!("quote {}: {failure}", index + 1))
+                })
+                .collect::<Vec<_>>()
+                .join("; "),
+        }
+    }
+}
+
+/// A quote that was found in its source version, with the id derived from where it was found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcceptedQuote {
+    pub id: QuoteId,
+    pub source_version: SourceVersionId,
+    pub language: String,
+    pub verified: VerifiedQuote,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Disposition {
+    NewClaim(Box<Claim>),
+    /// The claim repeats an existing one; the new quotes become additional support (FR-004).
+    AttachSupport {
+        to: ClaimId,
+    },
+    /// A duplicate was explicitly released by the user and its existing claim must be promoted.
+    ReleaseExisting {
+        to: ClaimId,
+    },
+}
+
+/// What a proposal that passed the checks would add.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Checked {
+    pub disposition: Disposition,
+    pub quotes: Vec<AcceptedQuote>,
+    pub flags: Vec<ValidationFlag>,
+    /// The failed checks over which the user released the claim as a fact; they stay on record.
+    pub released_over: Vec<Vec<ValidationFailure>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Proposal {
+    draft: Draft,
+    stage: Stage,
+    checks: Checks,
+    rejection: Option<Rejection>,
+    checked: Option<Checked>,
+}
+
+/// A proposal that has been through the checks.
+pub fn intake(ctx: &Context<'_>, draft: Draft) -> Proposal {
+    let mut proposal = Proposal::new(draft);
+    proposal
+        .run_checks(ctx)
+        .expect("a new proposal is in stage proposed");
+    proposal
+}
+
+impl Proposal {
+    pub fn new(draft: Draft) -> Self {
+        Self {
+            draft,
+            stage: Stage::Proposed,
+            checks: Checks::default(),
+            rejection: None,
+            checked: None,
+        }
+    }
+
+    pub fn stage(&self) -> Stage {
+        self.stage
+    }
+
+    pub fn draft(&self) -> &Draft {
+        &self.draft
+    }
+
+    pub fn checks(&self) -> &Checks {
+        &self.checks
+    }
+
+    /// Set exactly when the stage is `rejected`.
+    pub fn rejection(&self) -> Option<&Rejection> {
+        self.rejection.as_ref()
+    }
+
+    /// Set from `checked` on.
+    pub fn checked(&self) -> Option<&Checked> {
+        self.checked.as_ref()
+    }
+
+    fn transition_error(&self, to: Stage) -> IntakeError {
+        IntakeError::InvalidTransition {
+            from: self.stage.as_str(),
+            to: to.as_str(),
+        }
+    }
+
+    /// `proposed -> checked` when every check passes, `proposed -> rejected` at the first that
+    /// fails. Only available in stage `proposed`.
+    pub fn run_checks(&mut self, ctx: &Context<'_>) -> Result<Stage, IntakeError> {
+        if self.stage != Stage::Proposed {
+            return Err(self.transition_error(Stage::Checked));
+        }
+        match evaluate(ctx, &self.draft, &mut self.checks) {
+            Ok(checked) => {
+                self.checked = Some(checked);
+                self.stage = Stage::Checked;
+            }
+            Err(rejection) => {
+                self.rejection = Some(rejection);
+                self.stage = Stage::Rejected;
+            }
+        }
+        Ok(self.stage)
+    }
+
+    /// `checked -> integrated`. The user and the assistant may integrate; another agent never
+    /// does (FR-090). A new claim becomes `integrated` and is recorded at `at`.
+    pub fn integrate(&mut self, by: &Actor, at: Timestamp) -> Result<&Checked, IntakeError> {
+        if self.stage != Stage::Checked {
+            return Err(self.transition_error(Stage::Integrated));
+        }
+        if matches!(by, Actor::Agent { .. }) {
+            return Err(IntakeError::IntegrationNotPermitted);
+        }
+        if matches!(&self.draft.content, Content::FreeText(_))
+            && self
+                .checked
+                .as_ref()
+                .is_some_and(|checked| matches!(checked.disposition, Disposition::NewClaim(ref claim) if claim.kind == ClaimKind::Position))
+        {
+            let position = self.draft.position.as_ref();
+            if position.is_none_or(|position| position.holder.trim().is_empty()) {
+                return Err(IntakeError::MissingPositionHolder);
+            }
+            if self.draft.ty == ClaimType::Assessment
+                && position.is_none_or(|position| position.given_on.is_none())
+            {
+                return Err(IntakeError::MissingPositionDate);
+            }
+        }
+        let checked = self
+            .checked
+            .as_mut()
+            .expect("a checked proposal has results");
+        if let Disposition::NewClaim(claim) = &mut checked.disposition {
+            claim.status = ClaimStatus::Integrated;
+            claim.recorded_at = Some(at);
+        }
+        self.stage = Stage::Integrated;
+        Ok(&*checked)
+    }
+}
+
+/// Runs the checks in order, recording how far each got; the first failure ends the run.
+fn evaluate(ctx: &Context<'_>, draft: &Draft, checks: &mut Checks) -> Result<Checked, Rejection> {
+    let sources = step(checks::source(ctx, draft), &mut checks.source)?;
+    let verified = step(checks::quotes(ctx, draft, &sources), &mut checks.quote)?;
+    let validation = step(
+        checks::type_validation(ctx, draft, &verified),
+        &mut checks.validation,
+    )?;
+    let (kind, release, flags, keep, released_over) = match validation {
+        checks::Validation::Passed {
+            kind,
+            flags,
+            supporting,
+        } => (kind, FactRelease::None, flags, Some(supporting), Vec::new()),
+        checks::Validation::Unchecked { release, failed } => {
+            let kind =
+                ClaimKind::determine(draft.content.class(), draft.ty, release).map_err(|e| {
+                    checks.validation = Check::Failed;
+                    checks::kind_rejection(e)
+                })?;
+            checks.validation = match release {
+                FactRelease::UserReleased => Check::UserReleased,
+                FactRelease::None => Check::NotApplicable,
+            };
+            (kind, release, Vec::new(), None, failed)
+        }
+    };
+    let existing = checks::duplicate(ctx, draft);
+    checks.duplicate = Check::Passed;
+    step(checks::frame(draft), &mut checks.frame)?;
+    let disposition = match existing {
+        Some(to) if release == FactRelease::UserReleased => Disposition::ReleaseExisting { to },
+        Some(to) => Disposition::AttachSupport { to },
+        None => checks::new_claim(draft, kind, release)?,
+    };
+    Ok(Checked {
+        disposition,
+        quotes: checks::accept(draft, verified, keep.as_deref()),
+        flags,
+        released_over,
+    })
+}
+
+/// Records a check as passed or failed and hands its result on.
+fn step<T>(result: Result<T, Rejection>, slot: &mut Check) -> Result<T, Rejection> {
+    *slot = if result.is_ok() {
+        Check::Passed
+    } else {
+        Check::Failed
+    };
+    result
+}
+
+#[cfg(test)]
+mod duplicate_frame_tests;
+#[cfg(test)]
+#[path = "intake_tests.rs"]
+mod intake_tests;
+#[cfg(test)]
+mod release_tests;
+#[cfg(test)]
+mod test_helpers_tests;

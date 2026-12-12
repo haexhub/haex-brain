@@ -260,5 +260,6 @@ factor = 0.017453292519943295
 # percent, dimensionless
 [[unit]]
 symbol = "%"
+aliases = ["percent", "Prozent"]
 dimension = [0, 0, 0, 0, 0, 0, 0]
 factor = 0.01

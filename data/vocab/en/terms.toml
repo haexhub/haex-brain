@@ -120,3 +120,77 @@ forms = ["prototype", "prototypes"]
 id = "event_loop"
 domain = "javascript"
 forms = ["event loop"]
+
+# Month names, for reading dates (domain calendar). The id carries the month number.
+
+[[term]]
+id = "month_1"
+domain = "calendar"
+forms = ["January"]
+
+[[term]]
+id = "month_2"
+domain = "calendar"
+forms = ["February"]
+
+[[term]]
+id = "month_3"
+domain = "calendar"
+forms = ["March"]
+
+[[term]]
+id = "month_4"
+domain = "calendar"
+forms = ["April"]
+
+[[term]]
+id = "month_5"
+domain = "calendar"
+forms = ["May"]
+
+[[term]]
+id = "month_6"
+domain = "calendar"
+forms = ["June"]
+
+[[term]]
+id = "month_7"
+domain = "calendar"
+forms = ["July"]
+
+[[term]]
+id = "month_8"
+domain = "calendar"
+forms = ["August"]
+
+[[term]]
+id = "month_9"
+domain = "calendar"
+forms = ["September"]
+
+[[term]]
+id = "month_10"
+domain = "calendar"
+forms = ["October"]
+
+[[term]]
+id = "month_11"
+domain = "calendar"
+forms = ["November"]
+
+[[term]]
+id = "month_12"
+domain = "calendar"
+forms = ["December"]
+
+# Order of events (domain order): the id says what the cue states about the event before it.
+
+[[term]]
+id = "order_before"
+domain = "order"
+forms = ["before", "prior to", "earlier than"]
+
+[[term]]
+id = "order_after"
+domain = "order"
+forms = ["after", "later than", "following"]

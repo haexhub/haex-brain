@@ -37,7 +37,10 @@ fn toml_overrides_are_read() {
     );
     assert_eq!(settings.max_revision_attempts, 5);
     assert_eq!(settings.archive_report_max_age_days, 7);
-    assert_eq!(settings.freshness.get("measured_value"), Some(&365));
+    assert_eq!(
+        settings.freshness.get(&ClaimType::MeasuredValue),
+        Some(&365)
+    );
     settings.validate().unwrap();
 }
 
@@ -64,34 +67,27 @@ fn zero_limits_are_invalid() {
 #[test]
 fn freshness_override_needs_a_known_claim_type_and_positive_days() {
     let mut settings = Settings::default();
-    settings.freshness.insert("measured_value".into(), 10);
+    settings.freshness.insert(ClaimType::MeasuredValue, 10);
     settings.validate().unwrap();
 
-    settings.freshness.insert("rumour".into(), 10);
-    assert!(settings.validate().is_err());
-
     let mut settings = Settings::default();
-    settings.freshness.insert("event".into(), 0);
+    settings.freshness.insert(ClaimType::Event, 0);
     assert!(settings.validate().is_err());
 }
 
 #[test]
+fn an_unknown_claim_type_in_the_overrides_cannot_be_read() {
+    let result = toml::from_str::<Settings>("[freshness]\nrumour = 10");
+    assert!(result.is_err());
+}
+
+#[test]
 fn every_claim_type_of_the_data_model_is_accepted() {
-    for name in [
-        "definition",
-        "formula",
-        "measured_value",
-        "event",
-        "software_behaviour",
-        "procedure",
-        "assessment",
-        "opinion",
-    ] {
-        let mut settings = Settings::default();
-        settings.freshness.insert(name.into(), 1);
-        settings
-            .validate()
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
+    for ty in ClaimType::ALL {
+        let text = format!("[freshness]\n{} = 1", ty.as_str());
+        let settings: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(settings.freshness.get(&ty), Some(&1));
+        settings.validate().unwrap();
     }
 }
 
