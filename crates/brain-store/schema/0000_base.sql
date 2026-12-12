@@ -23,11 +23,3 @@ CREATE TABLE removed_content_blob (
     sha256             TEXT NOT NULL CHECK (length(sha256) = 64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
     PRIMARY KEY (removed_content_id, sha256)
 );
-
--- Small device-local state of this device, for example when its archive report was refreshed.
-CREATE TABLE brain_device_state_no_sync (
-    vault_device_uuid TEXT NOT NULL REFERENCES known_devices (vault_device_uuid),
-    key               TEXT NOT NULL,
-    value             TEXT NOT NULL,
-    PRIMARY KEY (vault_device_uuid, key)
-);
