@@ -20,3 +20,6 @@ build/
 .spaex/local/
 
 graphify-out/
+
+# cargo
+target/
