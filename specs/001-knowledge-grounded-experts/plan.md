@@ -129,13 +129,19 @@ crates/
 │       ├── ids.rs                 # stable portable identifiers (R4)
 │       ├── model_identity.rs      # model + adapter identity (FR-083)
 │       ├── claim/{mod,types,class}.rs   # claim, kind, class, status, evidence status
-│       ├── ports.rs               # FetchPort, BlobPort, ClockPort, PermitPort, ActorPort
+│       ├── ports.rs               # FetchPort, BlobPort, PdfTextPort, ClockPort, PermitPort, ActorPort
+│       ├── ports_fakes.rs         # in-memory fakes of the ports for tests
+│       ├── actor.rs               # Actor: user, assistant (model identity) or named agent (FR-091)
+│       ├── error.rs               # typed errors
+│       ├── settings.rs            # permitted sources, revision attempts, archive report age, freshness overrides
+│       ├── freshness.rs           # validity period per claim type from data/freshness (FR-045)
+│       ├── maintenance.rs         # pure upkeep decisions: expired, duplicate, unlinked, unsupported (FR-048)
 │       ├── validate/              # one file per claim type (FR-039)
 │       │   ├── mod.rs  definition.rs  formula.rs  measured.rs
 │       │   ├── event.rs  software.rs  procedure.rs  assessment.rs  opinion.rs
 │       ├── quote/{normalize,verify}.rs  # quote in source language, location (FR-037)
 │       ├── lang/{mod,numbers,units,terms,negation,hedge}.rs  # data-driven per language
-│       ├── conflict/{mod,detect,structured,candidates}.rs    # disagreement detection
+│       ├── conflict/{mod,detect,structured,candidates,lifecycle}.rs  # detection; resolve, remind, scope (FR-016 to FR-019)
 │       ├── credibility.rs         # source rating and claim credibility, explainable
 │       ├── intake.rs              # proposed → checked → integrated state machine
 │       ├── frame.rs               # frames, definitions, dependencies, convention comparison
@@ -143,30 +149,38 @@ crates/
 │       ├── removal.rs             # "removed" references (FR-061)
 │       └── package/{manifest,license}.rs  # portable ids, license status (P7/P8 constraints)
 ├── brain-store/                   # SQLite repositories over a given connection
-│   ├── schema/0001_wiki.sql  0002_sources.sql  0003_runs.sql  # shipped to the vault
-│   └── src/{lib,migrate,wiki_repo,source_repo,run_repo,fts,history_removal}.rs
+│   ├── schema/                    # shipped to the vault; numbers follow build order and are final once merged
+│   │   ├── 0000_base.sql  0001_wiki.sql  0002_sources.sql
+│   │   ├── 0003_disagreements.sql  0004_frames.sql  0005_runs.sql
+│   │   └── cli_known_devices.sql  # minimal known_devices stub, applied by the CLI host only
+│   └── src/{lib,migrate,wiki_repo,disagreement_repo,source_repo,run_repo,fts,history_removal,archive_report}.rs
 ├── brain-sources/                 # I/O edge for sources
 │   └── src/{lib,fetch,archive,web,git,pdf_port,permit,license}.rs
 ├── brain-kb/                      # model-free facade: the knowledge base's own interface
-│   └── src/{lib,read,propose,actor,access}.rs   # ask, search, origin, disagreements, propose; actor and access checks
+│   └── src/{lib,read,propose,actor,access,upkeep}.rs   # ask, search, origin, disagreements, propose; access checks; upkeep without user action
 ├── brain-run/                     # orchestration, verification, evaluation
 │   └── src/
-│       ├── lib.rs  ports.rs       # ModelPort; shared ports are in brain-core
+│       ├── lib.rs  ports.rs  ports_fakes.rs   # ModelPort and its scripted fake; shared ports are in brain-core
 │       ├── recording.rs           # model output recording and replay (FR-043)
 │       ├── intake_runner.rs       # wires model proposals into brain-core intake
+│       ├── untrusted.rs           # external text reaches a model only as framed data (FR-029)
+│       ├── answer.rs              # answers follow retrieved knowledge, state gaps and disagreements (FR-023 to FR-025)
+│       ├── solve.rs               # brain_solve entry point: retrieve, produce, record, store run
 │       ├── route.rs  split.rs  combine.rs   # expert routing, task split, frame comparison
 │       ├── verify/{mod,runner,js_sandbox,numeric,units_check}.rs
 │       ├── report.rs              # run report: experts, claims, frames, unverified parts
-│       ├── eval/{store,replay,compare}.rs   # evaluation tasks, replay across model versions
+│       ├── eval/{store,replay,compare,promotion}.rs   # evaluation tasks, replay across model versions, promotion
 │       ├── export_training.rs     # verified runs as training examples (FR-084)
 │       ├── research.rs            # permitted-source research (Story 6)
 │       └── seeding/mod.rs         # Story 7 skeleton; adapters added in P7
 └── brain-cli/
-    └── src/{main,wiki,intake,run,eval,sources,export}.rs
+    └── src/{main,config,model,wiki,intake,run,eval,sources,history,export}.rs
 data/
-└── vocab/{de,en}/*.toml           # controlled vocabularies, number/negation/hedge rules per language
+├── vocab/{de,en}/*.toml           # controlled vocabularies, number/negation/hedge rules per language
+└── freshness/policy.toml          # how long each claim type stays fresh; overridable in settings
 evals/
-└── black-hole/                    # task, reference values, tolerances, expected checks
+├── black-hole/                    # task, reference values, tolerances, expected checks, mixed-convention fixture
+└── sets/                          # test sets for the measurable success criteria (translation pairs, seeded contradictions, opinions, consensus statements, definitions, frame scopes, dependencies, removal)
 docs/
 └── integration.md                 # what the vault side adds (migrations, tools, ports)
 ```

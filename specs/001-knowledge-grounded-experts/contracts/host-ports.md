@@ -4,7 +4,7 @@ What the crates need from the program that embeds them. Two hosts exist: haex-va
 
 | Port | Purpose | Operations (names are fixed, signatures at implementation) | haex-vault implementation | CLI implementation |
 |---|---|---|---|---|
-| `Db` | A SQLite connection with the migrations of `brain-store` applied | open, transaction, run migration | The vault database connection, CRDT-tracked; the migration is applied by the vault's own migration mechanism from the SQL files shipped here | Plain SQLite file |
+| `Db` | A SQLite connection with the migrations of `brain-store` applied | open, transaction, run migration | The vault database connection, CRDT-tracked; the migration is applied by the vault's own migration mechanism from the SQL files shipped here | Plain SQLite file; the CLI first applies `cli_known_devices.sql`, a minimal `known_devices` stub, so the shared SQL files carry the same foreign keys as in the vault |
 | `BlobPort` | Content-addressed files for archived sources, local to the device | put (bytes → sha256), get, exists, delete | Files under `brain/` of the vault folder, path built only through `VaultPaths`; presence recorded in a `_no_sync` table; synchronised across devices only if the user creates a sync rule | Directory chosen by argument |
 | `PdfTextPort` | Text and extractor version from a PDF (FR-052) | extract(bytes) → text + extractor_version | `files/extract/pdf.rs` (`pdf-extract` on `lopdf`), extended to return its version | The same two crates at the vault's versions |
 | `FetchPort` | Retrieve a web page, a file or a repository revision | fetch(locator) → bytes + metadata; list revisions | The vault's networking; allowed only when the active profile grants network access (FR-028) | `reqwest` and `gix` |
