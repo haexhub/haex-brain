@@ -21,6 +21,7 @@
 - Q: Must every claim name its frame (definitions, axioms, assumptions, conventions) explicitly, or may a wiki define a default frame that claims inherit? → A: Every claim names its frame explicitly. A frame is a wiki page and claims reference it by link; claims may likewise reference other claims they rely on. A wiki-level default frame is only a suggestion, never applied silently.
 - Owner's request: curated content such as frames and wiki pages must be shareable so that not every user builds everything alone, and the start-up effort should be reduced by seeding the wiki from large public sources. Resulting shape: both are designed for from the start (stable identifiers, license status, origin tracking) and built after the core (priorities P7 and P8).
 - Q: Should an archived source copy be deletable on request even though claims rely on it? → A: No routine deletion; the wiki is private to each user and its history keeps every state. In exceptional cases the owner must still be able to remove specific content permanently from the history.
+- Owner's decision (technical direction): haex-brain is built as a core part of the owner's personal-agent application haex-vault, not as an optional add-on. It is operated through that application's chat, uses its language models, and stores its wiki inside the user's synchronised vault. Later adjustment of model weights stays in view from the start, although no training happens in this milestone.
 - Owner's clarification: contradictions are not always errors. On matters of opinion (social, political, philosophical, economic topics) differing positions are legitimate and may even be wanted to make differences visible. They are shown side by side with their holders and sources, and the user is not asked to decide between them.
 
 ## User Scenarios & Testing *(mandatory)*
@@ -351,6 +352,14 @@ A user who has put effort into curating frames, definitions, concept pages or cl
 
 - **FR-061**: Archived source versions and earlier wiki states MUST be kept in the history by default, and no routine deletion exists. The owner MUST nevertheless be able, in exceptional cases, to remove specific content permanently from the history; such a removal MUST be an explicit owner action, never automatic, and every reference to removed content (from a claim, a stored evaluation task or an earlier state) MUST remain detectable and be shown as "removed" instead of silently breaking.
 
+**Preparing later training (no training in this milestone)**
+
+- **FR-083**: Every run and every stored model output MUST record the identity of the model used, including the version of any tuned weights (adapter) and the settings that affect the output, so that results of different model versions are never mixed or confused.
+- **FR-084**: On explicit user request the system MUST export verified runs as training examples (request, the steps taken, the knowledge used, the result and the verification outcome). By default only runs whose checks passed are exported; failed runs MAY be exported only when marked as failed. The export MUST respect the license rules for sharing, and MUST mark which parts come from retrieved wiki claims.
+- **FR-085**: Stored evaluation tasks MUST be replayable against a different model or adapter version, and the system MUST report per task and in total whether the new version is better, equal or worse than the recorded baseline.
+- **FR-086**: A new model or adapter version MUST NOT replace the active one automatically; switching is an explicit user action that records the comparison of FR-085 that justified it.
+- **FR-087**: Training examples MUST be usable to teach the handling of knowledge (relying on retrieved claims, citing sources, respecting frames, stating gaps); knowledge itself MUST stay in the wiki and MUST NOT be a training target in place of retrieval.
+
 ### Key Entities
 
 - **Wiki**: The curated, versioned collection of pages belonging to one expert.
@@ -373,7 +382,9 @@ A user who has put effort into curating frames, definitions, concept pages or cl
 - **Quote**: The exact wording from the source, in the source language, with its location in the archived source version.
 - **Rendering**: The wording of a claim in the wiki's language, marked as machine-made and never evidence.
 - **Model Proposal Record**: A stored output of a language model used in intake, with model identity, version and input fingerprint.
-- **Expert**: A domain specialist with a name, a domain description and exactly one wiki.
+- **Expert**: A domain area of the one assistant, with a name, a domain description, exactly one wiki and its own checks. Experts are parts of a single system, not separate assistants; the user configures nothing per expert, and adding an expert adds content and checks, not a new assistant to set up.
+- **Model Identity**: The name, version and, where used, the tuned-weights (adapter) version and settings of the language model behind a model output or a run.
+- **Training Export**: A user-triggered set of verified runs written as examples for a later training, with provenance and license status of everything it contains.
 
 ## Success Criteria *(mandatory)*
 
@@ -411,18 +422,20 @@ A user who has put effort into curating frames, definitions, concept pages or cl
 - **SC-030**: In export tests with sources of unknown or restrictive license, no archived copy is included unless redistribution is permitted, claims whose quotes cannot be shown to be shareable are omitted and reported, and 100% of required attributions are carried along.
 - **SC-031**: In a seeding test with a defined slice of a public source, every item is either integrated and pinned to a revision or rejected with a stated reason, and the only user actions required are the decision on the slice and confirmations of new frames.
 - **SC-032**: After an accepted import is removed in a test, none of its items remains and the user's own content is unchanged.
+- **SC-033**: 100% of runs and stored model outputs in a test series name the model identity, and replaying a test set against two different model versions yields a per-task comparison for 100% of the tasks.
+- **SC-034**: An export of verified runs in a test contains no failed run unless marked, and no content whose license status forbids sharing; 100% of exported examples mark their wiki-claim parts.
 
 ## Assumptions
 
-- The primary user is the project owner, who interacts with the assistant through plain text requests; no graphical interface is part of this milestone.
+- The primary user is the project owner, who interacts with the assistant through plain text requests in the chat of the host application (haex-vault); no dedicated graphical interface for the wiki is part of this milestone.
 - The three experts of this milestone are JavaScript, physics and mathematics; adding further experts later must not require changing the others.
 - Credibility ratings use a coarse scale (for example low, medium, high, with reasons) and published criteria such as the type of publisher, review process and track record. A rating is a judgment, so the user can always override it.
 - Permitted external sources are declared per project and empty by default; until a source is permitted, knowledge enters only through user-supplied material.
-- The wiki and the archived copies of third-party sources are private to each user and are not published, in particular not together with the project's public source code; where they are stored is decided during planning.
+- The wiki and the archived copies of third-party sources are private to each user and are not published, in particular not together with the project's public source code; they are stored in the user's own synchronised vault and shared only across that user's own devices.
 - Where the system cannot decide how to resolve a disagreement, the decision belongs to the user.
 - Automatic checks for physics and mathematics rely on known reference values, invariants and tolerances defined with each reference task; where none exist, the result is reported as unverified.
 - The number of revision attempts after a failed check is a project setting with a small default.
-- The assistant relies on an existing general-purpose language model supplied by the user; selecting, hosting and tuning that model is outside this milestone.
+- The assistant relies on an existing general-purpose language model supplied through the host application; selecting and hosting that model and any training or tuning of it are outside this milestone, but the records that a later training needs are part of it (FR-083 to FR-087).
 - Automatic proof checking and formal derivation logic (for example with a proof assistant) are out of scope for this milestone; frames and dependencies are recorded and compared, not logically derived.
 - Sharing and seeding (priorities P7 and P8) may be moved to a later milestone, but this milestone's data model must already provide stable portable identifiers, license status per source and origin tracking so that they can be added without changing existing content.
 - Sharing is always an explicit user action and no central server is part of this milestone: packages are exchanged through files or a repository that the users choose.
@@ -432,4 +445,4 @@ A user who has put effort into curating frames, definitions, concept pages or cl
 - The wiki is written in German; sources are expected in English and German first. Vocabularies and the rules for numbers, negation and hedging are maintained as data per supported language; further languages can be added later.
 - Domains of this milestone (constants, formulas, software interfaces, versions) are largely structurable; where a statement cannot be structured it is stored as free text with a lower depth of checking rather than excluded.
 - Wherever a task can be solved by deterministic code, it is; a language model is used only where no deterministic method exists (reading text into structure, wording, suspected conflicts in free text, planning and producing results).
-- Out of scope for this milestone: any training or fine-tuning of model weights, experts for biology and chemistry, and any user interface.
+- Out of scope for this milestone: any training or fine-tuning of model weights, experts for biology and chemistry, and any dedicated graphical interface for the wiki.
