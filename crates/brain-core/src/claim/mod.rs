@@ -2,10 +2,12 @@
 //! validators compare with a quote.
 
 mod class;
+mod key;
 mod structured;
 mod types;
 
 pub use class::{ClaimClass, ClaimKind, FactRelease};
+pub use key::{duplicate_key, free_text_key};
 pub use structured::{
     Atom, Measure, OrderRelation, PartialDate, Polarity, Position, StructuredValue, Value,
 };
