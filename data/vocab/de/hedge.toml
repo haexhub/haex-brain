@@ -1,0 +1,121 @@
+# Hedging cues in German. kind: epistemic (possible or probable), reported (not vouched for),
+# approximation (not exact), generality (not always true).
+[[cue]]
+form = "vermutlich"
+kind = "epistemic"
+
+[[cue]]
+form = "wahrscheinlich"
+kind = "epistemic"
+
+[[cue]]
+form = "möglicherweise"
+kind = "epistemic"
+
+[[cue]]
+form = "eventuell"
+kind = "epistemic"
+
+[[cue]]
+form = "vielleicht"
+kind = "epistemic"
+
+[[cue]]
+form = "offenbar"
+kind = "epistemic"
+
+[[cue]]
+form = "anscheinend"
+kind = "epistemic"
+
+[[cue]]
+form = "mutmaßlich"
+kind = "epistemic"
+
+[[cue]]
+form = "könnte"
+kind = "epistemic"
+
+[[cue]]
+form = "dürfte"
+kind = "epistemic"
+
+[[cue]]
+form = "es scheint"
+kind = "epistemic"
+
+[[cue]]
+form = "angeblich"
+kind = "reported"
+
+[[cue]]
+form = "Berichten zufolge"
+kind = "reported"
+
+[[cue]]
+form = "nach Angaben von"
+kind = "reported"
+
+[[cue]]
+form = "etwa"
+kind = "approximation"
+
+[[cue]]
+form = "ca."
+kind = "approximation"
+
+[[cue]]
+form = "circa"
+kind = "approximation"
+
+[[cue]]
+form = "rund"
+kind = "approximation"
+
+[[cue]]
+form = "ungefähr"
+kind = "approximation"
+
+[[cue]]
+form = "annähernd"
+kind = "approximation"
+
+[[cue]]
+form = "meist"
+kind = "generality"
+
+[[cue]]
+form = "meistens"
+kind = "generality"
+
+[[cue]]
+form = "oft"
+kind = "generality"
+
+[[cue]]
+form = "häufig"
+kind = "generality"
+
+[[cue]]
+form = "in der Regel"
+kind = "generality"
+
+[[cue]]
+form = "normalerweise"
+kind = "generality"
+
+[[cue]]
+form = "im Allgemeinen"
+kind = "generality"
+
+[[cue]]
+form = "manchmal"
+kind = "generality"
+
+[[cue]]
+form = "zum Teil"
+kind = "generality"
+
+[[cue]]
+form = "tendenziell"
+kind = "generality"

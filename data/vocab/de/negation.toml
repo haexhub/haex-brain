@@ -1,0 +1,10 @@
+# Negation cues in German. A cue is taken to affect the tokens that follow it, up to scope_tokens.
+scope_tokens = 5
+words = [
+  "nicht", "kein", "keine", "keinen", "keinem", "keiner", "keines",
+  "nie", "niemals", "nirgends", "nirgendwo", "niemand", "nichts",
+  "ohne", "weder", "keineswegs", "mitnichten",
+]
+phrases = [
+  "nicht mehr", "nicht länger", "auf keinen Fall", "in keiner Weise", "noch nie",
+]

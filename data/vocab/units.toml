@@ -1,0 +1,264 @@
+# Units and prefixes, independent of language.
+#
+# dimension: exponents of the base dimensions listed in `dimensions`, in that order.
+# factor and offset convert a value in the unit to the coherent SI unit (kg, m, s, A, K, mol, cd):
+#   si = value * factor + offset
+# prefixable units accept the prefixes below (prefix factors multiply the unit's factor).
+# `g` carries factor 1e-3 so that the prefix k gives exactly the kilogram.
+
+dimensions = ["length", "mass", "time", "electric_current", "temperature", "amount_of_substance", "luminous_intensity"]
+
+[[prefix]]
+symbols = ["T"]
+factor = 1.0e12
+
+[[prefix]]
+symbols = ["G"]
+factor = 1.0e9
+
+[[prefix]]
+symbols = ["M"]
+factor = 1.0e6
+
+[[prefix]]
+symbols = ["k"]
+factor = 1.0e3
+
+[[prefix]]
+symbols = ["h"]
+factor = 1.0e2
+
+[[prefix]]
+symbols = ["d"]
+factor = 1.0e-1
+
+[[prefix]]
+symbols = ["c"]
+factor = 1.0e-2
+
+[[prefix]]
+symbols = ["m"]
+factor = 1.0e-3
+
+[[prefix]]
+symbols = ["µ", "μ", "u"]
+factor = 1.0e-6
+
+[[prefix]]
+symbols = ["n"]
+factor = 1.0e-9
+
+[[prefix]]
+symbols = ["p"]
+factor = 1.0e-12
+
+# metre
+[[unit]]
+symbol = "m"
+dimension = [1, 0, 0, 0, 0, 0, 0]
+factor = 1.0
+prefixable = true
+
+# gram; the coherent unit of mass is the kilogram, so kg is prefix k and gram
+[[unit]]
+symbol = "g"
+dimension = [0, 1, 0, 0, 0, 0, 0]
+factor = 1.0e-3
+prefixable = true
+
+# second
+[[unit]]
+symbol = "s"
+dimension = [0, 0, 1, 0, 0, 0, 0]
+factor = 1.0
+prefixable = true
+
+# ampere
+[[unit]]
+symbol = "A"
+dimension = [0, 0, 0, 1, 0, 0, 0]
+factor = 1.0
+prefixable = true
+
+# kelvin
+[[unit]]
+symbol = "K"
+dimension = [0, 0, 0, 0, 1, 0, 0]
+factor = 1.0
+prefixable = true
+
+# mole
+[[unit]]
+symbol = "mol"
+dimension = [0, 0, 0, 0, 0, 1, 0]
+factor = 1.0
+prefixable = true
+
+# candela
+[[unit]]
+symbol = "cd"
+dimension = [0, 0, 0, 0, 0, 0, 1]
+factor = 1.0
+prefixable = true
+
+# hertz
+[[unit]]
+symbol = "Hz"
+dimension = [0, 0, -1, 0, 0, 0, 0]
+factor = 1.0
+prefixable = true
+
+# newton
+[[unit]]
+symbol = "N"
+dimension = [1, 1, -2, 0, 0, 0, 0]
+factor = 1.0
+prefixable = true
+
+# pascal
+[[unit]]
+symbol = "Pa"
+dimension = [-1, 1, -2, 0, 0, 0, 0]
+factor = 1.0
+prefixable = true
+
+# joule
+[[unit]]
+symbol = "J"
+dimension = [2, 1, -2, 0, 0, 0, 0]
+factor = 1.0
+prefixable = true
+
+# watt
+[[unit]]
+symbol = "W"
+dimension = [2, 1, -3, 0, 0, 0, 0]
+factor = 1.0
+prefixable = true
+
+# coulomb
+[[unit]]
+symbol = "C"
+dimension = [0, 0, 1, 1, 0, 0, 0]
+factor = 1.0
+prefixable = true
+
+# volt
+[[unit]]
+symbol = "V"
+dimension = [2, 1, -3, -1, 0, 0, 0]
+factor = 1.0
+prefixable = true
+
+# ohm
+[[unit]]
+symbol = "Ω"
+aliases = ["ohm"]
+dimension = [2, 1, -3, -2, 0, 0, 0]
+factor = 1.0
+prefixable = true
+
+# litre
+[[unit]]
+symbol = "L"
+aliases = ["l"]
+dimension = [3, 0, 0, 0, 0, 0, 0]
+factor = 1.0e-3
+prefixable = true
+
+# electronvolt, exact since 2019
+[[unit]]
+symbol = "eV"
+dimension = [2, 1, -2, 0, 0, 0, 0]
+factor = 1.602176634e-19
+prefixable = true
+
+# bar
+[[unit]]
+symbol = "bar"
+dimension = [-1, 1, -2, 0, 0, 0, 0]
+factor = 1.0e5
+prefixable = true
+
+# standard atmosphere
+[[unit]]
+symbol = "atm"
+dimension = [-1, 1, -2, 0, 0, 0, 0]
+factor = 101325.0
+
+# minute
+[[unit]]
+symbol = "min"
+dimension = [0, 0, 1, 0, 0, 0, 0]
+factor = 60.0
+
+# hour
+[[unit]]
+symbol = "h"
+dimension = [0, 0, 1, 0, 0, 0, 0]
+factor = 3600.0
+
+# day
+[[unit]]
+symbol = "d"
+dimension = [0, 0, 1, 0, 0, 0, 0]
+factor = 86400.0
+
+# inch, exact
+[[unit]]
+symbol = "in"
+dimension = [1, 0, 0, 0, 0, 0, 0]
+factor = 0.0254
+
+# foot, exact
+[[unit]]
+symbol = "ft"
+dimension = [1, 0, 0, 0, 0, 0, 0]
+factor = 0.3048
+
+# mile, exact
+[[unit]]
+symbol = "mi"
+dimension = [1, 0, 0, 0, 0, 0, 0]
+factor = 1609.344
+
+# pound, exact
+[[unit]]
+symbol = "lb"
+dimension = [0, 1, 0, 0, 0, 0, 0]
+factor = 0.45359237
+
+# degree Celsius: kelvin = value + 273.15
+[[unit]]
+symbol = "°C"
+aliases = ["degC"]
+dimension = [0, 0, 0, 0, 1, 0, 0]
+factor = 1.0
+offset = 273.15
+
+# degree Fahrenheit: kelvin = value * 5/9 + 459.67 * 5/9
+[[unit]]
+symbol = "°F"
+aliases = ["degF"]
+dimension = [0, 0, 0, 0, 1, 0, 0]
+factor = 0.5555555555555556
+offset = 255.3722222222222
+
+# radian, dimensionless
+[[unit]]
+symbol = "rad"
+dimension = [0, 0, 0, 0, 0, 0, 0]
+factor = 1.0
+
+# degree of arc, dimensionless
+[[unit]]
+symbol = "°"
+aliases = ["deg"]
+dimension = [0, 0, 0, 0, 0, 0, 0]
+factor = 0.017453292519943295
+
+# percent, dimensionless
+[[unit]]
+symbol = "%"
+dimension = [0, 0, 0, 0, 0, 0, 0]
+factor = 0.01
