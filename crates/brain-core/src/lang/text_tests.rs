@@ -1,4 +1,4 @@
-use super::{clause_range, find_forms, words};
+use super::{clause_range, find_forms, sentence_range, words};
 
 #[test]
 fn words_are_runs_of_letters_digits_and_inner_apostrophes_or_hyphens() {
@@ -74,4 +74,14 @@ fn a_decimal_mark_and_an_abbreviation_do_not_end_a_clause() {
 fn a_blank_line_ends_a_clause() {
     let text = "Erste Zeile\n\nZweite Zeile";
     assert_eq!(&text[clause_range(text, 0)], "Erste Zeile");
+}
+
+#[test]
+fn a_sentence_does_not_end_at_a_comma() {
+    let text = "Die Masse beträgt 0,50 kg, die Länge 1,00 m; danach der Rest. Neu";
+    assert_eq!(
+        &text[sentence_range(text, 0)],
+        "Die Masse beträgt 0,50 kg, die Länge 1,00 m"
+    );
+    assert_eq!(&text[sentence_range(text, text.len() - 1)], " Neu");
 }

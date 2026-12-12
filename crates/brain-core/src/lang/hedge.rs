@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::text::find_forms;
 
@@ -19,7 +19,7 @@ pub struct HedgeMatch {
 }
 
 /// What a hedge does to the statement it stands in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HedgeKind {
     /// Possible or probable, not certain.
@@ -30,6 +30,20 @@ pub enum HedgeKind {
     Approximation,
     /// Not always true.
     Generality,
+    /// A limit, not a value: `below`, `at least`.
+    Bound,
+}
+
+impl HedgeKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Epistemic => "epistemic",
+            Self::Reported => "reported",
+            Self::Approximation => "approximation",
+            Self::Generality => "generality",
+            Self::Bound => "bound",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

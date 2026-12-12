@@ -9,6 +9,7 @@ use serde::de::DeserializeOwned;
 
 use crate::error::LangError;
 
+mod dates;
 mod embedded;
 pub mod hedge;
 pub mod negation;
@@ -18,6 +19,7 @@ pub mod terms;
 pub mod text;
 pub mod units;
 
+pub use dates::DateToken;
 pub use hedge::{HedgeCue, HedgeKind, HedgeMatch, HedgeRules};
 pub use negation::{NegationCue, NegationRules};
 pub use numbers::{NumberFormat, NumberToken};

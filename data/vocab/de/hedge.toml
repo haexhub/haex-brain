@@ -1,5 +1,5 @@
 # Hedging cues in German. kind: epistemic (possible or probable), reported (not vouched for),
-# approximation (not exact), generality (not always true).
+# approximation (not exact), generality (not always true), bound (a limit, not a value).
 [[cue]]
 form = "vermutlich"
 kind = "epistemic"
@@ -119,3 +119,46 @@ kind = "generality"
 [[cue]]
 form = "tendenziell"
 kind = "generality"
+
+# Bounds: a limit, not a value.
+
+[[cue]]
+form = "unter"
+kind = "bound"
+
+[[cue]]
+form = "über"
+kind = "bound"
+
+[[cue]]
+form = "mindestens"
+kind = "bound"
+
+[[cue]]
+form = "höchstens"
+kind = "bound"
+
+[[cue]]
+form = "weniger als"
+kind = "bound"
+
+[[cue]]
+form = "mehr als"
+kind = "bound"
+
+[[cue]]
+form = "bis zu"
+kind = "bound"
+
+[[cue]]
+form = "maximal"
+kind = "bound"
+
+# Verbs that pass a statement on without vouching for it.
+[[cue]]
+form = "behauptet"
+kind = "reported"
+
+[[cue]]
+form = "behaupten"
+kind = "reported"

@@ -124,17 +124,18 @@ fn followed_by_space_or_end(rest: &str) -> bool {
     rest.chars().next().is_none_or(char::is_whitespace)
 }
 
-/// The clauses of a text. A clause ends at a sentence end (a period before a capital letter), at
-/// `!`, `?`, `;` or a comma before a space, and at a blank line. A decimal mark, a thousands
-/// separator and an abbreviation before a number do not end one.
-pub fn clauses(text: &str) -> Vec<Range<usize>> {
+fn split(text: &str, break_on_comma: bool, protected: &[Range<usize>]) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     let mut start = 0;
     for (i, c) in text.char_indices() {
+        if protected.iter().any(|range| range.contains(&i)) {
+            continue;
+        }
         let rest = &text[i + c.len_utf8()..];
         let boundary = match c {
             '.' => ends_sentence(rest),
-            '!' | '?' | ';' | ',' => followed_by_space_or_end(rest),
+            '!' | '?' | ';' => followed_by_space_or_end(rest),
+            ',' => break_on_comma && followed_by_space_or_end(rest),
             '\n' => rest.trim_start_matches([' ', '\t', '\r']).starts_with('\n'),
             _ => false,
         };
@@ -147,12 +148,44 @@ pub fn clauses(text: &str) -> Vec<Range<usize>> {
     out
 }
 
-/// The clause that contains the byte offset `pos`.
-pub fn clause_range(text: &str, pos: usize) -> Range<usize> {
-    let all = clauses(text);
-    all.iter()
+/// The clauses of a text. A clause ends at a sentence end (a period before a capital letter), at
+/// `!`, `?`, `;` or a comma before a space, and at a blank line. A decimal mark, a thousands
+/// separator and an abbreviation before a number do not end one.
+pub fn clauses(text: &str) -> Vec<Range<usize>> {
+    split(text, true, &[])
+}
+
+/// Like [`clauses`], but nothing inside a `protected` range (a date such as `12. März 2026` or
+/// `March 12, 2026`) ends a clause.
+pub fn clauses_protecting(text: &str, protected: &[Range<usize>]) -> Vec<Range<usize>> {
+    split(text, true, protected)
+}
+
+/// The sentences of a text: like [`clauses`], but a comma does not end one.
+pub fn sentences(text: &str) -> Vec<Range<usize>> {
+    split(text, false, &[])
+}
+
+/// Like [`sentences`], with `protected` ranges that no boundary falls into.
+pub fn sentences_protecting(text: &str, protected: &[Range<usize>]) -> Vec<Range<usize>> {
+    split(text, false, protected)
+}
+
+fn containing(ranges: Vec<Range<usize>>, text: &str, pos: usize) -> Range<usize> {
+    ranges
+        .iter()
         .find(|range| range.start <= pos && pos <= range.end)
-        .or_else(|| all.last())
+        .or_else(|| ranges.last())
         .cloned()
         .unwrap_or(0..text.len())
+}
+
+/// The clause that contains the byte offset `pos`.
+pub fn clause_range(text: &str, pos: usize) -> Range<usize> {
+    containing(clauses(text), text, pos)
+}
+
+/// The sentence that contains the byte offset `pos`.
+pub fn sentence_range(text: &str, pos: usize) -> Range<usize> {
+    containing(sentences(text), text, pos)
 }
