@@ -8,6 +8,18 @@
 
 **Input**: User description: "Milestone 1 of haex-brain: a knowledge-grounded multi-expert assistant, without any model training. A user gives a task such as 'build a black hole simulation in JavaScript'. An orchestrator splits the task, picks the fitting domain experts (JavaScript, physics, mathematics), and coordinates them to produce a working result. Each expert has its own versioned knowledge base that can change at any time (what holds today may be wrong tomorrow). The knowledge base is a curated wiki, not a data lake: every piece of knowledge brings its origin, sources differ in credibility, the original source is always kept so that it can be questioned even when it is no longer reachable, everything is versioned, and every new piece of knowledge is checked for contradictions before it is integrated. Contradicting claims may coexist, attributed to their sources, but are always disclosed to the user, who decides whom to trust. Answers prefer retrieved knowledge over what the model remembers. The assistant researches and structures new knowledge itself. Results are checked automatically where possible (code runs, tests pass, numeric and unit checks for physics and maths) and every run is stored as an eval task so that later milestones (domain adapters, self-improvement) have an objective measure. Out of scope for this milestone: any weight training or fine-tuning, biology and chemistry experts, a user interface."
 
+## Clarifications
+
+### Session 2026-12-12
+
+- Q: Should claims from a not yet rated source be integrated immediately or held back until the source is rated? → A: Integrate immediately, marked "unrated"; every answer relying on such a claim says so.
+- Q: Which kinds of sources must this milestone be able to archive and quote? → A: Web pages and local text files, PDF documents, and code repositories with their documentation.
+- Q: How many wrongly raised possible disagreements per 100 newly added claims are tolerable? → A: At most 5.
+- Q: What counts as a fact, and how is a statement treated when it is unclear whether it is one? → A: A statement counts as a fact only if it is structured, of a verifiable type (see the owner's definition below) and passes all mechanical checks of that type, or the user explicitly releases it; everything else is a position by default. A free-text statement that appears to contradict a structured fact is raised as a possible disagreement.
+- Owner's definition of a fact: facts are universal, verifiable things independent of anyone's belief, such as natural constants, formulas, the order of historical events, or a defect in a specific software version (for example with a vulnerability identifier). Current expert consensus is not a fact: that experts today consider a method secure is an assessment that a later finding can overturn, so it is stored as the current opinion of its holder, with date.
+- Q: Should an archived source copy be deletable on request even though claims rely on it? → A: No routine deletion; the wiki is private to each user and its history keeps every state. In exceptional cases the owner must still be able to remove specific content permanently from the history.
+- Owner's clarification: contradictions are not always errors. On matters of opinion (social, political, philosophical, economic topics) differing positions are legitimate and may even be wanted to make differences visible. They are shown side by side with their holders and sources, and the user is not asked to decide between them.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Curated wiki where every claim carries its origin (Priority: P1)
@@ -29,6 +41,7 @@ A user or the assistant proposes a piece of knowledge for an expert's wiki. The 
 7. **Given** a proposed claim from an English source for a German wiki, **When** it is checked, **Then** the quote is kept unchanged in English, the system confirms mechanically that the quote occurs in the archived source, and the German wording is labelled as a machine rendering that is never itself the evidence.
 8. **Given** a proposed claim whose quote does not occur in the archived source, or whose number, unit or term does not occur in the quote, **When** it is checked, **Then** it is rejected with the reason and nothing is added.
 9. **Given** a quote that contains a negation or hedge (for example "not", "may") that the claim does not reflect, **When** it is checked, **Then** the proposal is rejected or flagged for the user.
+10. **Given** a claim from a source that no rule and no user has rated, **When** it passes all checks, **Then** it is integrated immediately, shown as "unrated", and every answer that relies on it says so.
 
 ---
 
@@ -47,7 +60,9 @@ Before any proposed claim is integrated, the system checks it against what the w
 3. **Given** a disagreement, **When** the user chooses one claim, holds both open or records their own position, **Then** the choice is stored with date and reason, and the underlying claims and sources stay unchanged.
 4. **Given** an unresolved disagreement, **When** the assistant answers a task that touches it, **Then** the answer states the disagreement instead of presenting one side as fact.
 5. **Given** two claims that only differ by scope, time or definition (for example "valid as of 2020" and "valid as of 2025"), **When** they are checked, **Then** they are proposed as scoped claims rather than as a disagreement, and the user can overrule that proposal.
-6. **Given** a free-text claim that cannot be compared mechanically, **When** it is checked against existing claims, **Then** any suspected conflict is raised only as a "possible disagreement" for the user and is never decided automatically.
+6. **Given** a free-text claim that appears to contradict an existing structured fact, **When** it is checked, **Then** the suspected conflict is raised only as a "possible disagreement" for the user and is never decided automatically.
+7. **Given** two claims of the opinion kind that take different positions on the same question (for example two economic schools of thought), **When** the second is integrated, **Then** both are kept as positions attributed to their holders and sources, shown together in an overview of viewpoints, and the user is neither asked to decide nor reminded.
+8. **Given** a statement of fact inside an opinion-heavy topic (for example a statistic or a date), **When** it contradicts another factual claim, **Then** it is handled as a disagreement as in the scenarios above and not as a viewpoint.
 
 ---
 
@@ -131,6 +146,13 @@ When a task needs knowledge an expert does not hold, the assistant can look it u
 - The same word means different things in the source language and the wiki language (for example the scale word "billion" versus the German "Billion", or decimal comma versus decimal point): numbers are read by the rules of the source language and stored in one normalized form.
 - The quote is not found in the archived source only because of formatting (hyphenation, ligatures, line breaks): defined normalization is applied first; if the quote is still not found, the proposal is rejected and never accepted "approximately".
 - A source is in a language the system has no rules for: only free-text claims are possible and they are labelled with their lower depth of checking.
+- A PDF is a scan without a text layer or its extraction is garbled: it is refused as a source with the reason stated; reading text from images is not part of this milestone.
+- A repository changes after a claim was taken from it: the claim stays tied to the revision it was quoted from, and a newer revision is a new version of the source.
+- A free-text statement is factually correct but cannot be turned into a structure: it is stored and shown as a position until the user releases it as a fact.
+- A fact is replaced by a newer finding: the old fact is marked superseded with its period of validity and stays in the history; it is no longer used in answers except when a task asks for the earlier state.
+- A statement of expert consensus (for example that a cryptographic method is considered secure) is submitted: it is stored as an assessment attributed to the expert body and date, never as a fact; when the prevailing assessment changes, the earlier assessments stay visible with their dates.
+- A measured value differs between sources or experiments: the values are shown with their uncertainties and measuring sources, and the fact is marked contested rather than one value being chosen.
+- Content is removed from the history at the owner's request: every reference to it (a claim, a stored evaluation task, an earlier wiki state) is shown as "removed" and never silently points elsewhere.
 - The assistant's own earlier answer or a page generated by a language model is offered as a source: it is rated low by default and a statement derived from the assistant's own output is never accepted as a source.
 
 ## Requirements *(mandatory)*
@@ -162,11 +184,11 @@ When a task needs knowledge an expert does not hold, the assistant can look it u
 **Contradictions**
 
 - **FR-014**: Before any claim is integrated, the system MUST check it against the existing claims of the wiki for contradictions.
-- **FR-015**: A contradicting claim MAY be integrated alongside the existing one; the pair MUST then be marked as a disagreement, each claim MUST stay attributed to its own sources, and neither MUST be changed or removed by the system.
-- **FR-016**: The system MUST tell the user about every disagreement, showing the claims, their sources, credibility and dates, and MUST keep reminding the user while it is unresolved and relevant to a task.
+- **FR-015**: A contradicting factual claim MAY be integrated alongside the existing one; the pair MUST then be marked as a disagreement, each claim MUST stay attributed to its own sources, and neither MUST be changed or removed by the system.
+- **FR-016**: The system MUST tell the user about every disagreement between factual claims, showing the claims, their sources, credibility and dates, and MUST keep reminding the user while it is unresolved and relevant to a task.
 - **FR-017**: The user MUST be able to resolve a disagreement by trusting one claim, holding both open, or recording their own position; the decision MUST be stored with date and reason and MUST NOT alter the underlying claims or sources.
 - **FR-018**: A claim that differs only by scope, time or definition MUST be proposed as a scoped claim rather than as a disagreement, and the user MUST be able to overrule that proposal.
-- **FR-019**: When the contradiction check is unsure, it MUST raise a possible disagreement for the user rather than pass silently.
+- **FR-019**: When a free-text claim appears to contradict a structured fact and the check is unsure, it MUST raise a possible disagreement for the user rather than pass silently.
 
 **Answering and coordination**
 
@@ -200,17 +222,17 @@ When a task needs knowledge an expert does not hold, the assistant can look it u
 - **FR-038**: The wording of a claim in the wiki's language MUST be marked as a rendering and MUST NOT serve as evidence; the quote and the archived source are the evidence.
 - **FR-039**: For structured claims the system MUST verify mechanically that each number, unit and vocabulary term of the claim occurs in the quote according to the rules of the source language, including number formats and scale words that differ between languages; any mismatch MUST lead to rejection.
 - **FR-040**: Negation and hedging signals in the quote MUST be reflected in the claim's polarity and qualification; a mismatch MUST lead to rejection or to a flag for the user.
-- **FR-041**: Contradictions between structured claims MUST be detected mechanically; for free-text claims a language model MAY suggest conflicts, but its suggestion MUST only be raised as a "possible disagreement" and MUST NOT decide acceptance, rejection or resolution.
+- **FR-041**: Contradictions between structured claims MUST be detected mechanically; for free-text claims a language model MAY suggest conflicts with structured facts, but its suggestion MUST only be raised as a "possible disagreement" and MUST NOT decide acceptance, rejection or resolution.
 
 **Determinism and reproducibility**
 
 - **FR-042**: A language model MAY only propose (for example the structure of a claim, a rendering, a suspected conflict). Acceptance, rejection, duplicate handling, conflict marking, credibility, versioning and the order of retrieved results MUST be decided by deterministic code, so that identical inputs always give identical outcomes.
 - **FR-043**: Every model output used during intake MUST be stored with the identity and version of the model and a fingerprint of its input, and a replay of an intake MUST reuse the stored output without calling the model again.
-- **FR-044**: A source's credibility rating MUST follow published rules from the kind of publisher; a source the rules do not know MUST start as "unrated" and be shown that way; the user's override always takes precedence.
+- **FR-044**: A source's credibility rating MUST follow published rules from the kind of publisher; a source the rules do not know MUST start as "unrated" and be shown that way; the user's override always takes precedence. Claims from an unrated source MUST be integrated immediately once they pass all other checks, MUST be marked "unrated", and every answer that relies on one MUST say so.
 
 **Claim types, validity and origin**
 
-- **FR-045**: Every claim MUST have a type (at least fact, formula, procedure, software interface, opinion) that determines how it is verified and how long it stays fresh.
+- **FR-045**: Every claim MUST have a type (at least definition, formula, measured value, event, software behaviour, procedure, assessment, opinion) that determines how it is verified and how long it stays fresh; the model may propose the type, but whether a claim can count as a fact is decided by the checks of that type (FR-058).
 - **FR-046**: Every claim MUST record when the source published it, when the wiki recorded it and, where applicable, the period or software version for which it holds.
 - **FR-047**: Statements produced by the assistant itself MUST NOT serve as sources; a derived claim MUST reference the claims it was derived from and MUST be marked as derived.
 
@@ -220,19 +242,43 @@ When a task needs knowledge an expert does not hold, the assistant can look it u
 - **FR-049**: Freshness MUST be checked when a claim is used for a task: an expired claim MUST be revalidated or delivered with a visible warning; no periodic full sweep is required.
 - **FR-050**: The user MUST be asked only for decisions that are reserved to them (disagreements and rating overrides they initiate); every other open item MUST have a safe, visible default state, and any periodic summary MUST be bounded in size.
 
+**Facts and positions**
+
+- **FR-058**: A claim MUST count as a fact only if (a) it is structured, (b) its type is one that can be verified independently of anyone's belief, namely a definition or mathematical statement, a formula, a measured value with its uncertainty and measuring source, a dated event or the order of events, or the behaviour or defect of a specific software version (for example with its vulnerability identifier), and (c) it has passed all mechanical checks of its type, or the user has explicitly released it as a fact. Every other claim, in particular assessments, expert consensus, recommendations, interpretations and forecasts, MUST be treated as a position by default.
+- **FR-059**: For every fact the system MUST show an evidence status computed from its sources: single source, corroborated (several independent sources of sufficient credibility agree), contested (open disagreement) or superseded (replaced by a newer finding, history kept). The system MUST show the numbers behind the status (how many independent sources agree or disagree) and MUST NOT label anything "established" or "consensus" on its own.
+
+**Viewpoints**
+
+- **FR-054**: A claim of the opinion kind MUST be stored as a position attributed to its holder (a person, an institution or a school of thought) in addition to its source; differing positions on the same question are legitimate and MUST NOT be treated as errors.
+- **FR-055**: Differing positions on one question MUST be shown together as an overview of viewpoints (who holds which position, with sources and credibility); the system MUST NOT require a decision between them and MUST NOT remind the user of them, and the user MAY record their own position.
+- **FR-056**: Statements of fact inside an opinion-heavy topic (figures, events, dates) MUST remain factual claims and MUST be checked for disagreement as before.
+- **FR-057**: An answer that touches a topic with several positions MUST present the known positions with attribution and MUST NOT present one of them as established truth.
+- **FR-060**: A position held by an authority or expert body (for example an assessment that a method is secure) MUST record its holder and the date it was given, so that changes of the prevailing assessment over time stay visible; the system MUST NOT present it as a fact, however many credible sources agree.
+
+**Source formats**
+
+- **FR-051**: The system MUST be able to archive and quote from three kinds of sources: web pages and local text files, PDF documents, and code repositories together with their documentation.
+- **FR-052**: For a PDF document the system MUST keep the original file together with the text extracted from it, and the quote check MUST run against the extracted text; a PDF from which no usable text can be extracted MUST be refused as a source with the reason stated.
+- **FR-053**: For a code repository the exact revision identifier MUST serve as the version of the source, so that a quote can be located in the precise state of the files it was taken from.
+
+**History removal**
+
+- **FR-061**: Archived source versions and earlier wiki states MUST be kept in the history by default, and no routine deletion exists. The owner MUST nevertheless be able, in exceptional cases, to remove specific content permanently from the history; such a removal MUST be an explicit owner action, never automatic, and every reference to removed content (from a claim, a stored evaluation task or an earlier state) MUST remain detectable and be shown as "removed" instead of silently breaking.
+
 ### Key Entities
 
 - **Wiki**: The curated, versioned collection of pages belonging to one expert.
 - **Wiki Page**: The home of one concept, holding its claims and links to related pages.
-- **Claim**: One self-contained statement with its scope or period of validity, status (proposed, integrated, disagreeing, retired), supporting sources and history of changes.
+- **Claim**: One self-contained statement with its scope or period of validity, status (proposed, integrated, disagreeing, retired), kind (fact or position), for facts an evidence status (single source, corroborated, contested, superseded), supporting sources and history of changes.
 - **Source**: A place knowledge came from (publication, page, document, person), with a kind (primary or secondary), a credibility rating and its history.
 - **Source Version**: An archived copy of a source as retrieved at one point in time, with retrieval details and a content fingerprint.
 - **Credibility Rating**: A coarse, human-readable level with stated reasons, set by the system's published criteria and changeable by the user.
-- **Disagreement**: A marker linking two or more claims that contradict each other, with the reason, detection date and, once decided, the user's decision.
+- **Disagreement**: A marker linking two or more factual claims that contradict each other, with the reason, detection date and, once decided, the user's decision.
 - **User Position**: A decision or own claim of the user, stored as the user's, never replacing source claims.
+- **Position and Viewpoint Overview**: A position is an opinion-kind claim attributed to its holder; the overview groups the positions on one question side by side without ranking them and without requiring a decision.
 - **Proposal**: A claim waiting in intake, with the results of the source check, duplicate check and contradiction check.
 - **Task / Run / Check / Evaluation Task**: A user's request; one execution of it with its plan and report; an automatic verification with its outcome; and a stored, replayable run.
-- **Claim Class and Type**: Whether a claim is structured or free text, and whether it is a fact, formula, procedure, software interface or opinion.
+- **Claim Class and Type**: Whether a claim is structured or free text, and its type (definition, formula, measured value, event, software behaviour, procedure, assessment or opinion).
 - **Controlled Vocabulary**: The agreed terms that structured values may take, each with its surface forms in every supported language.
 - **Quote**: The exact wording from the source, in the source language, with its location in the archived source version.
 - **Rendering**: The wording of a claim in the wiki's language, marked as machine-made and never evidence.
@@ -258,6 +304,12 @@ When a task needs knowledge an expert does not hold, the assistant can look it u
 - **SC-013**: In a test set of German and English source pairs seeded with translation traps (scale words such as "billion", decimal comma versus point, dropped negation or hedge), at least 95% of faulty proposals are rejected or flagged and none is integrated unflagged.
 - **SC-014**: A replay of an intake with stored model outputs makes zero calls to a language model and produces an identical outcome.
 - **SC-015**: Over a simulated period of three months with a realistic workload, the only actions required from the user are decisions on disagreements and their own rating overrides; no scheduled maintenance task is required.
+- **SC-016**: For a test set containing at least one source of each supported kind (web page or text file, PDF, code repository), 100% are archived with a retrievable version and a claim from each passes the quote check against it.
+- **SC-017**: In a test set of newly added claims, the check raises at most 5 wrongly flagged possible disagreements per 100 claims, while still meeting the detection target of SC-003.
+- **SC-018**: In a test set with opinion-kind claims that take different positions, 100% are shown together in a viewpoint overview with their holders and sources, and none triggers a request for a decision or a reminder.
+- **SC-019**: In 100% of the claims treated as facts, the claim is structured, of a verifiable type and has passed all mechanical checks of that type, or carries an explicit release by the user; in a test set of free-text claims that contradict structured facts, at least 90% are raised as possible disagreements.
+- **SC-020**: In a test set of expert-consensus statements (for example "this method is considered secure"), none is treated as a fact and 100% are stored with their holder and date.
+- **SC-021**: After content is removed from the history in a test, 100% of references to it are shown as "removed" and none points silently to other content.
 
 ## Assumptions
 
@@ -265,11 +317,12 @@ When a task needs knowledge an expert does not hold, the assistant can look it u
 - The three experts of this milestone are JavaScript, physics and mathematics; adding further experts later must not require changing the others.
 - Credibility ratings use a coarse scale (for example low, medium, high, with reasons) and published criteria such as the type of publisher, review process and track record. A rating is a judgment, so the user can always override it.
 - Permitted external sources are declared per project and empty by default; until a source is permitted, knowledge enters only through user-supplied material.
-- Archived copies of third-party sources are kept for the owner's private use. The wiki content and the archived copies are not published together with the project's public source code by default; where they are stored is decided during planning.
+- The wiki and the archived copies of third-party sources are private to each user and are not published, in particular not together with the project's public source code; where they are stored is decided during planning.
 - Where the system cannot decide how to resolve a disagreement, the decision belongs to the user.
 - Automatic checks for physics and mathematics rely on known reference values, invariants and tolerances defined with each reference task; where none exist, the result is reported as unverified.
 - The number of revision attempts after a failed check is a project setting with a small default.
 - The assistant relies on an existing general-purpose language model supplied by the user; selecting, hosting and tuning that model is outside this milestone.
+- Reading text from images (scans) is out of scope; only sources with extractable text are supported.
 - The wiki is written in German; sources are expected in English and German first. Vocabularies and the rules for numbers, negation and hedging are maintained as data per supported language; further languages can be added later.
 - Domains of this milestone (constants, formulas, software interfaces, versions) are largely structurable; where a statement cannot be structured it is stored as free text with a lower depth of checking rather than excluded.
 - Wherever a task can be solved by deterministic code, it is; a language model is used only where no deterministic method exists (reading text into structure, wording, suspected conflicts in free text, planning and producing results).
