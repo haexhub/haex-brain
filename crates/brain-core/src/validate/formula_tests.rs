@@ -126,3 +126,91 @@ fn the_subject_of_a_formula_must_be_in_the_quote() {
         "{found:?}"
     );
 }
+
+fn formula_of(subject: &str, property: Option<&str>, expression: &str) -> StructuredValue {
+    StructuredValue::new(
+        surface(subject),
+        property.map(surface),
+        Value::Expression(expression.into()),
+    )
+}
+
+#[test]
+fn a_match_that_truncates_the_quoted_expression_is_rejected() {
+    let sum = formula_of("x", None, "x = 1");
+    assert!(run(&sum, "x = 1 + 2.", "en").is_err());
+    assert!(run(&sum, "x = 1 + 2 gilt.", "de").is_err());
+    run(&formula_of("x", None, "x = 1 + 2"), "x = 1 + 2.", "en").unwrap();
+    let factor = formula_of("T", None, "T = 2");
+    assert!(run(&factor, DE, "de").is_err(), "2π is not 2");
+    assert!(run(&factor, EN, "en").is_err());
+    assert!(run(&formula_of("x", None, "x = 2"), "x = 2 * 3.", "en").is_err());
+    assert!(run(&formula_of("x", None, "x = 2"), "x = 2 \u{b7} 3.", "en").is_err());
+    let power = formula_of("E", None, "E = m c");
+    assert!(run(&power, "Es gilt E = m c².", "de").is_err());
+    assert!(run(&power, "It holds that E = m c^2.", "en").is_err());
+    assert!(run(&formula_of("x", None, "x = 1"), "y + x = 1.", "en").is_err());
+}
+
+#[test]
+fn a_complete_expression_inside_prose_is_still_supported() {
+    run(&formula_of("x", None, "x = 1"), "Here x = 1 holds.", "en").unwrap();
+    run(
+        &formula_of("x", None, "x = 1"),
+        "Hier gilt x = 1, dann weiter.",
+        "de",
+    )
+    .unwrap();
+    run(
+        &formula_of("x", None, "x = 1"),
+        "We see (x = 1) here.",
+        "en",
+    )
+    .unwrap();
+    run(
+        &formula_of("x", None, "x = 1"),
+        "It holds that x = 1.",
+        "en",
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_subject_of_a_formula_is_bound_to_its_own_expression() {
+    let quote = "Alpha uses x = 1, and Beta uses y = 2.";
+    assert!(run(&formula_of("Alpha", None, "y = 2"), quote, "en").is_err());
+    run(&formula_of("Beta", None, "y = 2"), quote, "en").unwrap();
+    run(&formula_of("Alpha", None, "x = 1"), quote, "en").unwrap();
+    let quote = "Alpha verwendet x = 1, und Beta verwendet y = 2.";
+    assert!(run(&formula_of("Alpha", None, "y = 2"), quote, "de").is_err());
+    run(&formula_of("Beta", None, "y = 2"), quote, "de").unwrap();
+}
+
+#[test]
+fn a_property_of_a_formula_claim_must_bind_to_the_subject_and_expression() {
+    let quote = "Alpha uses x = 1. Beta has mass.";
+    assert!(run(&formula_of("Alpha", Some("mass"), "x = 1"), quote, "en").is_err());
+    run(&formula_of("Alpha", None, "x = 1"), quote, "en").unwrap();
+    let quote = "Alpha verwendet x = 1. Beta hat Masse.";
+    assert!(run(&formula_of("Alpha", Some("Masse"), "x = 1"), quote, "de").is_err());
+    run(
+        &formula_of("Alpha", Some("mass"), "x = 1"),
+        "Alpha has mass and uses x = 1.",
+        "en",
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_supported_repetition_of_a_formula_wins_over_the_first_one() {
+    let quote = "For integers Alpha uses x = 1. For reals Alpha uses x = 1.";
+    let mut claim = formula_of("Alpha", None, "x = 1");
+    claim.scope.push(surface("reals"));
+    run(&claim, quote, "en").unwrap();
+    let quote = "Für ganze Zahlen verwendet Alpha x = 1. Für reelle Zahlen verwendet Alpha x = 1.";
+    let mut claim = formula_of("Alpha", None, "x = 1");
+    claim.scope.push(surface("reelle Zahlen"));
+    run(&claim, quote, "de").unwrap();
+    claim.scope = vec![surface("komplexe Zahlen")];
+    assert!(run(&claim, quote, "de").is_err());
+}

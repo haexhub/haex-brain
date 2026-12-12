@@ -120,3 +120,47 @@ fn a_vulnerability_identifier_in_the_value_is_matched_literally() {
     claim.value = crate::claim::Value::Text("CVE-2024-9999".into());
     assert!(run(&claim, quote).is_err());
 }
+
+#[test]
+fn a_behaviour_is_bound_to_the_version_of_its_own_clause() {
+    let quote = "In Node.js 18.2.0 Array.prototype.sort is unstable, but in Node.js 20.1.0 Array.prototype.sort is stable.";
+    assert!(run(&behaviour(Some("18.2.0")), quote).is_err());
+    run(&behaviour(Some("20.1.0")), quote).unwrap();
+    let de = "In Node.js 18.2.0 ist Array.prototype.sort instabil, aber in Node.js 20.1.0 ist Array.prototype.sort stable.";
+    assert!(crate::validate::test_helpers_tests::run(
+        ClaimType::SoftwareBehaviour,
+        &behaviour(Some("18.2.0")),
+        de,
+        "de"
+    )
+    .is_err());
+    crate::validate::test_helpers_tests::run(
+        ClaimType::SoftwareBehaviour,
+        &behaviour(Some("20.1.0")),
+        de,
+        "de",
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_version_is_not_the_tail_of_a_longer_version() {
+    assert!(run(&behaviour(Some("2.0")), QUOTE).is_err());
+    assert!(run(&behaviour(Some("18.2")), QUOTE).is_err());
+    assert!(run(&behaviour(Some("8.2.0")), QUOTE).is_err());
+    run(
+        &behaviour(Some("2.0")),
+        "In Node.js 2.0 the function Array.prototype.sort is stable.",
+    )
+    .unwrap();
+    run(
+        &behaviour(Some("18.2.0")),
+        "The function Array.prototype.sort is stable in Node.js 18.2.0.",
+    )
+    .unwrap();
+    run(
+        &behaviour(Some("18.2.0")),
+        "Array.prototype.sort is stable in Node.js (18.2.0).",
+    )
+    .unwrap();
+}

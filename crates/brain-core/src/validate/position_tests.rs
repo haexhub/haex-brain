@@ -1,5 +1,5 @@
 use crate::claim::{ClaimKind, ClaimType, PartialDate, Position, StructuredValue};
-use crate::lang::HedgeKind;
+use crate::lang::{BoundRelation, HedgeKind};
 use crate::validate::test_helpers_tests::*;
 use crate::validate::{Part, Validated, ValidationFailure, ValidationFlag};
 
@@ -106,4 +106,94 @@ fn two_opinions_on_one_question_are_both_accepted() {
     let a = run(ClaimType::Opinion, &first, QUOTE).unwrap();
     let b = run(ClaimType::Opinion, &second, QUOTE).unwrap();
     assert_eq!((a.kind, b.kind), (ClaimKind::Position, ClaimKind::Position));
+}
+
+fn opinion(subject: &str, property: Option<&str>, statement: &str) -> StructuredValue {
+    let mut claim = text_claim(surface(subject), property.map(surface), statement);
+    claim.position = Some(Position {
+        holder: "Institute".into(),
+        given_on: None,
+    });
+    claim
+}
+
+fn run_de(
+    ty: ClaimType,
+    claim: &StructuredValue,
+    quote: &str,
+) -> Result<Validated, Vec<ValidationFailure>> {
+    crate::validate::test_helpers_tests::run(ty, claim, quote, "de")
+}
+
+#[test]
+fn a_property_of_a_position_must_bind_to_the_subject_and_statement() {
+    let quote = "Institute considers the method secure. The speed is unknown.";
+    let claim = opinion("method", Some("speed"), "secure");
+    assert!(run(ClaimType::Opinion, &claim, quote).is_err());
+    run(
+        ClaimType::Opinion,
+        &opinion("method", None, "secure"),
+        quote,
+    )
+    .unwrap();
+    let quote = "Das Institut hält die Methode für sicher. Die Geschwindigkeit ist unbekannt.";
+    let claim = opinion("Methode", Some("Geschwindigkeit"), "sicher");
+    assert!(run_de(ClaimType::Opinion, &claim, quote).is_err());
+    run_de(
+        ClaimType::Opinion,
+        &opinion("Methode", None, "sicher"),
+        quote,
+    )
+    .unwrap();
+    run(
+        ClaimType::Opinion,
+        &opinion("method", Some("speed"), "secure"),
+        "Institute considers the method speed secure.",
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_bound_in_the_statement_of_a_position_must_be_carried_by_the_claim() {
+    let quote = "Institute considers the method at least 10 years old.";
+    let mut claim = opinion("method", None, "10 years old");
+    let found = run(ClaimType::Opinion, &claim, quote).unwrap_err();
+    assert!(
+        matches!(
+            &found[..],
+            [ValidationFailure::HedgeDropped {
+                kind: HedgeKind::Bound,
+                ..
+            }]
+        ),
+        "{found:?}"
+    );
+    claim.qualification.insert(HedgeKind::Bound);
+    claim.bound_qualifiers.insert(BoundRelation::AtLeast);
+    run(ClaimType::Opinion, &claim, quote).unwrap();
+    let de = "Das Institut hält die Methode für mindestens 10 Jahre alt.";
+    let mut claim = opinion("Methode", None, "10 Jahre alt");
+    assert!(run_de(ClaimType::Opinion, &claim, de).is_err());
+    claim.qualification.insert(HedgeKind::Bound);
+    claim.bound_qualifiers.insert(BoundRelation::AtLeast);
+    run_de(ClaimType::Opinion, &claim, de).unwrap();
+}
+
+#[test]
+fn a_condition_of_a_position_binds_to_the_position_not_to_another_clause() {
+    let mut claim = opinion("method", None, "works");
+    claim.scope.push(surface("in vacuum"));
+    let quote = "The method works, the control is in vacuum.";
+    assert!(run(ClaimType::Opinion, &claim, quote).is_err());
+    run(ClaimType::Opinion, &claim, "The method works in vacuum.").unwrap();
+    let mut claim = opinion("Methode", None, "funktioniert");
+    claim.scope.push(surface("im Vakuum"));
+    let quote = "Die Methode funktioniert, die Kontrolle ist im Vakuum.";
+    assert!(run_de(ClaimType::Opinion, &claim, quote).is_err());
+    run_de(
+        ClaimType::Opinion,
+        &claim,
+        "Die Methode funktioniert im Vakuum.",
+    )
+    .unwrap();
 }

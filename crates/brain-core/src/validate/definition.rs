@@ -53,9 +53,20 @@ impl Validator for Definition {
             // the same sentence: “Hobby-Erfinder behauptet, eine Maschine …”.
             let clause = view.sentence_of(value.start);
             let own_text = !matches!(claim.value, Value::Expression(_));
+            // Another clause only introduces the subject when the value starts its own clause;
+            // a lead-in such as “, and Beta is” belongs to another subject.
+            let value_clause = view.clause_of(value.start);
+            let starts_clause = view.text[value_clause.start..value.start]
+                .chars()
+                .all(|c| !c.is_alphanumeric());
             let subject: Vec<_> = within(&found.subject, &clause)
                 .into_iter()
                 .filter(|s| !own_text || s.end <= value.start || s.start >= value.end)
+                .filter(|s| {
+                    !own_text
+                        || starts_clause
+                        || (value_clause.start <= s.start && s.end <= value_clause.end)
+                })
                 .collect();
             if subject.is_empty() {
                 continue;

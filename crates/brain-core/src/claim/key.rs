@@ -5,6 +5,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::{Atom, ClaimType, Measure, StructuredValue, Value};
 use crate::lang::UnitTable;
+use crate::validate::canonical_expression;
 
 /// Significant digits kept when a quantity is compared in coherent SI units, so that exact
 /// conversions agree (the same tolerance idea as `UnitTable::same_quantity`).
@@ -77,10 +78,7 @@ fn value(units: &UnitTable, value: &Value) -> String {
         Value::Measure(m) => format!("measure:{}", measure(units, m)),
         Value::Term(t) => packed("term", &fold(t)),
         Value::Text(t) => packed("text", &fold(t)),
-        Value::Expression(e) => packed(
-            "expression",
-            &e.chars().filter(|c| !c.is_whitespace()).collect::<String>(),
-        ),
+        Value::Expression(e) => packed("expression", &canonical_expression(e)),
         Value::Date(d) => packed("date", &format!("{}|{:?}|{:?}", d.year, d.month, d.day)),
         Value::Order { relation, other } => {
             packed("order", &format!("{relation:?}{}", atom(units, other)))
