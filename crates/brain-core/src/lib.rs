@@ -6,6 +6,7 @@ pub mod credibility;
 pub mod error;
 pub mod freshness;
 pub mod ids;
+pub mod intake;
 pub mod lang;
 pub mod maintenance;
 pub mod model_identity;

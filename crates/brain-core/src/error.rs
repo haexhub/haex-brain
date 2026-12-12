@@ -52,6 +52,22 @@ pub enum IntakeError {
         from: &'static str,
         to: &'static str,
     },
+    #[error("a quote refers to a source version that is not known")]
+    UnknownSourceVersion,
+    #[error("a derived claim must list the claims it was derived from")]
+    DerivationMissing,
+    #[error("claims are listed as the origin of a claim that is not marked as derived")]
+    DerivationNotMarked,
+    #[error("claim declares itself frame-independent and also references a frame")]
+    ConflictingFrameDeclaration,
+    #[error("only the user may release a claim as a fact")]
+    ReleaseNotPermitted,
+    #[error("the claim has no content")]
+    EmptyContent,
+    #[error("only the user or the assistant may integrate a checked proposal")]
+    IntegrationNotPermitted,
+    #[error(transparent)]
+    ClaimKind(ClaimKindError),
 }
 
 /// A failed call across a host port.
