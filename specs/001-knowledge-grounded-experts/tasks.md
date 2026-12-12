@@ -66,7 +66,7 @@ description: "Task list for the knowledge-grounded multi-expert assistant"
 - [x] T022 Add `crates/brain-store/schema/cli_known_devices.sql`: a minimal `known_devices (vault_device_uuid TEXT PRIMARY KEY)` stub that only the CLI host applies before the numbered shared migrations, so the shared SQL files carry the same foreign keys as in the vault. Test in `migrate_tests.rs` that each numbered schema file applies with the stub present and that the stub accepts a registered device; the device-scoped write test (registered CLI device UUID succeeds, unregistered fails) moves to T047, where the first `_no_sync` table exists.
 - [x] T023 [P] Create test support `crates/brain-core/tests/fixtures/` with German and English source texts (a university-style publication, a reference-work page, a tabloid article, a text file, a small repository tree) and quote fixtures (exact, one word changed, whitespace/hyphenation differences, wrong language)
 - [x] T024 Document the host port mapping in `docs/integration.md` under "Ports" (table from [contracts/host-ports.md](contracts/host-ports.md)); no code
-- [ ] T025 Create and persist the CLI device UUID in its data directory and register it in `known_devices` before device-scoped writes. Test UUID creation, persistence, and registration.
+- [ ] T024a Create and persist the CLI device UUID in its data directory and register it in `known_devices` before device-scoped writes. Test UUID creation, persistence, and registration.
 
 **Checkpoint**: Foundation ready; user stories can begin.
 
