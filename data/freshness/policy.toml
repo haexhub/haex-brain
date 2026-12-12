@@ -1,0 +1,20 @@
+# Default validity per claim type (FR-045). A claim that is older than this since it was recorded
+# or last revalidated counts as expired and is revalidated or shown with a warning when it is used
+# (FR-049). A claim type without an entry does not expire by age: a definition and a mathematical
+# statement stay true. The user can replace any of these in the settings (`freshness`).
+#
+# The numbers are chosen defaults, not facts about the world:
+#   measured_value   two years: constants and statistics are re-measured and revised slowly
+#   event            five years: what happened stays, but reports of it get corrected
+#   software_behaviour  one year: releases change behaviour
+#   procedure        two years: working practice and tooling drift
+#   assessment       one year: judgements age with their evidence
+#   opinion          one year: a viewpoint is dated by when it was held
+
+[validity_days]
+measured_value = 730
+event = 1825
+software_behaviour = 365
+procedure = 730
+assessment = 365
+opinion = 365
