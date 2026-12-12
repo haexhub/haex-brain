@@ -83,3 +83,53 @@ fn a_scanned_quantity_converts_through_the_unit_table() {
     let km = vocabulary.units().parse("km").unwrap();
     assert!(UnitTable::same_quantity(found[0].value, &unit, 1.0, &km));
 }
+
+#[test]
+fn a_spaced_compound_unit_is_read_as_a_whole() {
+    let found = scan("en", "force = 5 kg m/s²");
+    assert_eq!(found[0].unit_text.as_deref(), Some("kg m/s²"));
+    let found = scan("de", "Kraft = 5 kg m/s²");
+    assert_eq!(found[0].unit_text.as_deref(), Some("kg m/s²"));
+    let found = scan("en", "force = 5 kg·m/s²");
+    assert_eq!(found[0].unit_text.as_deref(), Some("kg·m/s²"));
+    let found = scan("en", "c = 4.2 J/(kg K) at 20 °C");
+    assert_eq!(found[0].unit_text.as_deref(), Some("J/(kg K)"));
+}
+
+#[test]
+fn prose_after_a_unit_is_not_part_of_it() {
+    let found = scan("en", "The block of 5 kg is heavy.");
+    assert_eq!(found[0].unit_text.as_deref(), Some("kg"));
+    let found = scan("de", "Der Block mit 5 kg ist schwer.");
+    assert_eq!(found[0].unit_text.as_deref(), Some("kg"));
+}
+
+#[test]
+fn a_square_bracket_around_a_quantity_is_not_part_of_its_unit() {
+    let found = scan("en", "length = [5 m]");
+    assert_eq!(found[0].unit_text.as_deref(), Some("m"));
+    let found = scan("de", "Länge = [5 m]");
+    assert_eq!(found[0].unit_text.as_deref(), Some("m"));
+    let found = scan("en", "(5 m)");
+    assert_eq!(found[0].unit_text.as_deref(), Some("m"));
+}
+
+#[test]
+fn an_unknown_unit_is_kept_apart_from_no_unit() {
+    let found = scan("en", "The distance is 0.5 furlong.");
+    assert_eq!(found[0].unit_text, None);
+    assert_eq!(found[0].unknown_unit_text.as_deref(), Some("furlong"));
+    let found = scan("de", "Die Strecke ist 0,5 Furlong lang.");
+    assert_eq!(found[0].unknown_unit_text.as_deref(), Some("Furlong"));
+    let found = scan("en", "There are 12 steps.");
+    assert_eq!(found[0].unit_text, None);
+    assert_eq!(found[0].unknown_unit_text, None);
+}
+
+#[test]
+fn a_deeply_nested_unit_in_a_quote_does_not_crash_the_scan() {
+    let depth = 200_000;
+    let text = format!("1 {}m{}", "(".repeat(depth), ")".repeat(depth));
+    let found = scan("en", &text);
+    assert_eq!(found[0].unit_text, None);
+}

@@ -139,3 +139,51 @@ fn percent_and_its_words_are_dimensionless_units() {
         assert_close(unit.to_si(4.2), 0.042);
     }
 }
+
+#[test]
+fn an_exponent_that_overflows_the_dimensions_is_no_unit() {
+    let table = table();
+    assert!(table.parse("s/m^-2147483648").is_none());
+    assert!(table.parse("N^2147483647").is_none());
+    assert!(table.parse("m^2").is_some());
+    assert!(table.parse("m^-2").is_some());
+}
+
+#[test]
+fn a_scale_that_underflows_to_zero_is_no_unit() {
+    let table = table();
+    assert!(table.parse("km^-200").is_none());
+    assert!(
+        table.parse("km^200").is_none(),
+        "a scale beyond the float range"
+    );
+    assert_close(si("km^-2", 1.0), 1e-6);
+}
+
+#[test]
+fn deeply_nested_parentheses_are_no_unit_and_do_not_overflow_the_stack() {
+    let table = table();
+    let depth = 200_000;
+    let text = format!("{}m{}", "(".repeat(depth), ")".repeat(depth));
+    assert!(table.parse(&text).is_none());
+    assert!(table.parse("J/(kg·K)").is_some());
+    assert!(table.parse("((m))").is_some());
+}
+
+#[test]
+fn a_non_finite_amount_is_never_the_same_quantity() {
+    let table = table();
+    let m = table.parse("m").unwrap();
+    let km = table.parse("km").unwrap();
+    assert!(!UnitTable::same_quantity(f64::INFINITY, &m, 1.5, &m));
+    assert!(!UnitTable::same_quantity(
+        f64::INFINITY,
+        &m,
+        f64::INFINITY,
+        &m
+    ));
+    assert!(!UnitTable::same_quantity(f64::NAN, &m, f64::NAN, &m));
+    assert!(!UnitTable::same_quantity(1.5, &m, 1e308, &km));
+    assert!(!UnitTable::same_quantity(1e308, &km, 1e308, &km));
+    assert!(UnitTable::same_quantity(1.5, &m, 0.0015, &km));
+}

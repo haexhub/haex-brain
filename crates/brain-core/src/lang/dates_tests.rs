@@ -93,3 +93,55 @@ fn dates_come_in_text_order() {
     let years: Vec<i32> = found.iter().map(|(d, _)| d.year).collect();
     assert_eq!(years, vec![2020, 2021, 2023]);
 }
+
+#[test]
+fn a_number_with_a_unit_is_not_a_bare_year() {
+    assert!(dates("en", "The shipment carried 1500 kg of cargo.").is_empty());
+    assert!(dates("de", "Die Lieferung wog 1500 kg.").is_empty());
+    assert_eq!(
+        dates("en", "It landed in 1969."),
+        vec![(date(1969, None, None), "1969".into())]
+    );
+    assert_eq!(
+        dates("de", "Gelandet ist es 1969."),
+        vec![(date(1969, None, None), "1969".into())]
+    );
+}
+
+#[test]
+fn an_iso_date_after_a_multibyte_character_has_the_span_of_the_date() {
+    let text = "\u{2014}2026-03-12";
+    let found = Vocabulary::builtin()
+        .unwrap()
+        .scan_dates("en", text)
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(&text[found[0].start..found[0].end], "2026-03-12");
+}
+
+#[test]
+fn adjacent_iso_dates_share_their_separator() {
+    assert_eq!(
+        dates("en", "from 2020-01 2021-02"),
+        vec![
+            (date(2020, Some(1), None), "2020-01".into()),
+            (date(2021, Some(2), None), "2021-02".into())
+        ]
+    );
+    assert_eq!(dates("de", "2020-01 2021-02").len(), 2);
+}
+
+#[test]
+fn a_day_that_the_month_does_not_have_is_no_date() {
+    let dated =
+        |lang: &str, text: &str| dates(lang, text).into_iter().any(|(d, _)| d.day.is_some());
+    assert!(!dated("en", "on 2026-02-31"));
+    assert!(!dated("en", "on 31 February 2026"));
+    assert!(!dated("en", "on February 31, 2026"));
+    assert!(!dated("de", "am 31. Februar 2026"));
+    assert!(!dated("en", "on 2026-04-31"));
+    assert!(!dated("en", "on 2026-02-29"), "2026 is no leap year");
+    assert!(dated("en", "on 2024-02-29"));
+    assert!(dated("de", "am 29. Februar 2024"));
+    assert!(dated("en", "on 2026-01-31"));
+}

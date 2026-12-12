@@ -85,3 +85,45 @@ fn a_sentence_does_not_end_at_a_comma() {
     );
     assert_eq!(&text[sentence_range(text, text.len() - 1)], " Neu");
 }
+
+#[test]
+fn a_sentence_ends_before_a_closing_quotation_mark() {
+    let text = "\"The mass is 5 kg.\" The length is possibly 2 m.";
+    let first = text.find("mass").unwrap();
+    let second = text.find("length").unwrap();
+    assert_ne!(clause_range(text, first), clause_range(text, second));
+    assert_ne!(sentence_range(text, first), sentence_range(text, second));
+    let text = "\u{201e}Die Masse ist 5 kg.\u{201c} Die Länge ist möglicherweise 2 m.";
+    let first = text.find("Masse").unwrap();
+    let second = text.find("Länge").unwrap();
+    assert_ne!(clause_range(text, first), clause_range(text, second));
+}
+
+#[test]
+fn a_multiword_form_does_not_match_across_a_sentence_boundary() {
+    let forms = [("energy".to_owned(), 0), ("kinetic energy".to_owned(), 1)];
+    let text = "The motion is kinetic. Energy is a conserved quantity.";
+    let kinds: Vec<usize> = find_forms(text, &forms).iter().map(|h| h.payload).collect();
+    assert_eq!(kinds, vec![0]);
+    let forms = [
+        ("energie".to_owned(), 0),
+        ("kinetische energie".to_owned(), 1),
+    ];
+    let text = "Die Bewegung ist kinetisch. Energie ist eine Erhaltungsgröße.";
+    assert_eq!(find_forms(text, &forms).len(), 1);
+    let text = "Die kinetische Energie, ist erhalten.";
+    let kinds: Vec<usize> = find_forms(text, &forms).iter().map(|h| h.payload).collect();
+    assert_eq!(kinds, vec![1], "a comma inside a phrase does not split it");
+}
+
+#[test]
+fn a_question_or_exclamation_mark_before_a_closing_quotation_mark_ends_the_sentence() {
+    let text = "\"Is the mass 5 kg?\" The length is 2 m.";
+    let first = text.find("mass").unwrap();
+    let second = text.find("length").unwrap();
+    assert_ne!(sentence_range(text, first), sentence_range(text, second));
+    let text = "\u{201e}Ist die Masse 5 kg?\u{201c} Die Länge ist 2 m.";
+    let first = text.find("Masse").unwrap();
+    let second = text.find("Länge").unwrap();
+    assert_ne!(sentence_range(text, first), sentence_range(text, second));
+}
