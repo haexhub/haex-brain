@@ -5,6 +5,20 @@ use std::collections::BTreeSet;
 
 use serde::Deserialize;
 
+use super::text::find_forms;
+
+#[cfg(test)]
+#[path = "terms_tests.rs"]
+mod terms_tests;
+
+/// A controlled term found in a text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TermMatch {
+    pub id: String,
+    pub start: usize,
+    pub end: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Term {
@@ -31,6 +45,30 @@ impl TermTable {
         self.terms
             .iter()
             .find(|term| term.forms.iter().any(|f| f == form))
+    }
+
+    /// The terms whose surface forms occur in `text`, as whole words in any letter case. A longer
+    /// form (`kinetic energy`) hides the shorter one inside it (`energy`).
+    pub fn find_in(&self, text: &str) -> Vec<TermMatch> {
+        let forms: Vec<(String, usize)> = self
+            .terms
+            .iter()
+            .enumerate()
+            .flat_map(|(index, term)| term.forms.iter().map(move |form| (form.clone(), index)))
+            .collect();
+        find_forms(text, &forms)
+            .into_iter()
+            .map(|hit| TermMatch {
+                id: self.terms[hit.payload].id.clone(),
+                start: hit.start,
+                end: hit.end,
+            })
+            .collect()
+    }
+
+    /// Whether `text` uses a surface form of the term with this id.
+    pub fn contains(&self, id: &str, text: &str) -> bool {
+        self.find_in(text).iter().any(|hit| hit.id == id)
     }
 
     pub(super) fn validate(&self) -> Result<(), String> {

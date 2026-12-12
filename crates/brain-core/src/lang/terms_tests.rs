@@ -1,0 +1,50 @@
+use crate::lang::Vocabulary;
+
+fn matches(language: &str, text: &str) -> Vec<String> {
+    let vocabulary = Vocabulary::builtin().unwrap();
+    vocabulary
+        .language(language)
+        .unwrap()
+        .terms
+        .find_in(text)
+        .into_iter()
+        .map(|m| m.id)
+        .collect()
+}
+
+#[test]
+fn one_term_id_is_found_through_the_surface_forms_of_each_language() {
+    assert_eq!(
+        matches("de", "Die Masse und die Kräfte"),
+        vec!["mass", "force"]
+    );
+    assert_eq!(
+        matches("en", "The mass and the forces"),
+        vec!["mass", "force"]
+    );
+}
+
+#[test]
+fn a_compound_form_hides_the_plain_term_inside_it() {
+    assert_eq!(
+        matches("de", "die kinetische Energie"),
+        vec!["kinetic_energy"]
+    );
+    assert_eq!(matches("en", "the kinetic energy"), vec!["kinetic_energy"]);
+}
+
+#[test]
+fn text_without_a_controlled_term_matches_nothing() {
+    assert!(matches("en", "Nothing controlled here").is_empty());
+}
+
+#[test]
+fn the_text_of_a_match_is_reported_with_its_range() {
+    let vocabulary = Vocabulary::builtin().unwrap();
+    let table = &vocabulary.language("de").unwrap().terms;
+    let text = "Die Gravitationskonstante G";
+    let hit = &table.find_in(text)[0];
+    assert_eq!(&text[hit.start..hit.end], "Gravitationskonstante");
+    assert!(table.contains(&hit.id, text));
+    assert!(!table.contains("mass", text));
+}

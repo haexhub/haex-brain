@@ -4,6 +4,20 @@ use std::collections::BTreeSet;
 
 use serde::Deserialize;
 
+use super::text::find_forms;
+
+#[cfg(test)]
+#[path = "hedge_tests.rs"]
+mod hedge_tests;
+
+/// A hedging cue found in a text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HedgeMatch {
+    pub start: usize,
+    pub end: usize,
+    pub kind: HedgeKind,
+}
+
 /// What a hedge does to the statement it stands in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,6 +47,23 @@ pub struct HedgeRules {
 }
 
 impl HedgeRules {
+    /// The hedging cues of `text`, in order. A longer cue wins over a shorter one inside it.
+    pub fn find(&self, text: &str) -> Vec<HedgeMatch> {
+        let forms: Vec<(String, HedgeKind)> = self
+            .cues
+            .iter()
+            .map(|cue| (cue.form.clone(), cue.kind))
+            .collect();
+        find_forms(text, &forms)
+            .into_iter()
+            .map(|hit| HedgeMatch {
+                start: hit.start,
+                end: hit.end,
+                kind: hit.payload,
+            })
+            .collect()
+    }
+
     pub(super) fn validate(&self) -> Result<(), String> {
         if self.cues.is_empty() {
             return Err("at least one hedge cue is required".into());
