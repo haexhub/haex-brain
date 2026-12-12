@@ -1,1 +1,3 @@
-//! SQLite repositories and schema migrations over a connection supplied by the host.
+//! SQLite repositories over a given connection, and the schema they run on.
+
+pub mod migrate;
