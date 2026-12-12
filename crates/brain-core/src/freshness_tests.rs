@@ -155,3 +155,25 @@ fn the_policy_file_is_validated() {
         assert!(FreshnessPolicy::from_toml(bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn an_expiry_beyond_the_timestamp_range_saturates_instead_of_overflowing() {
+    let policy = policy();
+    let mut settings = Settings::default();
+    settings.freshness.insert(ClaimType::Event, 1);
+    let basis = Basis {
+        ty: ClaimType::Event,
+        valid_to: None,
+        confirmed_at: Timestamp::from_unix_seconds(i64::MAX),
+    };
+    let max = Timestamp::from_unix_seconds(i64::MAX);
+    assert_eq!(
+        policy.assess(&settings, &basis, max),
+        Freshness::Fresh { until: Some(max) }
+    );
+    let earlier = Timestamp::from_unix_seconds(i64::MAX - DAY);
+    assert_eq!(
+        policy.assess(&settings, &basis, earlier),
+        Freshness::Fresh { until: Some(max) }
+    );
+}

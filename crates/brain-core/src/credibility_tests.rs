@@ -346,3 +346,114 @@ fn the_explanation_names_each_source_its_rule_and_the_corroboration() {
     let text = claim_credibility(&rules, &[source]).explain();
     assert!(text.contains("set by the user"), "{text}");
 }
+
+fn rated(n: u128, relies_on: &[u128], level: Level, set_by: RatedBy, seconds: i64) -> SourceNode {
+    SourceNode {
+        id: id(n),
+        relies_on: relies_on.iter().map(|r| id(*r)).collect(),
+        rating: Rating {
+            level,
+            at: at(seconds),
+            set_by,
+            reasons: vec!["test".into()],
+        },
+    }
+}
+
+fn rule(name: &str) -> RatedBy {
+    RatedBy::Rule(name.into())
+}
+
+#[test]
+fn independent_sources_without_enough_credibility_do_not_corroborate() {
+    let rules = rules();
+    let unrated = [node(1, None, &[]), node(2, None, &[])];
+    assert_eq!(independent_count(&unrated), 2);
+    assert_eq!(
+        evidence_status(&rules, &unrated),
+        EvidenceStatus::SingleSource
+    );
+    assert_eq!(claim_credibility(&rules, &unrated).level, Level::Unrated);
+    let low = [
+        node(1, Some("tabloid"), &[]),
+        node(2, Some("news_media"), &[]),
+    ];
+    assert_eq!(evidence_status(&rules, &low), EvidenceStatus::SingleSource);
+    let mixed = [node(1, Some("reference_work"), &[]), node(2, None, &[])];
+    assert_eq!(
+        evidence_status(&rules, &mixed),
+        EvidenceStatus::SingleSource
+    );
+}
+
+#[test]
+fn independent_sources_of_sufficient_credibility_corroborate() {
+    let rules = rules();
+    let medium = [
+        node(1, Some("reference_work"), &[]),
+        node(2, Some("university_publication"), &[]),
+    ];
+    assert_eq!(
+        evidence_status(&rules, &medium),
+        EvidenceStatus::Corroborated
+    );
+    let dependent = [
+        node(1, Some("reference_work"), &[2]),
+        node(2, Some("university_publication"), &[]),
+    ];
+    assert_eq!(
+        evidence_status(&rules, &dependent),
+        EvidenceStatus::SingleSource,
+        "sources that rely on one another count once"
+    );
+    assert_eq!(
+        evidence_status(&rules, &[node(1, Some("standards_body"), &[])]),
+        EvidenceStatus::SingleSource
+    );
+}
+
+#[test]
+fn a_user_rating_outranks_a_rule_rating_of_the_same_source_in_either_order() {
+    let rules = rules();
+    let old_rule = rated(1, &[], Level::High, rule("standards_body"), 10);
+    let new_user = rated(1, &[], Level::Low, RatedBy::User, 20);
+    let old_user = rated(1, &[], Level::Low, RatedBy::User, 10);
+    let new_rule = rated(1, &[], Level::High, rule("standards_body"), 20);
+    for sources in [
+        [old_rule.clone(), new_user.clone()],
+        [new_user.clone(), old_rule.clone()],
+        [old_user.clone(), new_rule.clone()],
+        [new_rule.clone(), old_user.clone()],
+    ] {
+        assert_eq!(claim_credibility(&rules, &sources).level, Level::Low);
+        assert_eq!(
+            evidence_status(&rules, &sources),
+            EvidenceStatus::SingleSource
+        );
+    }
+    let first_user = rated(1, &[], Level::Medium, RatedBy::User, 10);
+    let later_user = rated(1, &[], Level::Low, RatedBy::User, 20);
+    for sources in [
+        [first_user.clone(), later_user.clone()],
+        [later_user, first_user],
+    ] {
+        assert_eq!(claim_credibility(&rules, &sources).level, Level::Low);
+    }
+}
+
+#[test]
+fn dependency_links_of_a_repeated_source_are_merged_whatever_the_order() {
+    let rules = rules();
+    let plain = rated(1, &[], Level::Medium, rule("reference_work"), 5);
+    let linked = rated(1, &[2], Level::Medium, rule("reference_work"), 5);
+    let other = rated(2, &[], Level::Medium, rule("reference_work"), 5);
+    let forward = [plain.clone(), linked.clone(), other.clone()];
+    let backward = [other, linked, plain];
+    assert_eq!(independent_count(&forward), 1);
+    assert_eq!(independent_count(&backward), 1);
+    assert_eq!(
+        claim_credibility(&rules, &forward),
+        claim_credibility(&rules, &backward)
+    );
+    assert_eq!(claim_credibility(&rules, &forward).level, Level::Medium);
+}

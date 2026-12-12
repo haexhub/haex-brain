@@ -316,6 +316,8 @@ mod duplicate_frame_tests;
 #[path = "intake_tests.rs"]
 mod intake_tests;
 #[cfg(test)]
+mod position_release_tests;
+#[cfg(test)]
 mod release_tests;
 #[cfg(test)]
 mod test_helpers_tests;
