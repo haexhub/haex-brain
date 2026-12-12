@@ -18,6 +18,7 @@
 - Q: What counts as a fact, and how is a statement treated when it is unclear whether it is one? → A: A statement counts as a fact only if it is structured, of a verifiable type (see the owner's definition below) and passes all mechanical checks of that type, or the user explicitly releases it; everything else is a position by default. A free-text statement that appears to contradict a structured fact is raised as a possible disagreement.
 - Owner's definition of a fact: facts are universal, verifiable things independent of anyone's belief, such as natural constants, formulas, the order of historical events, or a defect in a specific software version (for example with a vulnerability identifier). Current expert consensus is not a fact: that experts today consider a method secure is an assessment that a later finding can overturn, so it is stored as the current opinion of its holder, with date.
 - Q: What should the assistant answer when asked an unqualified classification question such as "Is Pluto a planet?" → A: Answer under the currently authoritative definition, name it, and add a short note that the definition has changed over time or that other positions exist.
+- Q: Must every claim name its frame (definitions, axioms, assumptions, conventions) explicitly, or may a wiki define a default frame that claims inherit? → A: Every claim names its frame explicitly. A frame is a wiki page and claims reference it by link; claims may likewise reference other claims they rely on. A wiki-level default frame is only a suggestion, never applied silently.
 - Q: Should an archived source copy be deletable on request even though claims rely on it? → A: No routine deletion; the wiki is private to each user and its history keeps every state. In exceptional cases the owner must still be able to remove specific content permanently from the history.
 - Owner's clarification: contradictions are not always errors. On matters of opinion (social, political, philosophical, economic topics) differing positions are legitimate and may even be wanted to make differences visible. They are shown side by side with their holders and sources, and the user is not asked to decide between them.
 
@@ -65,6 +66,7 @@ Before any proposed claim is integrated, the system checks it against what the w
 7. **Given** two claims of the opinion kind that take different positions on the same question (for example two economic schools of thought), **When** the second is integrated, **Then** both are kept as positions attributed to their holders and sources, shown together in an overview of viewpoints, and the user is neither asked to decide nor reminded.
 8. **Given** a statement of fact inside an opinion-heavy topic (for example a statistic or a date), **When** it contradicts another factual claim, **Then** it is handled as a disagreement as in the scenarios above and not as a viewpoint.
 9. **Given** classifications of the same thing under different definitions or from different times (for example "a planet" under an older convention and "not a planet" under the current definition), **When** they are integrated, **Then** each is kept as a scoped claim naming its definition and none is marked as a disagreement.
+10. **Given** two claims that rest on different frames (for example the sum of angles in a triangle under Euclidean and under hyperbolic geometry, or a law valid only at low speeds), **When** they are integrated, **Then** each is kept under its own frame and they are not a disagreement; **but** when the frames are unconfirmed or differ only by name, the claims are compared as if they shared a frame.
 
 ---
 
@@ -83,6 +85,7 @@ A user submits a task that spans several fields, for example "build a black hole
 3. **Given** a task that needs knowledge no expert holds, **When** the user submits it, **Then** the assistant states which knowledge is missing instead of presenting an unfounded answer as fact.
 4. **Given** retrieved knowledge that differs from what the underlying model would say on its own, **When** the assistant answers, **Then** it follows the retrieved knowledge and cites it.
 5. **Given** an unqualified classification question (for example "Is Pluto a planet?"), **When** the assistant answers, **Then** it answers under the currently authoritative definition, names that definition, and notes briefly that the definition changed over time or that other positions exist, where that is the case.
+6. **Given** contributions of two experts to one result that rest on different conventions (for example units, sign convention of a metric, or coordinate system), **When** the contributions are combined, **Then** the mismatch is detected from their frames before delivery, and the run report names the frames used.
 
 ---
 
@@ -158,6 +161,11 @@ When a task needs knowledge an expert does not hold, the assistant can look it u
 - An authority adopts a new definition of a term (for example what counts as a planet, or how a unit is defined): the new definition supersedes the old one with its validity period, computed classifications are recomputed, and earlier classifications stay in the history with the definition and period they belonged to.
 - A term is used in a claim but the wiki holds no definition for it: the classification is stored as a position, marked ambiguous, until a definition is added.
 - The definition itself is disputed (for example some experts reject an official definition): the official definition is a fact about a decision, the dispute is shown as positions with their holders.
+- A source does not state its assumptions (a textbook silently assumes Euclidean geometry or SI units): the frame is inferred, marked as inferred, and shown that way in every answer that relies on it.
+- A claim holds independently of any frame (for example the recorded date of an event): it is declared frame-independent explicitly; it is never left without either a frame or that declaration.
+- A frame page does not exist yet when a claim needs it: intake creates it as an unconfirmed frame, which cannot be used to separate otherwise contradicting claims until it is confirmed.
+- A language model assigns different frames to two contradicting claims, which would hide the contradiction: the comparison treats unconfirmed or name-only frames as the same frame, so the contradiction is still raised.
+- Two experts deliver parts that mix conventions (geometric units with SI values, opposite metric signs): the mismatch is raised before delivery.
 - Content is removed from the history at the owner's request: every reference to it (a claim, a stored evaluation task, an earlier wiki state) is shown as "removed" and never silently points elsewhere.
 - The assistant's own earlier answer or a page generated by a language model is offered as a source: it is rated low by default and a statement derived from the assistant's own output is never accepted as a source.
 
@@ -253,13 +261,18 @@ When a task needs knowledge an expert does not hold, the assistant can look it u
 - **FR-058**: A claim MUST count as a fact only if its type can be verified independently of anyone's belief: a definition or mathematical statement, a formula, a measured value with its uncertainty and measuring source, a dated event or the order of events, or the behaviour or defect of a specific software version (for example with its vulnerability identifier). Normally, it MUST be structured and pass all mechanical checks of its type. The user MAY explicitly release a structured or free-text claim of a verifiable type as a fact despite a missing structure or failed or unavailable mechanical check; the system MUST mark it as "user-released" and MUST NOT present it as mechanically verified. A release MUST NOT make an assessment, expert consensus, recommendation, interpretation or forecast count as a fact; those remain positions.
 - **FR-059**: For every fact the system MUST show an evidence status computed from its sources: single source, corroborated (several independent sources of sufficient credibility agree), contested (open disagreement) or superseded (replaced by a newer finding, history kept). The system MUST show the numbers behind the status (how many independent sources agree or disagree) and MUST NOT label anything "established" or "consensus" on its own.
 
-**Definitions and classifications**
+**Frames, definitions and classifications**
 
 - **FR-062**: A definition (of a term, a category or a unit) MUST be stored as a versioned claim with its holder (the authority or school that sets it), the date it was adopted, the period for which it holds and, where possible, its criteria in structured form; a newer definition MUST supersede an older one with the history kept.
 - **FR-063**: Every classifying claim ("X is a Y") MUST name the definition it relies on; a classifying claim without a named definition MUST be marked ambiguous and MUST NOT count as a fact.
-- **FR-064**: The same classification under different definitions or at different times MUST be kept as separate scoped claims and MUST NOT be marked as a disagreement.
+- **FR-064**: The same classification under different frames (definitions, axioms, models, conventions) or at different times MUST be kept as separate scoped claims and, subject to FR-070, MUST NOT be marked as a disagreement.
 - **FR-065**: Where the criteria of a definition are structured and the relevant properties of the thing are known facts, the system MUST compute the classification by deterministic code and MUST recompute it when a definition or a property changes.
 - **FR-066**: An unqualified classification question MUST be answered under the currently authoritative definition, the answer MUST name that definition and MUST add a short note when the definition changed over time or other positions exist. If no authoritative definition is known, the answer MUST say so and show the known definitions.
+- **FR-067**: A frame (a set of definitions, axioms, assumptions or conventions, for example an axiom system, a model with its range of validity, or a unit and sign convention) MUST be a wiki page with the same versioning, holder, date and validity period as a definition, and MAY refer to parent frames it extends; a definition is a frame of the kind "definitions".
+- **FR-068**: Every claim MUST reference at least one frame by link, or declare explicitly that it is frame-independent; a claim without either MUST be rejected at intake. For each referenced frame the claim MUST record whether the frame is stated by the source or inferred, and inferred frames MUST be shown as such. A wiki-level suggested frame MAY be offered to the model as a hint but MUST NOT be applied silently.
+- **FR-069**: A claim MAY reference other claims it relies on; when a referenced frame or claim changes, is superseded or is retired, every dependent claim MUST be marked "to be rechecked" automatically, and the dependencies MUST be navigable in both directions.
+- **FR-070**: Two claims MUST be kept apart as scoped claims (not a disagreement) only if their frames are confirmed and differ in a checkable respect (different axioms, definitions, conventions or validity range), not merely by name; a frame created automatically by intake and not yet confirmed MUST be treated, for this comparison, as the same frame as any other claim's frame.
+- **FR-071**: Before a result is delivered, the system MUST compare the frames of the experts' contributions and detect mismatches of conventions (such as units, sign conventions, coordinate systems and the model used), and the run report MUST name the frames the result rests on.
 
 **Viewpoints**
 
@@ -289,6 +302,7 @@ When a task needs knowledge an expert does not hold, the assistant can look it u
 - **Credibility Rating**: A coarse, human-readable level with stated reasons, set by the system's published criteria and changeable by the user.
 - **Disagreement**: A marker linking two or more factual claims that contradict each other, with the reason, detection date and, once decided, the user's decision.
 - **User Position**: A decision or own claim of the user, stored as the user's, never replacing source claims.
+- **Frame**: A wiki page that fixes the basis under which claims hold: definitions, axioms, assumptions, models with their range of validity, or conventions such as units and sign conventions; versioned, with holder, date, validity and parent frames.
 - **Definition and Classification**: A definition fixes what a term means, with holder, adoption date, validity period and, where possible, structured criteria; a classification is the derived statement that a thing falls under a term, always relative to a named definition.
 - **Position and Viewpoint Overview**: A position is an opinion-kind claim attributed to its holder; the overview groups the positions on one question side by side without ranking them and without requiring a decision.
 - **Proposal**: A claim waiting in intake, with the results of the source check, duplicate check and contradiction check.
@@ -327,6 +341,10 @@ When a task needs knowledge an expert does not hold, the assistant can look it u
 - **SC-021**: After content is removed from the history in a test, 100% of references to it are shown as "removed" and none points silently to other content.
 - **SC-022**: In a test with a term that has an earlier and a current definition, 100% of classifications name their definition, none is marked as a disagreement, and after a new definition is added 100% of computed classifications are updated without manual edits.
 - **SC-023**: In 100% of answers to unqualified classification questions where the definition changed over time or other positions exist, the answer names the definition used and mentions the change or the other positions.
+- **SC-024**: 100% of integrated claims reference at least one frame or declare themselves frame-independent, and 100% of frames inferred rather than stated by the source are shown as inferred.
+- **SC-025**: In a test with contradicting claims deliberately placed under unconfirmed or name-only-different frames, 100% are still raised as disagreements.
+- **SC-026**: In a test with deliberately mixed conventions between two expert contributions (units, sign conventions, coordinates), at least 95% of mismatches are detected before delivery.
+- **SC-027**: After a frame or a depended-on claim is changed in a test, 100% of dependent claims are marked "to be rechecked" without manual action.
 
 ## Assumptions
 
@@ -339,6 +357,7 @@ When a task needs knowledge an expert does not hold, the assistant can look it u
 - Automatic checks for physics and mathematics rely on known reference values, invariants and tolerances defined with each reference task; where none exist, the result is reported as unverified.
 - The number of revision attempts after a failed check is a project setting with a small default.
 - The assistant relies on an existing general-purpose language model supplied by the user; selecting, hosting and tuning that model is outside this milestone.
+- Automatic proof checking and formal derivation logic (for example with a proof assistant) are out of scope for this milestone; frames and dependencies are recorded and compared, not logically derived.
 - Reading text from images (scans) is out of scope; only sources with extractable text are supported.
 - The wiki is written in German; sources are expected in English and German first. Vocabularies and the rules for numbers, negation and hedging are maintained as data per supported language; further languages can be added later.
 - Domains of this milestone (constants, formulas, software interfaces, versions) are largely structurable; where a statement cannot be structured it is stored as free text with a lower depth of checking rather than excluded.
