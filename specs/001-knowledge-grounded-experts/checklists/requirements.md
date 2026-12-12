@@ -40,3 +40,4 @@
 - Revision 4: clarified the user's explicit release of an otherwise unverifiable free-text claim, required type-specific checks that link quote evidence to claim fields, and aligned replay criteria with removed-history behavior and observable replay outcomes.
 - Revision 5: owner decided that haex-brain is a core part of haex-vault (chat operation, vault storage, vault models); experts are domain areas of one assistant; added preparation for later training (FR-083 to FR-087, SC-033, SC-034). The host application is named as a product constraint, not as an implementation design.
 - Revision 6: owner added independence of the knowledge base from any model and use by other agents (Story 9, FR-088 to FR-092, SC-035, SC-036) and device-local archives with claims usable everywhere (FR-093, SC-037).
+- Revision 7: licenses are stated only where known; content is withheld from exports only when a known license forbids it (FR-076, FR-077, SC-030).

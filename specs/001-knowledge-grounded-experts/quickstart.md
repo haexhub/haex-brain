@@ -58,4 +58,4 @@ On a second device without `brain/` files, open a claim. Expect quote, source re
 
 ## Stories 7 and 8 (data model only in this milestone)
 
-Verify with unit tests that identifiers are stable under export and re-import of a fixture, that license status blocks excerpt export when unknown, and that history removal leaves a "removed" marker instead of a broken reference (two-replica test in the vault, research R5).
+Verify with unit tests that identifiers are stable under export and re-import of a fixture, that a known forbidding license blocks the archived copy or quote while an unknown license blocks nothing and is counted in the summary, and that history removal leaves a "removed" marker instead of a broken reference (two-replica test in the vault, research R5).
