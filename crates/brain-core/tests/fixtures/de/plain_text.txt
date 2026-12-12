@@ -1,0 +1,11 @@
+Labornotizen Pendelversuch, Tag 3
+
+Aufbau: Stahlkugel (Masse 0,50 kg) an einem 1,00 m langen Faden.
+Gemessen wurde die Zeit für 20 volle Schwingungen mit einer Stoppuhr.
+
+Messreihe 1: 40,2 s. Messreihe 2: 40,6 s. Messreihe 3: 40,3 s.
+Mittelwert: 40,37 s, daraus folgt eine Schwingungsdauer von 2,02 s.
+
+Die Abweichung vom berechneten Wert 2,01 s liegt innerhalb der
+Reaktionszeit des Experimentators. Wir haben die Auslenkung nicht über
+10 Grad gewählt, weil sonst die Kleinwinkelnäherung nicht mehr gilt.

@@ -1,0 +1,11 @@
+Lab notes pendulum experiment, day 3
+
+Setup: steel ball (mass 0.50 kg) on a string 1.00 m long.
+We measured the time for 20 full oscillations with a stopwatch.
+
+Series 1: 40.2 s. Series 2: 40.6 s. Series 3: 40.3 s.
+Mean: 40.37 s, which gives a period of 2.02 s.
+
+The deviation from the calculated value of 2.01 s lies within the
+reaction time of the experimenter. We did not choose a deflection above
+10 degrees, because the small-angle approximation no longer holds then.
