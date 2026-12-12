@@ -218,6 +218,9 @@ dependencies = [
  "brain-sources",
  "brain-store",
  "clap",
+ "serde",
+ "thiserror",
+ "toml",
 ]
 
 [[package]]
