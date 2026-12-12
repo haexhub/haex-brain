@@ -1,0 +1,129 @@
+# Hedging cues in English. kind: epistemic (possible or probable), reported (not vouched for),
+# approximation (not exact), generality (not always true).
+[[cue]]
+form = "probably"
+kind = "epistemic"
+
+[[cue]]
+form = "possibly"
+kind = "epistemic"
+
+[[cue]]
+form = "perhaps"
+kind = "epistemic"
+
+[[cue]]
+form = "maybe"
+kind = "epistemic"
+
+[[cue]]
+form = "likely"
+kind = "epistemic"
+
+[[cue]]
+form = "presumably"
+kind = "epistemic"
+
+[[cue]]
+form = "apparently"
+kind = "epistemic"
+
+[[cue]]
+form = "seemingly"
+kind = "epistemic"
+
+[[cue]]
+form = "might"
+kind = "epistemic"
+
+[[cue]]
+form = "could"
+kind = "epistemic"
+
+[[cue]]
+form = "it seems"
+kind = "epistemic"
+
+[[cue]]
+form = "appears to"
+kind = "epistemic"
+
+[[cue]]
+form = "allegedly"
+kind = "reported"
+
+[[cue]]
+form = "reportedly"
+kind = "reported"
+
+[[cue]]
+form = "supposedly"
+kind = "reported"
+
+[[cue]]
+form = "according to"
+kind = "reported"
+
+[[cue]]
+form = "is said to"
+kind = "reported"
+
+[[cue]]
+form = "about"
+kind = "approximation"
+
+[[cue]]
+form = "approximately"
+kind = "approximation"
+
+[[cue]]
+form = "roughly"
+kind = "approximation"
+
+[[cue]]
+form = "around"
+kind = "approximation"
+
+[[cue]]
+form = "circa"
+kind = "approximation"
+
+[[cue]]
+form = "nearly"
+kind = "approximation"
+
+[[cue]]
+form = "usually"
+kind = "generality"
+
+[[cue]]
+form = "typically"
+kind = "generality"
+
+[[cue]]
+form = "generally"
+kind = "generality"
+
+[[cue]]
+form = "often"
+kind = "generality"
+
+[[cue]]
+form = "mostly"
+kind = "generality"
+
+[[cue]]
+form = "in general"
+kind = "generality"
+
+[[cue]]
+form = "sometimes"
+kind = "generality"
+
+[[cue]]
+form = "in some cases"
+kind = "generality"
+
+[[cue]]
+form = "tends to"
+kind = "generality"

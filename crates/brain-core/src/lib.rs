@@ -3,6 +3,7 @@
 pub mod actor;
 pub mod error;
 pub mod ids;
+pub mod lang;
 pub mod model_identity;
 pub mod ports;
 pub mod ports_fakes;

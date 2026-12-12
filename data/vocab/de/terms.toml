@@ -1,0 +1,122 @@
+# Controlled vocabulary of the German surface forms. The id is language-neutral and shared
+# by every language; domain names the expert whose wiki uses the term.
+
+[[term]]
+id = "mass"
+domain = "physics"
+forms = ["Masse", "Massen"]
+
+[[term]]
+id = "velocity"
+domain = "physics"
+forms = ["Geschwindigkeit", "Geschwindigkeiten"]
+
+[[term]]
+id = "acceleration"
+domain = "physics"
+forms = ["Beschleunigung", "Beschleunigungen"]
+
+[[term]]
+id = "force"
+domain = "physics"
+forms = ["Kraft", "Kräfte"]
+
+[[term]]
+id = "energy"
+domain = "physics"
+forms = ["Energie", "Energien"]
+
+[[term]]
+id = "kinetic_energy"
+domain = "physics"
+forms = ["kinetische Energie", "Bewegungsenergie"]
+
+[[term]]
+id = "momentum"
+domain = "physics"
+forms = ["Impuls", "Impulse"]
+
+[[term]]
+id = "conservation_of_energy"
+domain = "physics"
+forms = ["Energieerhaltung", "Energieerhaltungssatz"]
+
+[[term]]
+id = "gravitational_constant"
+domain = "physics"
+forms = ["Gravitationskonstante"]
+
+[[term]]
+id = "speed_of_light"
+domain = "physics"
+forms = ["Lichtgeschwindigkeit"]
+
+[[term]]
+id = "pressure"
+domain = "physics"
+forms = ["Druck"]
+
+[[term]]
+id = "temperature"
+domain = "physics"
+forms = ["Temperatur", "Temperaturen"]
+
+[[term]]
+id = "prime_number"
+domain = "mathematics"
+forms = ["Primzahl", "Primzahlen"]
+
+[[term]]
+id = "derivative"
+domain = "mathematics"
+forms = ["Ableitung", "Ableitungen"]
+
+[[term]]
+id = "integral"
+domain = "mathematics"
+forms = ["Integral", "Integrale"]
+
+[[term]]
+id = "limit"
+domain = "mathematics"
+forms = ["Grenzwert", "Grenzwerte"]
+
+[[term]]
+id = "matrix"
+domain = "mathematics"
+forms = ["Matrix", "Matrizen"]
+
+[[term]]
+id = "theorem"
+domain = "mathematics"
+forms = ["Theorem", "Theoreme"]
+
+[[term]]
+id = "function"
+domain = "javascript"
+forms = ["Funktion", "Funktionen"]
+
+[[term]]
+id = "closure"
+domain = "javascript"
+forms = ["Closure", "Closures"]
+
+[[term]]
+id = "promise"
+domain = "javascript"
+forms = ["Promise", "Promises"]
+
+[[term]]
+id = "array"
+domain = "javascript"
+forms = ["Array", "Arrays"]
+
+[[term]]
+id = "prototype"
+domain = "javascript"
+forms = ["Prototyp", "Prototypen"]
+
+[[term]]
+id = "event_loop"
+domain = "javascript"
+forms = ["Event-Loop", "Ereignisschleife"]

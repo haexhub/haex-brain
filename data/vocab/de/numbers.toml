@@ -1,0 +1,10 @@
+# Number notation in German text.
+# "1.234,5" is one thousand two hundred thirty-four and a half; "1.234" alone is a thousand.
+decimal_separator = ","
+# Thousands grouping: period, space, no-break space, narrow no-break space.
+group_separators = [".", " ", "\u00a0", "\u202f"]
+# Hyphen-minus and the real minus sign.
+minus_signs = ["-", "−"]
+# Marks of a power of ten: 1,5e3, 1,5E3 and 1,5 x 10^3.
+exponent_markers = ["e", "E"]
+times_signs = ["×", "·", "*", "x"]
