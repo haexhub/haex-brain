@@ -57,7 +57,7 @@ impl Validator for Procedure {
                         });
                     let first_step = placed.is_empty();
                     let introduced = !first_step
-                        || !within(&found.subject, &view.clause_of(place.start)).is_empty();
+                        || !within(&found.subject, &view.sentence_of(place.start)).is_empty();
                     values_match && introduced
                 })
                 .collect();

@@ -1,5 +1,5 @@
 use crate::claim::{ClaimType, Measure};
-use crate::lang::HedgeKind;
+use crate::lang::{BoundRelation, HedgeKind};
 use crate::validate::test_helpers_tests::*;
 use crate::validate::{Part, Validated, ValidationFailure, ValidationFlag};
 
@@ -330,6 +330,7 @@ fn a_bound_is_not_a_value() {
         }]
     );
     claim.qualification.insert(HedgeKind::Bound);
+    claim.bound_qualifiers.insert(BoundRelation::LessThan);
     run(&claim, quote, "de").unwrap();
 
     let en = "For the Verlet method the deviation stays below 0.01 percent.";
@@ -340,6 +341,7 @@ fn a_bound_is_not_a_value() {
     );
     assert!(run(&claim, en, "en").is_err());
     claim.qualification.insert(HedgeKind::Bound);
+    claim.bound_qualifiers.insert(BoundRelation::LessThan);
     run(&claim, en, "en").unwrap();
 }
 

@@ -49,7 +49,9 @@ impl Validator for Definition {
         let mut selected = None;
         let mut condition_failures = None;
         for value in &definition {
-            let clause = view.clause_of(value.start);
+            // Attribution and definitions often put the subject in a neighbouring clause of
+            // the same sentence: “Hobby-Erfinder behauptet, eine Maschine …”.
+            let clause = view.sentence_of(value.start);
             let own_text = !matches!(claim.value, Value::Expression(_));
             let subject: Vec<_> = within(&found.subject, &clause)
                 .into_iter()
