@@ -13,14 +13,16 @@ mod embedded;
 pub mod hedge;
 pub mod negation;
 pub mod numbers;
+mod quantity;
 pub mod terms;
 pub mod units;
 
 pub use hedge::{HedgeCue, HedgeKind, HedgeRules};
 pub use negation::NegationRules;
-pub use numbers::NumberFormat;
+pub use numbers::{NumberFormat, NumberToken};
+pub use quantity::Quantity;
 pub use terms::{Term, TermTable};
-pub use units::{Prefix, UnitDef, UnitTable};
+pub use units::{ParsedUnit, Prefix, UnitDef, UnitTable};
 
 #[cfg(test)]
 mod mod_tests;

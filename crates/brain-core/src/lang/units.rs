@@ -5,6 +5,17 @@ use std::collections::BTreeSet;
 
 use serde::Deserialize;
 
+use super::numbers::superscript;
+
+#[cfg(test)]
+#[path = "units_tests.rs"]
+mod units_tests;
+
+/// Two quantities of one dimension are the same when their coherent SI values differ by no more
+/// than this fraction: it absorbs binary rounding noise (an exact conversion stays exact) and
+/// nothing else, so a rounded conversion is a different quantity.
+const SAME_QUANTITY_TOLERANCE: f64 = 1e-9;
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Prefix {
@@ -87,5 +98,211 @@ impl UnitTable {
             }
         }
         Ok(())
+    }
+}
+
+/// A unit expression resolved against the table: its dimension vector and how to reach the
+/// coherent SI unit (`si = value * factor + offset`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParsedUnit {
+    pub dimension: Vec<i32>,
+    pub factor: f64,
+    /// Non-zero only for a bare unit such as `°C`; in a compound a degree is a difference.
+    pub offset: f64,
+}
+
+impl ParsedUnit {
+    pub fn to_si(&self, value: f64) -> f64 {
+        value * self.factor + self.offset
+    }
+
+    pub fn same_dimension(&self, other: &Self) -> bool {
+        self.dimension == other.dimension
+    }
+
+    fn dimensionless(dimensions: usize) -> Self {
+        Self {
+            dimension: vec![0; dimensions],
+            factor: 1.0,
+            offset: 0.0,
+        }
+    }
+
+    fn times(&self, other: &Self, power: i32) -> Self {
+        Self {
+            dimension: self
+                .dimension
+                .iter()
+                .zip(&other.dimension)
+                .map(|(a, b)| a + b * power)
+                .collect(),
+            factor: self.factor * other.factor.powi(power),
+            offset: 0.0,
+        }
+    }
+}
+
+impl UnitTable {
+    /// Reads a unit expression such as `km`, `m/s²`, `kg·m/s^2` or `J/(kg K)`. `None` when any
+    /// part is not in the table; a symbol is a table symbol or alias, or a prefix and a prefixable
+    /// one.
+    pub fn parse(&self, text: &str) -> Option<ParsedUnit> {
+        let chars: Vec<char> = text.trim().chars().collect();
+        let mut parser = UnitParser {
+            table: self,
+            chars: &chars,
+            pos: 0,
+        };
+        let unit = parser.expression()?;
+        (parser.pos == chars.len()).then_some(unit)
+    }
+
+    /// Whether two quantities are the same amount of the same dimension (see
+    /// [`SAME_QUANTITY_TOLERANCE`]).
+    pub fn same_quantity(a: f64, a_unit: &ParsedUnit, b: f64, b_unit: &ParsedUnit) -> bool {
+        if !a_unit.same_dimension(b_unit) {
+            return false;
+        }
+        let (a, b) = (a_unit.to_si(a), b_unit.to_si(b));
+        (a - b).abs() <= SAME_QUANTITY_TOLERANCE * a.abs().max(b.abs())
+    }
+
+    /// The unit a symbol names, with or without a prefix. `None` when unknown or ambiguous.
+    fn resolve_symbol(&self, symbol: &str) -> Option<ParsedUnit> {
+        let build = |unit: &UnitDef, prefix: f64| ParsedUnit {
+            dimension: unit.dimension.clone(),
+            factor: unit.factor * prefix,
+            offset: if prefix == 1.0 { unit.offset } else { 0.0 },
+        };
+        if let Some(unit) = self.find(symbol) {
+            return Some(build(unit, 1.0));
+        }
+        let mut found: Vec<ParsedUnit> = Vec::new();
+        for prefix in &self.prefixes {
+            for prefix_symbol in &prefix.symbols {
+                let Some(rest) = symbol.strip_prefix(prefix_symbol.as_str()) else {
+                    continue;
+                };
+                if let Some(unit) = self.find(rest).filter(|unit| unit.prefixable) {
+                    found.push(build(unit, prefix.factor));
+                }
+            }
+        }
+        let first = found.first()?.clone();
+        found.iter().all(|other| *other == first).then_some(first)
+    }
+}
+
+struct UnitParser<'a> {
+    table: &'a UnitTable,
+    chars: &'a [char],
+    pos: usize,
+}
+
+impl UnitParser<'_> {
+    fn peek(&self) -> Option<char> {
+        self.chars.get(self.pos).copied()
+    }
+
+    fn skip_spaces(&mut self) -> bool {
+        let start = self.pos;
+        while self.peek().is_some_and(char::is_whitespace) {
+            self.pos += 1;
+        }
+        self.pos > start
+    }
+
+    /// `atom (('/' | '·' | '*' | space) atom)*`, left to right.
+    fn expression(&mut self) -> Option<ParsedUnit> {
+        let mut result = ParsedUnit::dimensionless(self.table.dimensions.len());
+        let mut power = 1;
+        let mut count = 0;
+        loop {
+            let (atom, exponent) = self.atom()?;
+            result = result.times(&atom, power * exponent);
+            count += 1;
+            if count == 1 && power == 1 && exponent == 1 && self.at_end_of_expression() {
+                return Some(ParsedUnit {
+                    offset: atom.offset,
+                    ..result
+                });
+            }
+            let spaced = self.skip_spaces();
+            match self.peek() {
+                Some('/') => {
+                    self.pos += 1;
+                    self.skip_spaces();
+                    power = -1;
+                }
+                Some('·' | '⋅' | '*') => {
+                    self.pos += 1;
+                    self.skip_spaces();
+                    power = 1;
+                }
+                Some(c) if spaced && c != ')' => power = 1,
+                _ => return Some(result),
+            }
+        }
+    }
+
+    fn at_end_of_expression(&self) -> bool {
+        self.pos == self.chars.len()
+    }
+
+    /// A symbol or a parenthesised expression, with its exponent.
+    fn atom(&mut self) -> Option<(ParsedUnit, i32)> {
+        let unit = if self.peek() == Some('(') {
+            self.pos += 1;
+            let inner = self.expression()?;
+            self.skip_spaces();
+            if self.peek() != Some(')') {
+                return None;
+            }
+            self.pos += 1;
+            inner
+        } else {
+            let start = self.pos;
+            while self
+                .peek()
+                .is_some_and(|c| c.is_alphabetic() || matches!(c, '°' | '%' | 'µ' | 'μ'))
+            {
+                self.pos += 1;
+            }
+            if self.pos == start {
+                return None;
+            }
+            let symbol: String = self.chars[start..self.pos].iter().collect();
+            self.table.resolve_symbol(&symbol)?
+        };
+        Some((unit, self.exponent()?))
+    }
+
+    /// `^2`, `^-1`, `²` or `⁻¹` after an atom; 1 when there is none, `None` when malformed.
+    fn exponent(&mut self) -> Option<i32> {
+        if self.peek() == Some('^') {
+            self.pos += 1;
+            let mut text = String::new();
+            if matches!(self.peek(), Some('-' | '+' | '−')) {
+                if self.peek() != Some('+') {
+                    text.push('-');
+                }
+                self.pos += 1;
+            }
+            while let Some(c) = self.peek().filter(char::is_ascii_digit) {
+                text.push(c);
+                self.pos += 1;
+            }
+            return text.parse().ok();
+        }
+        let mut text = String::new();
+        while let Some(c) = self.peek().and_then(superscript) {
+            text.push(c);
+            self.pos += 1;
+        }
+        if text.is_empty() {
+            Some(1)
+        } else {
+            text.parse().ok()
+        }
     }
 }
