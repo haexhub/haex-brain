@@ -239,3 +239,92 @@ fn every_fixture_quote_is_verified_as_the_manifest_expects() {
         }
     }
 }
+
+fn verify_in(archive: &str, quote: &str, language: &str) -> Result<VerifiedQuote, QuoteError> {
+    verify_quote(
+        archive,
+        language,
+        &QuoteSubmission {
+            text: quote,
+            language,
+        },
+        &context(),
+    )
+}
+
+#[test]
+fn quote_identity_is_one_coordinate_system_whatever_the_hyphen_reading() {
+    let archive = "a-\nbX";
+    let compound = verify_in(archive, "a-b", "de").unwrap();
+    let joined = verify_in(archive, "abX", "de").unwrap();
+    assert_ne!(
+        compound.archived_span(),
+        joined.archived_span(),
+        "different archived passages"
+    );
+    assert_ne!(
+        compound.normalized_span(),
+        joined.normalized_span(),
+        "different passages must not share a quote identity"
+    );
+    let plain = verify_in(archive, "ab", "de").unwrap();
+    assert_eq!(plain.archived_span(), compound.archived_span());
+    assert_eq!(
+        plain.normalized_span(),
+        compound.normalized_span(),
+        "the same archived passage keeps its identity across quote spellings"
+    );
+}
+
+#[test]
+fn each_line_end_hyphen_is_read_on_its_own() {
+    let archive = "Ener-\ngie und closed-\nform";
+    let found = verify_in(archive, "Energie und closed-form", "de").unwrap();
+    assert_eq!(found.exact_text(), archive);
+    verify_in(archive, "Energie und closedform", "de").unwrap();
+    verify_in(archive, "Ener-gie und closed-form", "de").unwrap();
+    let archive = "Ener-\ngy and closed-\nform";
+    verify_in(archive, "Energy and closed-form", "en").unwrap();
+}
+
+#[test]
+fn the_leftmost_occurrence_wins_over_the_other_hyphen_reading() {
+    let archive = "closed-\nform ... closed-form";
+    let found = verify_in(archive, "closed-form", "en").unwrap();
+    assert_eq!(found.archived_span().start, 0);
+    assert_eq!(found.exact_text(), "closed-\nform");
+    let found = verify_in("closed-form ... closed-\nform", "closed-form", "en").unwrap();
+    assert_eq!(found.archived_span(), 0..11);
+}
+
+#[test]
+fn the_matched_hyphen_reading_is_carried_for_validation() {
+    let archive = "The closed-\nform rate is 5 m/s.";
+    let found = verify_in(archive, "The closed-form rate is 5 m/s.", "en").unwrap();
+    assert_eq!(found.hyphen_mode(), HyphenMode::Keep);
+    assert_eq!(found.keep_hyphens().len(), 1);
+    assert_eq!(
+        found.exact_text(),
+        archive,
+        "the archived bytes stay intact"
+    );
+    let found = verify_in(archive, "The closedform rate is 5 m/s.", "en").unwrap();
+    assert_eq!(found.hyphen_mode(), HyphenMode::Drop);
+    assert!(found.keep_hyphens().is_empty());
+}
+
+#[test]
+fn a_composed_character_split_by_a_removed_soft_hyphen_still_matches() {
+    let archive = "Cafe\u{ad}\u{301}";
+    for mode in [HyphenMode::Drop, HyphenMode::Keep] {
+        assert_eq!(
+            normalize(archive, mode).as_str(),
+            "Caf\u{e9}",
+            "{mode:?} is NFKC and idempotent"
+        );
+    }
+    let found = verify_in(archive, "Caf\u{e9}", "de").unwrap();
+    assert_eq!(found.exact_text(), archive);
+    verify_in("Caf\u{e9}", "Cafe\u{ad}\u{301}", "de").unwrap();
+    verify_in("Cafe\u{200b}\u{301}", "Caf\u{e9}", "en").unwrap();
+}
