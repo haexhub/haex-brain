@@ -5,7 +5,8 @@ mod normalize;
 mod verify;
 
 pub use normalize::{
-    normalize, normalize_for_reading, normalize_for_reading_with_mode, HyphenMode, NormalizedText,
+    normalize, normalize_for_reading, normalize_for_reading_with_choices,
+    normalize_for_reading_with_mode, HyphenMode, NormalizedText,
 };
 pub use verify::{
     verify_quote, QuoteSubmission, VerificationContext, VerifiedQuote, VERIFIER_VERSION,

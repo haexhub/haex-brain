@@ -90,6 +90,28 @@ pub fn validate_with_hyphen_mode(
 ) -> Result<Validated, Vec<ValidationFailure>> {
     let view = QuoteView::new_with_hyphen_mode(vocabulary, language, quote, hyphen_mode)
         .map_err(|f| vec![f])?;
+    validate_view(ty, claim, view)
+}
+
+/// Validates a verified quote using the per-hyphen interpretation that matched its archive.
+pub fn validate_with_hyphen_choices(
+    vocabulary: &Vocabulary,
+    ty: ClaimType,
+    claim: &StructuredValue,
+    quote: &str,
+    language: &str,
+    keep_hyphens: &[usize],
+) -> Result<Validated, Vec<ValidationFailure>> {
+    let view = QuoteView::new_with_hyphen_choices(vocabulary, language, quote, keep_hyphens, None)
+        .map_err(|f| vec![f])?;
+    validate_view(ty, claim, view)
+}
+
+fn validate_view(
+    ty: ClaimType,
+    claim: &StructuredValue,
+    view: QuoteView<'_>,
+) -> Result<Validated, Vec<ValidationFailure>> {
     let checked = validator_for(ty).check(&view, claim)?;
     let mut failures = Vec::new();
     let mut flags = checked.flags;

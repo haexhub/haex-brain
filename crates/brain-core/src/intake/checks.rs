@@ -10,7 +10,7 @@ use crate::claim::{duplicate_key, free_text_key, Claim, ClaimKind, FactRelease, 
 use crate::error::{ClaimKindError, IntakeError};
 use crate::ids::{ClaimId, PageId, QuoteId};
 use crate::quote::{verify_quote, QuoteSubmission, VerificationContext, VerifiedQuote};
-use crate::validate::{validate_with_hyphen_mode, ValidationFailure, ValidationFlag};
+use crate::validate::{validate_with_hyphen_choices, ValidationFailure, ValidationFlag};
 
 fn reject(check: CheckName, error: IntakeError) -> Rejection {
     Rejection {
@@ -145,13 +145,13 @@ fn validate_structured(
     let mut supporting = Vec::new();
     let mut failed = Vec::new();
     for (index, (quote, text)) in draft.quotes.iter().zip(verified).enumerate() {
-        match validate_with_hyphen_mode(
+        match validate_with_hyphen_choices(
             ctx.vocabulary,
             draft.ty,
             value,
             text.exact_text(),
             &quote.language,
-            text.hyphen_mode(),
+            text.keep_hyphens(),
         ) {
             Ok(validated) => {
                 kind.get_or_insert(validated.kind);

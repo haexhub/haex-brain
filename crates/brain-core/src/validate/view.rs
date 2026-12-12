@@ -7,7 +7,9 @@ use std::ops::Range;
 use super::failure::ValidationFailure;
 use crate::lang::text::{clauses_protecting, find_forms, sentences_protecting};
 use crate::lang::{DateToken, LanguageData, Quantity, Vocabulary};
-use crate::quote::{normalize_for_reading_with_mode, HyphenMode};
+use crate::quote::{
+    normalize_for_reading_with_choices, normalize_for_reading_with_mode, HyphenMode,
+};
 
 pub struct QuoteView<'a> {
     pub text: String,
@@ -34,10 +36,23 @@ impl<'a> QuoteView<'a> {
         quote: &str,
         hyphen_mode: HyphenMode,
     ) -> Result<Self, ValidationFailure> {
+        Self::new_with_hyphen_choices(vocabulary, language_code, quote, &[], Some(hyphen_mode))
+    }
+
+    pub fn new_with_hyphen_choices(
+        vocabulary: &'a Vocabulary,
+        language_code: &str,
+        quote: &str,
+        keep_hyphens: &[usize],
+        mode: Option<HyphenMode>,
+    ) -> Result<Self, ValidationFailure> {
         let language = vocabulary.language(language_code)?;
-        let text = normalize_for_reading_with_mode(quote, hyphen_mode)
-            .as_str()
-            .to_owned();
+        let text = match mode {
+            Some(mode) => normalize_for_reading_with_mode(quote, mode),
+            None => normalize_for_reading_with_choices(quote, keep_hyphens),
+        }
+        .as_str()
+        .to_owned();
         let quantities = vocabulary.scan_quantities(language_code, &text)?;
         let dates = vocabulary.scan_dates(language_code, &text)?;
         let protected: Vec<Range<usize>> = dates.iter().map(|d| d.start..d.end).collect();

@@ -34,6 +34,7 @@ struct Origin {
 pub struct NormalizedText {
     text: String,
     origins: Vec<Origin>,
+    optional_hyphens: Vec<usize>,
 }
 
 impl NormalizedText {
@@ -86,6 +87,11 @@ impl NormalizedText {
         )
     }
 
+    /// Byte offsets of line-end hyphens that may be kept as compounds or dropped as line breaks.
+    pub fn optional_hyphens(&self) -> &[usize] {
+        &self.optional_hyphens
+    }
+
     fn push(&mut self, c: char, from: Range<usize>) {
         if c.is_whitespace() {
             if let (true, Some(last)) = (self.text.ends_with(' '), self.origins.last_mut()) {
@@ -118,7 +124,7 @@ fn is_hyphen(c: char) -> bool {
 }
 
 pub fn normalize(original: &str, mode: HyphenMode) -> NormalizedText {
-    normalize_with(original, mode, false)
+    normalize_with(original, mode, false, &[])
 }
 
 /// The text a validator reads: the same normal form as [`normalize`] (hyphenation joined),
@@ -129,19 +135,33 @@ pub fn normalize_for_reading(original: &str) -> NormalizedText {
 }
 
 pub fn normalize_for_reading_with_mode(original: &str, mode: HyphenMode) -> NormalizedText {
-    normalize_with(original, mode, true)
+    normalize_with(original, mode, true, &[])
+}
+
+/// Normalizes text while preserving only the line-end hyphens at the supplied original offsets.
+pub fn normalize_for_reading_with_choices(
+    original: &str,
+    keep_hyphens: &[usize],
+) -> NormalizedText {
+    normalize_with(original, HyphenMode::Drop, true, keep_hyphens)
 }
 
 fn is_script(c: char) -> bool {
     matches!(c, '\u{b2}' | '\u{b3}' | '\u{b9}' | '\u{2070}'..='\u{209f}')
 }
 
-fn normalize_with(original: &str, mode: HyphenMode, keep_scripts: bool) -> NormalizedText {
+fn normalize_with(
+    original: &str,
+    mode: HyphenMode,
+    keep_scripts: bool,
+    keep_hyphens: &[usize],
+) -> NormalizedText {
     let chars: Vec<(usize, char)> = original.char_indices().collect();
     let end_of = |i: usize| chars.get(i).map_or(original.len(), |(offset, _)| *offset);
     let mut out = NormalizedText {
         text: String::with_capacity(original.len()),
         origins: Vec::with_capacity(original.len()),
+        optional_hyphens: Vec::new(),
     };
     let mut i = 0;
     while i < chars.len() {
@@ -159,9 +179,18 @@ fn normalize_with(original: &str, mode: HyphenMode, keep_scripts: bool) -> Norma
                     .next_back()
                     .is_some_and(char::is_alphabetic);
                 if after_letter && after.is_alphanumeric() {
-                    if after.is_lowercase() && mode == HyphenMode::Drop {
+                    let optional = after.is_lowercase();
+                    let keep = if optional {
+                        keep_hyphens.contains(&offset) || mode == HyphenMode::Keep
+                    } else {
+                        true
+                    };
+                    if !keep {
                         i = next;
                         continue;
+                    }
+                    if optional {
+                        out.optional_hyphens.push(out.text.len());
                     }
                     out.push('-', offset..end_of(next));
                     i = next;
