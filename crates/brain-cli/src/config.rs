@@ -64,12 +64,14 @@ impl Config {
 impl ModelConfig {
     fn validate(&self) -> Result<(), ValidationError> {
         let endpoint = self.endpoint.trim();
-        if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
+        let valid = url::Url::parse(endpoint)
+            .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host_str().is_some());
+        if valid {
             Ok(())
         } else {
             Err(ValidationError::InvalidValue {
                 field: "model.endpoint",
-                reason: "must be an http:// or https:// URL".into(),
+                reason: "must be an HTTP(S) URL with a host".into(),
             })
         }
     }
