@@ -103,6 +103,15 @@ impl Validator for MeasuredValue {
             .map(|(q, _)| q.start..q.end)
             .collect();
         if candidates.is_empty() {
+            if let Some(unit) = view
+                .quantities
+                .iter()
+                .zip(&comparisons)
+                .find(|(_, comparison)| **comparison == Comparison::UnknownUnit)
+                .and_then(|(quantity, _)| quantity.unknown_unit_text.clone())
+            {
+                return Err(vec![ValidationFailure::UnknownUnit(unit)]);
+            }
             return Err(vec![mismatch(view, measure, &comparisons)]);
         }
         // Numbers with a unit compete with each other; a bare number (a count, a section) only
@@ -111,7 +120,7 @@ impl Validator for MeasuredValue {
         let competitors: Vec<Range<usize>> = view
             .quantities
             .iter()
-            .filter(|q| bare || q.unit_text.is_some())
+            .filter(|q| bare || q.unit_text.is_some() || q.unknown_unit_text.is_some())
             .map(|q| q.start..q.end)
             .collect();
         let anchor = found.property.as_deref().unwrap_or(&found.subject);

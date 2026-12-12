@@ -3,7 +3,7 @@
 
 use super::failure::{Part, ValidationFailure};
 use super::support::{
-    check_conditions, describe, mentions, parts, require, sentence_region, within, Anchors,
+    check_conditions, describe, mentions, numeric_version_spans, parts, require, within, Anchors,
 };
 use super::view::QuoteView;
 use super::{Checked, Validator};
@@ -70,21 +70,32 @@ impl Validator for SoftwareBehaviour {
         }
         let property = found.property.clone().unwrap_or_default();
         let bound = behaviour.iter().find_map(|value| {
-            let sentence = view.sentence_of(value.start);
-            let subject = within(&found.subject, &sentence);
-            let property = within(&property, &sentence);
+            let clause = view.clause_of(value.start);
+            let subject = within(&found.subject, &clause);
+            let property = within(&property, &clause);
             let versions: Option<Vec<_>> = version_spans
                 .iter()
-                .map(|spans| within(spans, &sentence).first().cloned())
+                .map(|spans| within(spans, &clause).first().cloned())
                 .collect();
             let versions = versions?;
+            let competing = numeric_version_spans(&view.text)
+                .into_iter()
+                .filter(|span| clause.start <= span.start && span.end <= clause.end)
+                .any(|span| {
+                    !versions
+                        .iter()
+                        .any(|claimed| view.text[claimed.clone()] == view.text[span.clone()])
+                });
+            if competing {
+                return None;
+            }
             (!subject.is_empty() && !property.is_empty()).then(|| {
                 let mut spans = vec![subject[0].clone(), property[0].clone()];
                 spans.extend(versions);
-                (value.clone(), spans)
+                (value.clone(), spans, clause)
             })
         });
-        let Some((value, mut spans)) = bound else {
+        let Some((value, mut spans, region)) = bound else {
             return Err(vec![ValidationFailure::NotBound {
                 part: Part::Version,
                 what: versions
@@ -95,16 +106,15 @@ impl Validator for SoftwareBehaviour {
                 reason: "software, version and behaviour are not in one sentence",
             }]);
         };
-        let sentence = sentence_region(view, std::slice::from_ref(&value));
         let mut conditions = claim.clone();
         conditions.scope.retain(|a| !matches!(a, Atom::Version(_)));
         let mut carried =
-            check_conditions(view, &conditions, &sentence, std::slice::from_ref(&value))?;
+            check_conditions(view, &conditions, &region, std::slice::from_ref(&value))?;
         spans.push(value.clone());
         carried.push(value);
         Ok(Checked {
             anchors: vec![Anchors {
-                region: sentence,
+                region,
                 spans,
                 carried,
                 numeric_value: None,

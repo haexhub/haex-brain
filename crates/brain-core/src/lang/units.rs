@@ -15,6 +15,7 @@ mod units_tests;
 /// than this fraction: it absorbs binary rounding noise (an exact conversion stays exact) and
 /// nothing else, so a rounded conversion is a different quantity.
 const SAME_QUANTITY_TOLERANCE: f64 = 1e-9;
+const MAX_UNIT_NESTING: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -128,17 +129,19 @@ impl ParsedUnit {
         }
     }
 
-    fn times(&self, other: &Self, power: i32) -> Self {
-        Self {
-            dimension: self
-                .dimension
-                .iter()
-                .zip(&other.dimension)
-                .map(|(a, b)| a + b * power)
-                .collect(),
-            factor: self.factor * other.factor.powi(power),
+    fn times(&self, other: &Self, power: i32) -> Option<Self> {
+        let dimension = self
+            .dimension
+            .iter()
+            .zip(&other.dimension)
+            .map(|(a, b)| b.checked_mul(power).and_then(|v| a.checked_add(v)))
+            .collect::<Option<Vec<_>>>()?;
+        let factor = self.factor * other.factor.powi(power);
+        (factor.is_finite() && factor > 0.0).then_some(Self {
+            dimension,
+            factor,
             offset: 0.0,
-        }
+        })
     }
 }
 
@@ -152,6 +155,7 @@ impl UnitTable {
             table: self,
             chars: &chars,
             pos: 0,
+            depth: 0,
         };
         let unit = parser.expression()?;
         (parser.pos == chars.len()).then_some(unit)
@@ -164,18 +168,24 @@ impl UnitTable {
             return false;
         }
         let (a, b) = (a_unit.to_si(a), b_unit.to_si(b));
+        if !a.is_finite() || !b.is_finite() {
+            return false;
+        }
         (a - b).abs() <= SAME_QUANTITY_TOLERANCE * a.abs().max(b.abs())
     }
 
     /// The unit a symbol names, with or without a prefix. `None` when unknown or ambiguous.
     fn resolve_symbol(&self, symbol: &str) -> Option<ParsedUnit> {
-        let build = |unit: &UnitDef, prefix: f64| ParsedUnit {
-            dimension: unit.dimension.clone(),
-            factor: unit.factor * prefix,
-            offset: if prefix == 1.0 { unit.offset } else { 0.0 },
+        let build = |unit: &UnitDef, prefix: f64| {
+            let factor = unit.factor * prefix;
+            (factor.is_finite() && factor > 0.0).then(|| ParsedUnit {
+                dimension: unit.dimension.clone(),
+                factor,
+                offset: if prefix == 1.0 { unit.offset } else { 0.0 },
+            })
         };
         if let Some(unit) = self.find(symbol) {
-            return Some(build(unit, 1.0));
+            return build(unit, 1.0);
         }
         let mut found: Vec<ParsedUnit> = Vec::new();
         for prefix in &self.prefixes {
@@ -184,7 +194,9 @@ impl UnitTable {
                     continue;
                 };
                 if let Some(unit) = self.find(rest).filter(|unit| unit.prefixable) {
-                    found.push(build(unit, prefix.factor));
+                    if let Some(parsed) = build(unit, prefix.factor) {
+                        found.push(parsed);
+                    }
                 }
             }
         }
@@ -197,6 +209,7 @@ struct UnitParser<'a> {
     table: &'a UnitTable,
     chars: &'a [char],
     pos: usize,
+    depth: usize,
 }
 
 impl UnitParser<'_> {
@@ -215,11 +228,11 @@ impl UnitParser<'_> {
     /// `atom (('/' | '·' | '*' | space) atom)*`, left to right.
     fn expression(&mut self) -> Option<ParsedUnit> {
         let mut result = ParsedUnit::dimensionless(self.table.dimensions.len());
-        let mut power = 1;
+        let mut power: i32 = 1;
         let mut count = 0;
         loop {
             let (atom, exponent) = self.atom()?;
-            result = result.times(&atom, power * exponent);
+            result = result.times(&atom, power.checked_mul(exponent)?)?;
             count += 1;
             if count == 1 && power == 1 && exponent == 1 && self.at_end_of_expression() {
                 return Some(ParsedUnit {
@@ -252,6 +265,10 @@ impl UnitParser<'_> {
     /// A symbol or a parenthesised expression, with its exponent.
     fn atom(&mut self) -> Option<(ParsedUnit, i32)> {
         let unit = if self.peek() == Some('(') {
+            self.depth += 1;
+            if self.depth > MAX_UNIT_NESTING {
+                return None;
+            }
             self.pos += 1;
             let inner = self.expression()?;
             self.skip_spaces();
@@ -259,6 +276,7 @@ impl UnitParser<'_> {
                 return None;
             }
             self.pos += 1;
+            self.depth -= 1;
             inner
         } else {
             let start = self.pos;

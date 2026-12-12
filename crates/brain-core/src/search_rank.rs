@@ -35,14 +35,23 @@ impl Candidate {
 /// The claim ids in result order.
 pub fn rank(candidates: &[Candidate]) -> Vec<ClaimId> {
     // A claim listed more than once counts with its best entry.
-    let mut best: BTreeMap<ClaimId, &Candidate> = BTreeMap::new();
+    let mut best: BTreeMap<ClaimId, Candidate> = BTreeMap::new();
     for candidate in candidates {
-        let entry = best.entry(candidate.claim).or_insert(candidate);
-        if candidate.key() < entry.key() {
-            *entry = candidate;
-        }
+        best.entry(candidate.claim)
+            .and_modify(|entry| {
+                let disagreement = match (entry.disagreement, candidate.disagreement) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (Some(a), None) | (None, Some(a)) => Some(a),
+                    (None, None) => None,
+                };
+                if candidate.key() < entry.key() {
+                    *entry = *candidate;
+                }
+                entry.disagreement = disagreement;
+            })
+            .or_insert(*candidate);
     }
-    let mut sorted: Vec<&Candidate> = best.into_values().collect();
+    let mut sorted: Vec<Candidate> = best.into_values().collect();
     sorted.sort_by_key(|c| c.key());
 
     // Where each disagreement first appears is where all of its sides are placed.

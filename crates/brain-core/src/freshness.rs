@@ -102,7 +102,10 @@ impl FreshnessPolicy {
         let until = basis.valid_to.or_else(|| {
             self.validity_days(basis.ty, settings).map(|days| {
                 Timestamp::from_unix_seconds(
-                    basis.confirmed_at.unix_seconds() + i64::from(days) * SECONDS_PER_DAY,
+                    basis
+                        .confirmed_at
+                        .unix_seconds()
+                        .saturating_add(i64::from(days) * SECONDS_PER_DAY),
                 )
             })
         });

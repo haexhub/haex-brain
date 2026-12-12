@@ -223,22 +223,35 @@ pub struct Group {
     pub members: Vec<(SourceId, Rating)>,
 }
 
-/// Listed sources, deduplicated by id (the highest rating wins) and joined into groups through
+/// Listed sources, deduplicated by id (user ratings win, then newest) and joined into groups through
 /// the `relies_on` links. Deterministic whatever the input order.
 fn groups(sources: &[SourceNode]) -> Vec<Group> {
-    let mut best: BTreeMap<SourceId, &SourceNode> = BTreeMap::new();
+    let mut best: BTreeMap<SourceId, (Rating, BTreeSet<SourceId>)> = BTreeMap::new();
     for source in sources {
-        let entry = best.entry(source.id).or_insert(source);
-        if source.rating > entry.rating {
-            *entry = source;
+        let entry = best
+            .entry(source.id)
+            .or_insert_with(|| (source.rating.clone(), BTreeSet::new()));
+        entry.1.extend(source.relies_on.iter().copied());
+        let candidate_user = source.rating.set_by == RatedBy::User;
+        let current_user = entry.0.set_by == RatedBy::User;
+        let replace = if candidate_user != current_user {
+            candidate_user
+        } else {
+            source.rating.at > entry.0.at
+                || (source.rating.at == entry.0.at
+                    && (&source.rating.level, &source.rating.reasons)
+                        > (&entry.0.level, &entry.0.reasons))
+        };
+        if replace {
+            entry.0 = source.rating.clone();
         }
     }
     let mut links: BTreeMap<SourceId, BTreeSet<SourceId>> = BTreeMap::new();
-    for source in best.values() {
-        links.entry(source.id).or_default();
-        for other in &source.relies_on {
-            links.entry(source.id).or_default().insert(*other);
-            links.entry(*other).or_default().insert(source.id);
+    for (id, (_, dependencies)) in &best {
+        links.entry(*id).or_default();
+        for other in dependencies {
+            links.entry(*id).or_default().insert(*other);
+            links.entry(*other).or_default().insert(*id);
         }
     }
     let mut seen = BTreeSet::new();
@@ -253,8 +266,8 @@ fn groups(sources: &[SourceNode]) -> Vec<Group> {
             if !seen.insert(id) {
                 continue;
             }
-            if let Some(source) = best.get(&id) {
-                members.push((id, source.rating.clone()));
+            if let Some((rating, _)) = best.get(&id) {
+                members.push((id, rating.clone()));
             }
             stack.extend(links[&id].iter().copied());
         }
@@ -277,8 +290,13 @@ pub fn independent_count(sources: &[SourceNode]) -> usize {
 
 /// Evidence status of a fact from the number of independent sources. Contested and superseded
 /// come from disagreements and replacement, not from here.
-pub fn evidence_status(independent_sources: usize) -> EvidenceStatus {
-    if independent_sources >= CORROBORATED_FROM {
+pub fn evidence_status(rules: &Rules, sources: &[SourceNode]) -> EvidenceStatus {
+    let groups = groups(sources);
+    let qualifying = groups
+        .iter()
+        .filter(|group| group.level >= rules.corroboration.min_level)
+        .count();
+    if qualifying >= rules.corroboration.min_independent_sources {
         EvidenceStatus::Corroborated
     } else {
         EvidenceStatus::SingleSource

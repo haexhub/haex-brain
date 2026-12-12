@@ -125,34 +125,42 @@ kind = "generality"
 [[cue]]
 form = "unter"
 kind = "bound"
+bound = "less_than"
 
 [[cue]]
 form = "über"
 kind = "bound"
+bound = "greater_than"
 
 [[cue]]
 form = "mindestens"
 kind = "bound"
+bound = "at_least"
 
 [[cue]]
 form = "höchstens"
 kind = "bound"
+bound = "at_most"
 
 [[cue]]
 form = "weniger als"
 kind = "bound"
+bound = "less_than"
 
 [[cue]]
 form = "mehr als"
 kind = "bound"
+bound = "greater_than"
 
 [[cue]]
 form = "bis zu"
 kind = "bound"
+bound = "at_most"
 
 [[cue]]
 form = "maximal"
 kind = "bound"
+bound = "at_most"
 
 # Verbs that pass a statement on without vouching for it.
 [[cue]]

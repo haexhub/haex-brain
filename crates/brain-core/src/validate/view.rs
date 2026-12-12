@@ -7,7 +7,7 @@ use std::ops::Range;
 use super::failure::ValidationFailure;
 use crate::lang::text::{clauses_protecting, find_forms, sentences_protecting};
 use crate::lang::{DateToken, LanguageData, Quantity, Vocabulary};
-use crate::quote::normalize_for_reading;
+use crate::quote::{normalize_for_reading_with_mode, HyphenMode};
 
 pub struct QuoteView<'a> {
     pub text: String,
@@ -25,8 +25,19 @@ impl<'a> QuoteView<'a> {
         language_code: &str,
         quote: &str,
     ) -> Result<Self, ValidationFailure> {
+        Self::new_with_hyphen_mode(vocabulary, language_code, quote, HyphenMode::Drop)
+    }
+
+    pub fn new_with_hyphen_mode(
+        vocabulary: &'a Vocabulary,
+        language_code: &str,
+        quote: &str,
+        hyphen_mode: HyphenMode,
+    ) -> Result<Self, ValidationFailure> {
         let language = vocabulary.language(language_code)?;
-        let text = normalize_for_reading(quote).as_str().to_owned();
+        let text = normalize_for_reading_with_mode(quote, hyphen_mode)
+            .as_str()
+            .to_owned();
         let quantities = vocabulary.scan_quantities(language_code, &text)?;
         let dates = vocabulary.scan_dates(language_code, &text)?;
         let protected: Vec<Range<usize>> = dates.iter().map(|d| d.start..d.end).collect();

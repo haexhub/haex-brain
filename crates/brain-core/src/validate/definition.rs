@@ -3,9 +3,7 @@
 
 use super::expr;
 use super::failure::{Part, ValidationFailure};
-use super::support::{
-    check_conditions, clause_region, mentions, parts, sentence_region, within, Anchors,
-};
+use super::support::{check_conditions, clause_region, mentions, parts, within, Anchors};
 use super::view::QuoteView;
 use super::{Checked, Validator};
 use crate::claim::{Atom, ClaimType, StructuredValue, Value};
@@ -48,39 +46,66 @@ impl Validator for Definition {
                 what: super::formula::value_text(&claim.value),
             }]);
         }
-        let bound = definition.iter().find_map(|value| {
-            let sentence = view.sentence_of(value.start);
+        let mut selected = None;
+        let mut condition_failures = None;
+        for value in &definition {
+            let clause = view.clause_of(value.start);
             let own_text = !matches!(claim.value, Value::Expression(_));
-            let subject: Vec<_> = within(&found.subject, &sentence)
+            let subject: Vec<_> = within(&found.subject, &clause)
                 .into_iter()
                 .filter(|s| !own_text || s.end <= value.start || s.start >= value.end)
                 .collect();
-            (!subject.is_empty()).then(|| (value.clone(), subject))
-        });
-        let Some((value, subject)) = bound else {
+            if subject.is_empty() {
+                continue;
+            }
+            let property = found.property.as_deref().map(|p| {
+                within(p, &clause)
+                    .into_iter()
+                    .filter(|p| p.end <= value.start || p.start >= value.end)
+                    .collect::<Vec<_>>()
+            });
+            if property.as_ref().is_some_and(Vec::is_empty) {
+                continue;
+            }
+            let mut spans = subject.clone();
+            if let Some(property) = &property {
+                spans.extend(property.iter().cloned());
+            }
+            spans.push(value.clone());
+            let clause = clause_region(view, &spans);
+            let carried = match check_conditions(view, claim, &clause, std::slice::from_ref(value))
+            {
+                Ok(carried) => carried,
+                Err(failures) => {
+                    condition_failures = Some(failures);
+                    continue;
+                }
+            };
+            selected = Some((value.clone(), spans, carried));
+            break;
+        }
+        let Some((value, spans, mut carried)) = selected else {
+            if let Some(failures) = condition_failures {
+                return Err(failures);
+            }
             return Err(vec![ValidationFailure::NotBound {
                 part: Part::Subject,
                 what: super::support::describe(&claim.subject),
-                reason: "the definition is not in the sentence of the term",
+                reason: "the definition and its conditions are not bound to the term",
             }]);
         };
-        let mut spans = subject;
-        spans.push(value.clone());
-        let property = found
-            .property
-            .as_deref()
-            .map(|p| within(p, &sentence_region(view, &spans)))
-            .unwrap_or_default();
-        spans.extend(property);
-        let sentence = sentence_region(view, &spans);
-        let mut carried = check_conditions(view, claim, &sentence, std::slice::from_ref(&value))?;
         carried.push(value.clone());
+        let numeric_value = view
+            .quantities
+            .iter()
+            .find(|quantity| quantity.start >= value.start && quantity.end <= value.end)
+            .map(|quantity| quantity.start..quantity.end);
         Ok(Checked {
             anchors: vec![Anchors {
                 region: clause_region(view, &spans),
                 spans,
                 carried,
-                numeric_value: None,
+                numeric_value,
             }],
             flags: Vec::new(),
         })

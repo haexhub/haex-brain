@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use crate::actor::Actor;
-use crate::claim::{ClaimClass, ClaimType, FactRelease, StructuredValue};
+use crate::claim::{ClaimClass, ClaimType, FactRelease, Position, StructuredValue};
 use crate::ids::{ClaimId, PageId, SourceVersionId};
 use crate::lang::Vocabulary;
 use crate::ports::Timestamp;
@@ -57,6 +57,8 @@ pub struct Draft {
     pub actor: Actor,
     pub ty: ClaimType,
     pub content: Content,
+    /// Attribution for free-text positions; structured positions carry this on their value.
+    pub position: Option<Position>,
     pub quotes: Vec<QuoteDraft>,
     pub frame_independent: bool,
     pub frames: Vec<FrameLink>,

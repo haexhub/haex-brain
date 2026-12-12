@@ -64,6 +64,10 @@ pub enum IntakeError {
     ReleaseNotPermitted,
     #[error("the claim has no content")]
     EmptyContent,
+    #[error("a free-text position needs a holder")]
+    MissingPositionHolder,
+    #[error("a free-text assessment needs a date")]
+    MissingPositionDate,
     #[error("only the user or the assistant may integrate a checked proposal")]
     IntegrationNotPermitted,
     #[error(transparent)]

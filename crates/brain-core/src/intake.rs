@@ -10,7 +10,7 @@ mod checks;
 mod types;
 
 use crate::actor::Actor;
-use crate::claim::{Claim, ClaimKind, ClaimStatus, FactRelease};
+use crate::claim::{Claim, ClaimKind, ClaimStatus, ClaimType, FactRelease};
 use crate::error::{IntakeError, QuoteError};
 use crate::ids::{ClaimId, QuoteId, SourceVersionId};
 use crate::ports::Timestamp;
@@ -126,6 +126,10 @@ pub enum Disposition {
     AttachSupport {
         to: ClaimId,
     },
+    /// A duplicate was explicitly released by the user and its existing claim must be promoted.
+    ReleaseExisting {
+        to: ClaimId,
+    },
 }
 
 /// What a proposal that passed the checks would add.
@@ -224,6 +228,22 @@ impl Proposal {
         if matches!(by, Actor::Agent { .. }) {
             return Err(IntakeError::IntegrationNotPermitted);
         }
+        if matches!(&self.draft.content, Content::FreeText(_))
+            && self
+                .checked
+                .as_ref()
+                .is_some_and(|checked| matches!(checked.disposition, Disposition::NewClaim(ref claim) if claim.kind == ClaimKind::Position))
+        {
+            let position = self.draft.position.as_ref();
+            if position.is_none_or(|position| position.holder.trim().is_empty()) {
+                return Err(IntakeError::MissingPositionHolder);
+            }
+            if self.draft.ty == ClaimType::Assessment
+                && position.is_none_or(|position| position.given_on.is_none())
+            {
+                return Err(IntakeError::MissingPositionDate);
+            }
+        }
         let checked = self
             .checked
             .as_mut()
@@ -268,6 +288,7 @@ fn evaluate(ctx: &Context<'_>, draft: &Draft, checks: &mut Checks) -> Result<Che
     checks.duplicate = Check::Passed;
     step(checks::frame(draft), &mut checks.frame)?;
     let disposition = match existing {
+        Some(to) if release == FactRelease::UserReleased => Disposition::ReleaseExisting { to },
         Some(to) => Disposition::AttachSupport { to },
         None => checks::new_claim(draft, kind, release)?,
     };

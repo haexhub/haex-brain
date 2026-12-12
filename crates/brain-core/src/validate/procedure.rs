@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use super::failure::{Part, ValidationFailure};
-use super::support::{check_conditions, parts, Anchors};
+use super::support::{check_conditions, parts, within, Anchors};
 use super::view::QuoteView;
 use super::{Checked, Validator};
 use crate::claim::{ClaimType, StructuredValue, Value};
@@ -25,7 +25,7 @@ impl Validator for Procedure {
         view: &QuoteView<'_>,
         claim: &StructuredValue,
     ) -> Result<Checked, Vec<ValidationFailure>> {
-        parts(view, claim)?;
+        let found = parts(view, claim)?;
         let steps = match &claim.value {
             Value::Steps(steps) if !steps.is_empty() => steps,
             _ => {
@@ -39,7 +39,28 @@ impl Validator for Procedure {
         let mut placed: Vec<Range<usize>> = Vec::new();
         let mut from = 0;
         for step in steps {
-            let places = view.phrase(step);
+            let step_numbers = view.language.numbers.scan(step);
+            let places: Vec<_> = view
+                .phrase(step)
+                .into_iter()
+                .filter(|place| {
+                    let quoted: Vec<_> = view
+                        .quantities
+                        .iter()
+                        .filter(|quantity| {
+                            quantity.start >= place.start && quantity.end <= place.end
+                        })
+                        .collect();
+                    let values_match = quoted.len() == step_numbers.len()
+                        && quoted.iter().zip(&step_numbers).all(|(quantity, number)| {
+                            quantity.value.to_bits() == number.value.to_bits()
+                        });
+                    let first_step = placed.is_empty();
+                    let introduced = !first_step
+                        || !within(&found.subject, &view.clause_of(place.start)).is_empty();
+                    values_match && introduced
+                })
+                .collect();
             if places.is_empty() {
                 failures.push(ValidationFailure::Unsupported {
                     part: Part::Value,
@@ -58,8 +79,21 @@ impl Validator for Procedure {
         if !failures.is_empty() {
             return Err(failures);
         }
-        let whole = 0..view.text.len();
-        let mut carried = check_conditions(view, claim, &whole, &[])?;
+        let region = found
+            .subject
+            .iter()
+            .chain(&placed)
+            .map(|span| span.start)
+            .min()
+            .unwrap_or(0)
+            ..found
+                .subject
+                .iter()
+                .chain(&placed)
+                .map(|span| span.end)
+                .max()
+                .unwrap_or(0);
+        let mut carried = check_conditions(view, claim, &region, &placed)?;
         carried.extend(placed.iter().cloned());
         let anchors = placed
             .iter()
@@ -67,7 +101,11 @@ impl Validator for Procedure {
                 region: view.clause_of(step.start),
                 spans: vec![step.clone()],
                 carried: carried.clone(),
-                numeric_value: None,
+                numeric_value: view
+                    .quantities
+                    .iter()
+                    .find(|quantity| quantity.start >= step.start && quantity.end <= step.end)
+                    .map(|quantity| quantity.start..quantity.end),
             })
             .collect();
         Ok(Checked {

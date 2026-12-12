@@ -164,16 +164,23 @@ fn the_same_source_listed_twice_counts_once() {
 
 #[test]
 fn evidence_status_follows_the_independent_sources() {
+    let rules = rules();
     assert_eq!(
-        evidence_status(0),
+        evidence_status(&rules, &[]),
         crate::claim::EvidenceStatus::SingleSource
     );
     assert_eq!(
-        evidence_status(1),
+        evidence_status(&rules, &[node(1, None, &[]), node(2, None, &[])]),
         crate::claim::EvidenceStatus::SingleSource
     );
     assert_eq!(
-        evidence_status(2),
+        evidence_status(
+            &rules,
+            &[
+                node(1, Some("reference_work"), &[]),
+                node(2, Some("university_publication"), &[])
+            ]
+        ),
         crate::claim::EvidenceStatus::Corroborated
     );
 }

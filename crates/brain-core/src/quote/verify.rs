@@ -49,6 +49,7 @@ pub struct VerifiedQuote {
     exact_text: String,
     archived_span: Range<usize>,
     normalized_span: NormalizedSpan,
+    hyphen_mode: HyphenMode,
     verified_at: Timestamp,
     verified_on_device: String,
     verifier_version: String,
@@ -68,6 +69,10 @@ impl VerifiedQuote {
     /// Span in the normalised text; quote ids are derived from it.
     pub fn normalized_span(&self) -> NormalizedSpan {
         self.normalized_span
+    }
+
+    pub fn hyphen_mode(&self) -> HyphenMode {
+        self.hyphen_mode
     }
 
     pub fn verified_at(&self) -> Timestamp {
@@ -100,6 +105,7 @@ pub fn verify_quote(
     if expected != found {
         return Err(QuoteError::WrongLanguage { expected, found });
     }
+    let mut candidates = Vec::new();
     for mode in [HyphenMode::Drop, HyphenMode::Keep] {
         let needle = normalize(quote.text, mode);
         let needle = needle.as_str().trim();
@@ -107,24 +113,39 @@ pub fn verify_quote(
             return Err(QuoteError::Empty);
         }
         let haystack = normalize(archived_text, mode);
-        let Some(start) = haystack.as_str().find(needle) else {
-            continue;
-        };
-        let end = start + needle.len();
-        let (Some(archived), Ok(normalized_span)) = (
-            haystack.original_range(start..end),
-            NormalizedSpan::new(start as u64, end as u64),
-        ) else {
-            continue;
-        };
-        return Ok(VerifiedQuote {
-            exact_text: archived_text[archived.clone()].to_owned(),
-            archived_span: archived,
-            normalized_span,
-            verified_at: context.now,
-            verified_on_device: context.device.to_owned(),
-            verifier_version: context.verifier_version.to_owned(),
-        });
+        for start in haystack
+            .as_str()
+            .match_indices(needle)
+            .map(|(start, _)| start)
+        {
+            let end = start + needle.len();
+            let Some(archived) = haystack.original_range(start..end) else {
+                continue;
+            };
+            let canonical = normalize(archived_text, HyphenMode::Keep);
+            let Some(canonical_span) = canonical.normalized_range_for_original(archived.clone())
+            else {
+                continue;
+            };
+            let Ok(normalized_span) =
+                NormalizedSpan::new(canonical_span.start as u64, canonical_span.end as u64)
+            else {
+                continue;
+            };
+            candidates.push((archived.start, archived, normalized_span, mode));
+        }
     }
-    Err(QuoteError::NotFound)
+    candidates.sort_by_key(|(start, _, _, mode)| (*start, *mode == HyphenMode::Keep));
+    let Some((_, archived, normalized_span, hyphen_mode)) = candidates.into_iter().next() else {
+        return Err(QuoteError::NotFound);
+    };
+    Ok(VerifiedQuote {
+        exact_text: archived_text[archived.clone()].to_owned(),
+        archived_span: archived,
+        normalized_span,
+        hyphen_mode,
+        verified_at: context.now,
+        verified_on_device: context.device.to_owned(),
+        verifier_version: context.verifier_version.to_owned(),
+    })
 }

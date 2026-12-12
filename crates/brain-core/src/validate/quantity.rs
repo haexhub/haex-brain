@@ -17,6 +17,7 @@ pub enum Comparison {
     OtherAmount,
     /// The same written number, another dimension.
     OtherDimension,
+    UnknownUnit,
     Unrelated,
 }
 
@@ -51,6 +52,9 @@ pub fn compare(
 ) -> Result<Comparison, ValidationFailure> {
     let table = view.vocabulary.units();
     let claimed = claim_unit(table, measure)?;
+    if quantity.unknown_unit_text.is_some() {
+        return Ok(Comparison::UnknownUnit);
+    }
     let written = quote_unit(table, quantity);
     if !claimed.same_dimension(&written) {
         let same_number = (measure.value - quantity.value).abs()

@@ -63,6 +63,29 @@ impl NormalizedText {
         (first <= last).then(|| self.origins[first].from.start..self.origins[last].from.end)
     }
 
+    /// The normalised byte range whose output characters came from this original range.
+    pub fn normalized_range_for_original(&self, original: Range<usize>) -> Option<Range<usize>> {
+        if original.start >= original.end {
+            return None;
+        }
+        let first = self
+            .origins
+            .iter()
+            .position(|o| o.from.start < original.end && original.start < o.from.end)?;
+        let last = self
+            .origins
+            .iter()
+            .rposition(|o| o.from.start < original.end && original.start < o.from.end)?;
+        Some(
+            self.origins[first].start
+                ..self.origins[last].start
+                    + self.text[self.origins[last].start..]
+                        .chars()
+                        .next()?
+                        .len_utf8(),
+        )
+    }
+
     fn push(&mut self, c: char, from: Range<usize>) {
         if c.is_whitespace() {
             if let (true, Some(last)) = (self.text.ends_with(' '), self.origins.last_mut()) {
@@ -102,7 +125,11 @@ pub fn normalize(original: &str, mode: HyphenMode) -> NormalizedText {
 /// except that superscripts and subscripts stay what they are, because `m/s\u{b2}` must not
 /// become `m/s2`.
 pub fn normalize_for_reading(original: &str) -> NormalizedText {
-    normalize_with(original, HyphenMode::Drop, true)
+    normalize_for_reading_with_mode(original, HyphenMode::Drop)
+}
+
+pub fn normalize_for_reading_with_mode(original: &str, mode: HyphenMode) -> NormalizedText {
+    normalize_with(original, mode, true)
 }
 
 fn is_script(c: char) -> bool {
@@ -152,18 +179,22 @@ fn normalize_with(original: &str, mode: HyphenMode, keep_scripts: bool) -> Norma
             continue;
         }
         let mut j = i + 1;
-        while chars
-            .get(j)
-            .is_some_and(|(_, m)| canonical_combining_class(*m) != 0 && !is_invisible(*m))
-        {
-            j += 1;
+        while let Some((_, next)) = chars.get(j) {
+            if is_invisible(*next) || canonical_combining_class(*next) != 0 {
+                j += 1;
+            } else {
+                break;
+            }
         }
         if keep_scripts && is_script(c) {
             out.push(c, offset..end_of(j));
             i = j;
             continue;
         }
-        let cluster = &original[offset..end_of(j)];
+        let cluster: String = original[offset..end_of(j)]
+            .chars()
+            .filter(|c| !is_invisible(*c))
+            .collect();
         for folded in cluster.nfkc() {
             let folded = if is_hyphen(folded) { '-' } else { folded };
             out.push(folded, offset..end_of(j));

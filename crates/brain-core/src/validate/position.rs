@@ -2,9 +2,7 @@
 //! for an assessment, dated (FR-060); it states what the quote says and is never a fact.
 
 use super::failure::{Part, ValidationFailure, ValidationFlag};
-use super::support::{
-    check_conditions, clause_region, mentions, parts, sentence_region, within, Anchors,
-};
+use super::support::{check_conditions, clause_region, mentions, parts, within, Anchors};
 use super::view::QuoteView;
 use super::Checked;
 use crate::claim::{Atom, ClaimType, StructuredValue, Value};
@@ -52,20 +50,51 @@ pub fn check_position(
             what: statement.clone(),
         }]);
     }
-    let bound = places.iter().find_map(|value| {
-        let subject = within(&found.subject, &view.sentence_of(value.start));
-        subject.first().map(|s| (value.clone(), s.clone()))
-    });
-    let Some((value, subject)) = bound else {
+    let mut selected = None;
+    let mut condition_failures = None;
+    for value in &places {
+        let subject = within(&found.subject, &view.clause_of(value.start));
+        if subject.is_empty() {
+            continue;
+        }
+        let property = found
+            .property
+            .as_deref()
+            .map(|property| within(property, &view.clause_of(value.start)));
+        if property.as_ref().is_some_and(Vec::is_empty) {
+            continue;
+        }
+        let mut spans = vec![subject[0].clone()];
+        if let Some(property) = &property {
+            spans.extend(property.iter().cloned());
+        }
+        spans.push(value.clone());
+        let clause = clause_region(view, &spans);
+        let carried = match check_conditions(view, claim, &clause, std::slice::from_ref(value)) {
+            Ok(carried) => carried,
+            Err(failures) => {
+                condition_failures = Some(failures);
+                continue;
+            }
+        };
+        selected = Some((value.clone(), spans, carried));
+        break;
+    }
+    let Some((value, spans, mut carried)) = selected else {
+        if let Some(failures) = condition_failures {
+            return Err(failures);
+        }
         return Err(vec![ValidationFailure::NotBound {
             part: Part::Subject,
             what: super::support::describe(&claim.subject),
-            reason: "the position is not in the sentence of its subject",
+            reason: "the position and its conditions are not bound to the subject",
         }]);
     };
-    let spans = vec![subject, value.clone()];
-    let sentence = sentence_region(view, &spans);
-    let mut carried = check_conditions(view, claim, &sentence, std::slice::from_ref(&value))?;
+    let number = view
+        .quantities
+        .iter()
+        .find(|quantity| quantity.start >= value.start && quantity.end <= value.end)
+        .map(|quantity| quantity.start..quantity.end);
     carried.push(value);
     let holder_named = holder
         .as_deref()
@@ -75,7 +104,7 @@ pub fn check_position(
             region: clause_region(view, &spans),
             spans,
             carried,
-            numeric_value: None,
+            numeric_value: number,
         }],
         flags: if holder_named {
             Vec::new()

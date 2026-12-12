@@ -99,7 +99,17 @@ pub fn find(text: &str, expression: &str) -> Option<Vec<Range<usize>>> {
     let mut found = Vec::new();
     for i in 0..have.len().saturating_sub(wanted.len() - 1) {
         let window = &have[i..i + wanted.len()];
-        if window.iter().zip(&wanted).all(|(t, w)| t.text == *w) {
+        let next = have.get(i + wanted.len());
+        let expression_operator = |token: &Token| {
+            matches!(
+                token.text.as_str(),
+                "=" | "+" | "-" | "/" | "^" | "×" | "*" | "÷"
+            )
+        };
+        if window.iter().zip(&wanted).all(|(t, w)| t.text == *w)
+            && !next.is_some_and(expression_operator)
+            && !(i > 0 && expression_operator(&have[i - 1]))
+        {
             found.push(window[0].span.start..window[wanted.len() - 1].span.end);
         }
     }

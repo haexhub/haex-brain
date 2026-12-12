@@ -1,8 +1,6 @@
 //! The comparable form of a claim, used to find a claim that says the same (FR-004). Two claims
 //! with equal keys repeat each other; the source and the frame are not part of the key.
 
-use std::fmt::Write as _;
-
 use unicode_normalization::UnicodeNormalization;
 
 use super::{Atom, ClaimType, Measure, StructuredValue, Value};
@@ -18,8 +16,15 @@ fn fold(text: &str) -> String {
     folded.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn compact(text: &str) -> String {
-    fold(text).split_whitespace().collect()
+fn packed(tag: &str, value: &str) -> String {
+    format!("{}:{}{}:{}", tag.len(), tag, value.len(), value)
+}
+
+fn packed_list(values: impl IntoIterator<Item = String>) -> String {
+    values
+        .into_iter()
+        .map(|value| format!("{}:{}", value.len(), value))
+        .collect()
 }
 
 fn measure(units: &UnitTable, m: &Measure) -> String {
@@ -28,28 +33,34 @@ fn measure(units: &UnitTable, m: &Measure) -> String {
         None => "-".to_owned(),
     };
     match units.parse(&m.unit) {
-        Some(unit) => format!(
-            "{:?}|{:.*e}|{}",
-            unit.dimension,
-            SI_DIGITS,
-            unit.to_si(m.value),
-            uncertainty(unit.factor)
+        Some(unit) => packed(
+            "measure",
+            &format!(
+                "{:?}|{:.*e}|{}",
+                unit.dimension,
+                SI_DIGITS,
+                unit.to_si(m.value),
+                uncertainty(unit.factor)
+            ),
         ),
-        None => format!(
-            "?{}|{:.*e}|{}",
-            fold(&m.unit),
-            SI_DIGITS,
-            m.value,
-            uncertainty(1.0)
+        None => packed(
+            "unknown_measure",
+            &format!(
+                "{}|{:.*e}|{}",
+                fold(&m.unit),
+                SI_DIGITS,
+                m.value,
+                uncertainty(1.0)
+            ),
         ),
     }
 }
 
 fn atom(units: &UnitTable, atom: &Atom) -> String {
     match atom {
-        Atom::Term(t) => format!("term:{}", fold(t)),
-        Atom::Surface(s) => format!("surface:{}", fold(s)),
-        Atom::Version(v) => format!("version:{}", fold(v)),
+        Atom::Term(t) => packed("term", &fold(t)),
+        Atom::Surface(s) => packed("surface", &fold(s)),
+        Atom::Version(v) => packed("version", &fold(v)),
         Atom::Measure(m) => format!("measure:{}", measure(units, m)),
     }
 }
@@ -58,57 +69,66 @@ fn atoms(units: &UnitTable, list: &[Atom]) -> String {
     let mut keys: Vec<String> = list.iter().map(|a| atom(units, a)).collect();
     keys.sort();
     keys.dedup();
-    keys.join(";")
+    packed_list(keys)
 }
 
 fn value(units: &UnitTable, value: &Value) -> String {
     match value {
         Value::Measure(m) => format!("measure:{}", measure(units, m)),
-        Value::Term(t) => format!("term:{}", fold(t)),
-        Value::Text(t) => format!("text:{}", fold(t)),
-        Value::Expression(e) => format!("expression:{}", compact(e)),
-        Value::Date(d) => format!("date:{}-{:?}-{:?}", d.year, d.month, d.day),
-        Value::Order { relation, other } => {
-            format!("order:{relation:?}:{}", atom(units, other))
-        }
-        Value::Steps(steps) => format!(
-            "steps:{}",
-            steps.iter().map(|s| fold(s)).collect::<Vec<_>>().join(";")
+        Value::Term(t) => packed("term", &fold(t)),
+        Value::Text(t) => packed("text", &fold(t)),
+        Value::Expression(e) => packed(
+            "expression",
+            &e.chars().filter(|c| !c.is_whitespace()).collect::<String>(),
         ),
+        Value::Date(d) => packed("date", &format!("{}|{:?}|{:?}", d.year, d.month, d.day)),
+        Value::Order { relation, other } => {
+            packed("order", &format!("{relation:?}{}", atom(units, other)))
+        }
+        Value::Steps(steps) => packed("steps", &packed_list(steps.iter().map(|s| fold(s)))),
     }
 }
 
 /// The key of a structured claim of the given type.
 pub fn duplicate_key(units: &UnitTable, ty: ClaimType, claim: &StructuredValue) -> String {
-    let mut key = format!("{}|{}", ty.as_str(), atom(units, &claim.subject));
-    let _ = write!(
-        key,
-        "|{}",
-        claim
-            .property
-            .as_ref()
-            .map_or_else(|| "-".to_owned(), |p| atom(units, p))
-    );
-    let _ = write!(key, "|{}", value(units, &claim.value));
-    let _ = write!(key, "|scope:{}", atoms(units, &claim.scope));
-    let _ = write!(key, "|qualifiers:{}", atoms(units, &claim.qualifiers));
-    let _ = write!(key, "|{:?}", claim.polarity);
+    let mut fields = vec![
+        packed("type", ty.as_str()),
+        packed("subject", &atom(units, &claim.subject)),
+        packed(
+            "property",
+            &claim
+                .property
+                .as_ref()
+                .map_or_else(|| "-".to_owned(), |p| atom(units, p)),
+        ),
+        packed("value", &value(units, &claim.value)),
+        packed("scope", &atoms(units, &claim.scope)),
+        packed("qualifiers", &atoms(units, &claim.qualifiers)),
+        packed("polarity", &format!("{:?}", claim.polarity)),
+    ];
     let hedges: Vec<&str> = claim.qualification.iter().map(|k| k.as_str()).collect();
-    let _ = write!(key, "|hedges:{}", hedges.join(","));
+    fields.push(packed("hedges", &hedges.join(",")));
+    fields.push(packed(
+        "bounds",
+        &claim
+            .bound_qualifiers
+            .iter()
+            .map(|bound| format!("{bound:?}"))
+            .collect::<Vec<_>>()
+            .join(","),
+    ));
     if let Some(position) = &claim.position {
-        let _ = write!(
-            key,
-            "|holder:{}:{:?}",
-            fold(&position.holder),
-            position.given_on
-        );
+        fields.push(packed(
+            "holder",
+            &format!("{}:{:?}", fold(&position.holder), position.given_on),
+        ));
     }
-    key
+    packed_list(fields)
 }
 
 /// The key of a free-text claim.
 pub fn free_text_key(ty: ClaimType, text: &str) -> String {
-    format!("{}|free:{}", ty.as_str(), fold(text))
+    packed_list([packed("type", ty.as_str()), packed("free", &fold(text))])
 }
 
 #[cfg(test)]

@@ -21,6 +21,7 @@ mod view;
 
 use crate::claim::{ClaimKind, ClaimType, StructuredValue};
 use crate::lang::Vocabulary;
+use crate::quote::HyphenMode;
 
 pub use failure::{Part, Validated, ValidationFailure, ValidationFlag};
 pub use support::Anchors;
@@ -75,7 +76,20 @@ pub fn validate(
     quote: &str,
     language: &str,
 ) -> Result<Validated, Vec<ValidationFailure>> {
-    let view = QuoteView::new(vocabulary, language, quote).map_err(|f| vec![f])?;
+    validate_with_hyphen_mode(vocabulary, ty, claim, quote, language, HyphenMode::Drop)
+}
+
+/// Validates a verified quote using the line-end hyphen reading that matched its archive.
+pub fn validate_with_hyphen_mode(
+    vocabulary: &Vocabulary,
+    ty: ClaimType,
+    claim: &StructuredValue,
+    quote: &str,
+    language: &str,
+    hyphen_mode: HyphenMode,
+) -> Result<Validated, Vec<ValidationFailure>> {
+    let view = QuoteView::new_with_hyphen_mode(vocabulary, language, quote, hyphen_mode)
+        .map_err(|f| vec![f])?;
     let checked = validator_for(ty).check(&view, claim)?;
     let mut failures = Vec::new();
     let mut flags = checked.flags;

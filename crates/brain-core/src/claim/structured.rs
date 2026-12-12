@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::lang::HedgeKind;
+use crate::lang::{BoundRelation, HedgeKind};
 
 /// A number with its unit symbol from `data/vocab/units.toml` (empty: none) and its uncertainty
 /// in the same unit.
@@ -109,6 +109,9 @@ pub struct StructuredValue {
     /// The hedges the claim carries; empty means it is stated without reservation.
     #[serde(default)]
     pub qualification: BTreeSet<HedgeKind>,
+    /// The comparison carried by a bound, such as `< 5 kg` or `>= 5 kg`.
+    #[serde(default)]
+    pub bound_qualifiers: BTreeSet<BoundRelation>,
     #[serde(default)]
     pub position: Option<Position>,
 }
@@ -123,6 +126,7 @@ impl StructuredValue {
             qualifiers: Vec::new(),
             polarity: Polarity::Affirmed,
             qualification: BTreeSet::new(),
+            bound_qualifiers: BTreeSet::new(),
             position: None,
         }
     }

@@ -80,6 +80,7 @@ pub fn draft(content: Content) -> Draft {
         actor: Actor::User,
         ty: ClaimType::MeasuredValue,
         content,
+        position: None,
         quotes: vec![quote(QUOTE)],
         frame_independent: true,
         frames: Vec::new(),

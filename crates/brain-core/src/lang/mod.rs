@@ -20,7 +20,7 @@ pub mod text;
 pub mod units;
 
 pub use dates::DateToken;
-pub use hedge::{HedgeCue, HedgeKind, HedgeMatch, HedgeRules};
+pub use hedge::{BoundRelation, HedgeCue, HedgeKind, HedgeMatch, HedgeRules};
 pub use negation::{NegationCue, NegationRules};
 pub use numbers::{NumberFormat, NumberToken};
 pub use quantity::Quantity;

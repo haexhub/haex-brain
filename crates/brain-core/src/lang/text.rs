@@ -87,9 +87,11 @@ pub fn find_forms<T: Copy>(text: &str, forms: &[(String, T)]) -> Vec<FormMatch<T
             .into_iter()
             .flatten()
             .filter(|(tokens, _)| {
-                text_words
-                    .get(i..i + tokens.len())
-                    .is_some_and(|slice| slice.iter().zip(tokens).all(|(w, t)| w.folded == *t))
+                text_words.get(i..i + tokens.len()).is_some_and(|slice| {
+                    slice.iter().zip(tokens).all(|(w, t)| w.folded == *t)
+                        && sentence_range(text, slice[0].start)
+                            == sentence_range(text, slice.last().expect("non-empty form").start)
+                })
             })
             .max_by_key(|(tokens, _)| tokens.len());
         match best {
@@ -109,6 +111,7 @@ pub fn find_forms<T: Copy>(text: &str, forms: &[(String, T)]) -> Vec<FormMatch<T
 }
 
 fn ends_sentence(rest: &str) -> bool {
+    let rest = rest.trim_start_matches(['"', '\'', '”', '’', '»', ')', ']', '}']);
     match rest.chars().next() {
         None => true,
         Some(c) if c.is_whitespace() => rest

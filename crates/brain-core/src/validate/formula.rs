@@ -3,7 +3,7 @@
 
 use super::expr;
 use super::failure::{Part, ValidationFailure};
-use super::support::{check_conditions, clause_region, parts, sentence_region, within, Anchors};
+use super::support::{check_conditions, clause_region, parts, within, Anchors};
 use super::view::QuoteView;
 use super::{Checked, Validator};
 use crate::claim::{ClaimType, StructuredValue, Value};
@@ -41,13 +41,40 @@ impl Validator for Formula {
         let Some(places) = expr::find(&view.text, expression) else {
             return Err(vec![ValidationFailure::EmptyPhrase(Part::Value)]);
         };
-        let bound = places.iter().find_map(|value| {
-            let sentence = view.sentence_of(value.start);
+        let mut selected = None;
+        let mut condition_failures = None;
+        for value in &places {
+            let clause = view.clause_of(value.start);
             // The subject may be a symbol of the formula itself, as `T` in `T = 2π √(l/g)`.
-            let subject = within(&found.subject, &sentence);
-            (!subject.is_empty()).then(|| (value.clone(), subject))
-        });
-        let Some((value, subject)) = bound else {
+            let subject = within(&found.subject, &clause);
+            if subject.is_empty() {
+                continue;
+            }
+            let property = found.property.as_deref().map(|p| within(p, &clause));
+            if property.as_ref().is_some_and(Vec::is_empty) {
+                continue;
+            }
+            let mut spans = subject.clone();
+            if let Some(property) = &property {
+                spans.extend(property.iter().cloned());
+            }
+            spans.push(value.clone());
+            let clause = clause_region(view, &spans);
+            let carried = match check_conditions(view, claim, &clause, std::slice::from_ref(value))
+            {
+                Ok(carried) => carried,
+                Err(failures) => {
+                    condition_failures = Some(failures);
+                    continue;
+                }
+            };
+            selected = Some((value.clone(), spans, carried));
+            break;
+        }
+        let Some((value, spans, mut carried)) = selected else {
+            if let Some(failures) = condition_failures {
+                return Err(failures);
+            }
             let failure = if places.is_empty() {
                 ValidationFailure::Unsupported {
                     part: Part::Value,
@@ -57,15 +84,11 @@ impl Validator for Formula {
                 ValidationFailure::NotBound {
                     part: Part::Subject,
                     what: super::support::describe(&claim.subject),
-                    reason: "the formula is not in the sentence of the subject",
+                    reason: "the formula and its conditions are not bound to the subject",
                 }
             };
             return Err(vec![failure]);
         };
-        let mut spans = subject;
-        spans.push(value.clone());
-        let sentence = sentence_region(view, &spans);
-        let mut carried = check_conditions(view, claim, &sentence, std::slice::from_ref(&value))?;
         carried.push(value);
         Ok(Checked {
             anchors: vec![Anchors {

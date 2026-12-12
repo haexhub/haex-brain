@@ -9,7 +9,7 @@ use super::support::Anchors;
 use super::view::QuoteView;
 use crate::claim::{Polarity, StructuredValue};
 use crate::lang::text::words;
-use crate::lang::HedgeKind;
+use crate::lang::{BoundRelation, HedgeKind};
 
 /// How many words an approximation or a bound may stand from the number it qualifies.
 const NUMERIC_HEDGE_WINDOW_WORDS: usize = 3;
@@ -88,25 +88,45 @@ fn check_hedges(
     failures: &mut Vec<ValidationFailure>,
 ) {
     let mut present: BTreeSet<HedgeKind> = BTreeSet::new();
+    let mut present_bounds: BTreeSet<BoundRelation> = BTreeSet::new();
     let mut dropped: Vec<(Range<usize>, HedgeKind)> = Vec::new();
     for cue in view.language.hedges.find(&view.text) {
         let span = cue.start..cue.end;
         if !inside(&span, &anchors.region) {
             continue;
         }
+        if cue.kind == HedgeKind::Reported
+            && view.text[span.clone()].eq_ignore_ascii_case("claims")
+            && words(&view.text)
+                .iter()
+                .rfind(|word| word.end <= span.start)
+                .is_some_and(|word| word.folded == "of")
+        {
+            continue;
+        }
         let relevant = match cue.kind {
-            HedgeKind::Approximation | HedgeKind::Bound => anchors
+            HedgeKind::Approximation => anchors
                 .numeric_value
                 .as_ref()
                 .is_some_and(|number| near_number(view, &span, number)),
+            HedgeKind::Bound => anchors
+                .numeric_value
+                .as_ref()
+                .is_some_and(|number| span.end <= number.start && near_number(view, &span, number)),
             _ => true,
         };
         if !relevant {
             continue;
         }
         present.insert(cue.kind);
+        if let Some(bound) = cue.bound {
+            present_bounds.insert(bound);
+        }
         let carried = anchors.carried.iter().any(|c| inside(&span, c));
-        if !carried && !claim.qualification.contains(&cue.kind) {
+        let bound_matches = cue
+            .bound
+            .is_none_or(|bound| claim.bound_qualifiers.contains(&bound));
+        if !carried && (!claim.qualification.contains(&cue.kind) || !bound_matches) {
             dropped.push((span, cue.kind));
         }
     }
@@ -122,6 +142,11 @@ fn check_hedges(
     for kind in &claim.qualification {
         if !present.contains(kind) {
             failures.push(ValidationFailure::HedgeUnsupported(*kind));
+        }
+    }
+    for bound in &claim.bound_qualifiers {
+        if !present_bounds.contains(bound) {
+            failures.push(ValidationFailure::HedgeUnsupported(HedgeKind::Bound));
         }
     }
 }

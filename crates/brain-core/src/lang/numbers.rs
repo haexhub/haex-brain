@@ -131,8 +131,12 @@ impl NumberFormat {
         let mut literal = String::new();
         if self.minus_signs.contains(&first) {
             let before = text[..start].chars().next_back();
-            let digit_follows = cursor.peek_at(1).is_some_and(|c| c.is_ascii_digit());
-            if !digit_follows || before.is_some_and(char::is_alphanumeric) {
+            let number_follows = cursor.peek_at(1).is_some_and(|c| {
+                c.is_ascii_digit()
+                    || (c == self.decimal_separator
+                        && cursor.peek_at(2).is_some_and(|d| d.is_ascii_digit()))
+            });
+            if !number_follows || before.is_some_and(char::is_alphanumeric) {
                 return None;
             }
             literal.push('-');
@@ -148,7 +152,12 @@ impl NumberFormat {
         }
         let integer_digits = cursor.digits(&mut literal);
         if integer_digits == 0 {
-            return None;
+            if cursor.peek() != Some(self.decimal_separator)
+                || !cursor.peek_at(1).is_some_and(|c| c.is_ascii_digit())
+            {
+                return None;
+            }
+            literal.push('0');
         }
         while integer_digits <= 3
             && cursor
@@ -172,7 +181,10 @@ impl NumberFormat {
             literal.push_str(&exponent);
         }
         Some(NumberToken {
-            value: literal.parse().ok()?,
+            value: literal
+                .parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite())?,
             start,
             end: cursor.pos,
         })

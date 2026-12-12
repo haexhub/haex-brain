@@ -84,15 +84,59 @@ fn version_mentions(text: &str, version: &str) -> Vec<Range<usize>> {
         .filter(|(start, _)| {
             let end = start + version.len();
             let before = text[..*start].chars().next_back();
+            let numeric_component_before = before == Some('.')
+                && text[..*start - 1]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_ascii_digit());
             let mut after = text[end..].chars();
             let (next, then) = (after.next(), after.next());
             let glued_before = before.is_some_and(|c| c.is_alphanumeric());
             let glued_after = next.is_some_and(|c| c.is_alphanumeric())
                 || (next == Some('.') && then.is_some_and(|c| c.is_ascii_digit()));
-            !glued_before && !glued_after
+            !glued_before && !numeric_component_before && !glued_after
         })
         .map(|(start, hit)| start..start + hit.len())
         .collect()
+}
+
+/// Numeric software versions in text, including multi-component forms such as `18.2.0`.
+pub fn numeric_version_spans(text: &str) -> Vec<Range<usize>> {
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut found = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if !chars[i].1.is_ascii_digit()
+            || (i > 0 && (chars[i - 1].1.is_alphanumeric() || chars[i - 1].1 == '.'))
+        {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while chars.get(i).is_some_and(|(_, c)| c.is_ascii_digit()) {
+            i += 1;
+        }
+        let mut components = 1;
+        while chars.get(i).is_some_and(|(_, c)| *c == '.')
+            && chars.get(i + 1).is_some_and(|(_, c)| c.is_ascii_digit())
+        {
+            i += 1;
+            while chars.get(i).is_some_and(|(_, c)| c.is_ascii_digit()) {
+                i += 1;
+            }
+            components += 1;
+        }
+        if components > 1
+            && !chars
+                .get(i)
+                .is_some_and(|(_, c)| c.is_alphanumeric() || *c == '.')
+        {
+            let from = chars[start].0;
+            let to = chars.get(i).map_or(text.len(), |(offset, _)| *offset);
+            found.push(from..to);
+        }
+    }
+    found
 }
 
 /// Like [`mentions`], failing with `Unsupported` when the quote has no mention.
@@ -232,6 +276,22 @@ pub fn bind(
         let rivals: Vec<&Range<usize>> =
             competitors.iter().filter(|r| inside(r, &clause)).collect();
         for anchor in &anchors {
+            if binding.has_property {
+                let subject_distances: Vec<_> = in_clause(binding.subject)
+                    .iter()
+                    .map(|subject| distance(anchor, subject))
+                    .collect();
+                let closest = subject_distances.iter().min();
+                if closest.is_none_or(|closest| {
+                    subject_distances
+                        .iter()
+                        .filter(|distance| *distance == closest)
+                        .count()
+                        != 1
+                }) {
+                    continue;
+                }
+            }
             let nearest = rivals.iter().map(|r| distance(anchor, r)).min();
             let tied = rivals
                 .iter()

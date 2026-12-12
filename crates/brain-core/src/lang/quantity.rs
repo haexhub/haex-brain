@@ -16,6 +16,8 @@ pub struct Quantity {
     pub uncertainty: Option<f64>,
     /// The unit as written, when what follows the number is a unit of the table.
     pub unit_text: Option<String>,
+    /// An adjacent unit-like token that is not in the vocabulary.
+    pub unknown_unit_text: Option<String>,
     pub start: usize,
     pub end: usize,
 }
@@ -35,12 +37,13 @@ impl Vocabulary {
             }
             let mut end = token.end;
             let uncertainty = read_uncertainty(numbers, text, &mut end);
-            let unit_text = read_unit(self.units(), text, &mut end);
+            let (unit_text, unknown_unit_text) = read_unit(self.units(), text, &mut end);
             resume = end;
             found.push(Quantity {
                 value: token.value,
                 uncertainty,
                 unit_text,
+                unknown_unit_text,
                 start: token.start,
                 end,
             });
@@ -67,36 +70,62 @@ fn read_uncertainty(numbers: &NumberFormat, text: &str, end: &mut usize) -> Opti
     Some(token.value)
 }
 
-/// The whitespace-free run after the number, without trailing punctuation, when it is a unit.
-fn read_unit(units: &UnitTable, text: &str, end: &mut usize) -> Option<String> {
+/// The unit expression after the number, including spaced compounds and excluding prose.
+fn read_unit(units: &UnitTable, text: &str, end: &mut usize) -> (Option<String>, Option<String>) {
     let start = skip_spaces(text, *end);
-    let mut depth = 0i32;
-    let mut stop = text.len();
-    for (offset, c) in text[start..].char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            _ if c.is_whitespace() && depth <= 0 => {
-                stop = start + offset;
-                break;
-            }
-            _ => {}
+    let tail = &text[start..];
+    let stop = tail
+        .char_indices()
+        .find(|(_, c)| matches!(c, '.' | ',' | ';' | ':' | '!' | '?'))
+        .map_or(tail.len(), |(offset, _)| offset);
+    let expression = &tail[..stop];
+    let mut best: Option<(usize, &str)> = None;
+    for (offset, c) in expression.char_indices() {
+        if !c.is_whitespace() && offset != 0 {
+            continue;
+        }
+        let candidate = expression[..offset].trim_end();
+        let candidate = trim_unmatched_closers(candidate);
+        if !candidate.is_empty() && units.parse(candidate).is_some() {
+            best = Some((candidate.len(), candidate));
         }
     }
-    let mut candidate = &text[start..stop];
+    let candidate = trim_unmatched_closers(expression.trim_end());
+    if !candidate.is_empty() && units.parse(candidate).is_some() {
+        best = Some((candidate.len(), candidate));
+    }
+    if let Some((length, candidate)) = best {
+        *end = start + length;
+        return (Some(candidate.to_owned()), None);
+    }
+    let first = expression
+        .split_whitespace()
+        .next()
+        .map(trim_unmatched_closers)
+        .unwrap_or_default();
+    if first
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || matches!(c, '°' | '%' | 'µ' | 'μ'))
+    {
+        *end = start + first.len();
+        (None, Some(first.to_owned()))
+    } else {
+        (None, None)
+    }
+}
+
+fn trim_unmatched_closers(mut text: &str) -> &str {
     loop {
-        let trimmed = candidate.trim_end_matches(['.', ',', ';', ':', '!', '?']);
-        let unbalanced_close = trimmed.ends_with([')', ']'])
-            && trimmed.matches('(').count() < trimmed.matches(')').count();
-        if unbalanced_close {
-            candidate = &trimmed[..trimmed.len() - 1];
-        } else if trimmed.len() == candidate.len() {
-            break;
+        let trimmed = text.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+        let unmatched = trimmed.ends_with(')')
+            && trimmed.matches('(').count() < trimmed.matches(')').count()
+            || trimmed.ends_with(']')
+                && trimmed.matches('[').count() < trimmed.matches(']').count();
+        if unmatched {
+            text = &trimmed[..trimmed.len() - 1];
         } else {
-            candidate = trimmed;
+            return trimmed;
         }
     }
-    units.parse(candidate)?;
-    *end = start + candidate.len();
-    Some(candidate.to_owned())
 }
