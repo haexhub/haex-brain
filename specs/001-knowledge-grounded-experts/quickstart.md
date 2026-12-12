@@ -1,0 +1,51 @@
+# Quickstart: Validating the Plan Story by Story
+
+How to see each story work once the matching tasks are done. All commands use the CLI contract in [contracts/cli.md](contracts/cli.md); the same flows run through the chat tools in the vault. Nothing here is implementation; it is the order in which to prove the design.
+
+## Prerequisites
+
+- Rust toolchain; clone of this repository; a scratch directory for `--data`.
+- A model endpoint for the steps that call a model (any OpenAI-compatible local server), or recorded outputs from `evals/` for replay.
+- For network steps, one permitted source in the config file; otherwise knowledge enters only through supplied files.
+
+## Story 1: a claim carries its origin
+
+1. Add a small text file as a source and propose a structured claim with a quote from it.
+2. Expect: stage `integrated`, quote verified against the archived version, credibility shown with the source marked `unrated`.
+3. Alter the quote by one word and propose again. Expect: rejection with the reason "quote not found".
+4. Run `brain wiki show` on the claim. Expect: quote, source version fingerprint, retrieval time.
+5. Re-add the source with changed content. Expect: a second source version; the first stays.
+
+## Story 2: contradictions are found at intake
+
+1. Integrate "boiling point of water at 1 atm is 100 degrees Celsius" with a source.
+2. Propose a second claim with the same subject, property and scope but another value.
+3. Expect: a Disagreement linking both; `brain ask` shows both sides with their sources.
+4. Propose two opinions on one topic. Expect: a viewpoint overview, no decision requested.
+
+## Story 3: coordinated task
+
+1. Fill the three wikis from the fixtures in `evals/black-hole`.
+2. `brain run "build a black hole simulation in JavaScript"`.
+3. Expect: a runnable result; the report names JavaScript, physics and mathematics, the claims each used and the frames; a mixed-convention fixture (geometric against SI units) is reported before delivery.
+
+## Story 4: automatic checks
+
+1. After the run in Story 3, inspect the `Check` entries: code runs headlessly, reference values match within tolerance, conserved quantity holds.
+2. Break the reference value in the fixture. Expect: failed check, a bounded number of revision attempts, and an explicit report of any part without an automatic check.
+
+## Story 5: evaluation tasks and replay
+
+1. After any run, list evaluation tasks. Expect one per run, failures included.
+2. `brain eval replay` the same task with the recorded outputs. Expect an identical outcome.
+3. Replay against a different model identity. Expect a stored second result next to the first and a better/equal/worse comparison.
+4. `brain export training` on the passed runs. Expect JSON Lines with model identity and marked wiki-claim parts, and no failed runs.
+
+## Story 6: research
+
+1. Ask for a topic absent from all wikis with one source permitted.
+2. Expect: archived sources, proposals through the same intake, new claims in the right wiki, and a result that uses them. With no permitted source, expect a statement of the missing knowledge and no fetch.
+
+## Stories 7 and 8 (data model only in this milestone)
+
+Verify with unit tests that identifiers are stable under export and re-import of a fixture, that license status blocks excerpt export when unknown, and that history removal leaves a "removed" marker instead of a broken reference (two-replica test in the vault, research R5).
