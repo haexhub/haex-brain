@@ -43,7 +43,6 @@ description: "Task list for the knowledge-grounded multi-expert assistant"
 - [ ] T008 Add `scripts/check-structure.sh`: fails when `brain-core` depends on an I/O crate (`tokio`, `reqwest`, `rusqlite`, `gix`, `rquickjs`), when `brain-kb` depends on `brain-run` or on any model crate, when a hand-written source file exceeds 500 lines, or when an inline `#[cfg(test)] mod x { ... }` body appears in a production file
 - [ ] T009 Add `.github/workflows/ci.yml` running `cargo fmt --check`, `cargo clippy --all-targets -D warnings`, `cargo test --workspace` and `scripts/check-structure.sh`; add `rustfmt.toml` and `.gitignore` entry `target/`
 - [ ] T010 [P] Create `docs/integration.md` with the headings "Migrations", "Ports", "Chat tools", "Knowledge rights group", "Open items" so vault-side work is tracked from the start (content filled by the vault tasks below)
-- [ ] T011 [P] Update the Source Code tree in `specs/001-knowledge-grounded-experts/plan.md`: add `crates/brain-core/src/actor.rs` (the `Actor` type must live in core because `brain-store` records it and depends only on core), `crates/brain-core/src/ports.rs` and `crates/brain-core/src/error.rs`
 
 ---
 
@@ -53,17 +52,20 @@ description: "Task list for the knowledge-grounded multi-expert assistant"
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete.
 
-- [ ] T012 [P] Implement `crates/brain-core/src/ids.rs`: UUID ids; `origin_id` (equal to `id` for own content); source-version id derived from `source_id` plus archived-byte hash; blob id = sha256 of bytes; quote id derived from source-version id plus normalised span; helper that matches across wikis only by `archive_hash`, normalised locator and normalised span, "never these ids" (data-model, FR-082). Tests in `ids_tests.rs`
-- [ ] T013 [P] Implement `crates/brain-core/src/model_identity.rs`: `ModelIdentity` with `name`, `version`, `adapter_name`, `adapter_version`, `weights_fingerprint`, `settings_hash`; adapter fields empty until a later milestone (FR-083). Tests in `model_identity_tests.rs`
-- [ ] T014 [P] Implement `crates/brain-core/src/actor.rs`: `Actor` = `user`, `assistant` (with `model_identity_id`) or `agent` (named, with granted level `off`/`read`/`read_propose`); recorded on every proposal, access, intake decision and run (FR-091). Tests in `actor_tests.rs`
-- [ ] T015 [P] Implement `crates/brain-core/src/error.rs`: typed errors (`thiserror`) for validation, quote, intake and port failures; a failed port call never yields a partial claim
-- [ ] T016 Implement `crates/brain-core/src/ports.rs`: traits `FetchPort`, `BlobPort`, `PdfTextPort`, `ClockPort`, `PermitPort`, `ActorPort` with the operations of [contracts/host-ports.md](contracts/host-ports.md); `ModelPort` is NOT here (it belongs to `brain-run`). Add a fake of each in `crates/brain-core/src/ports_fakes.rs` for tests (fixed clock, in-memory blobs, scripted fetch)
-- [ ] T017 [P] Implement the language data loader `crates/brain-core/src/lang/mod.rs`: reads `data/vocab/{de,en}/*.toml` (number formats, units, terms with surface forms, negation, hedges) into typed rules; unknown language is a typed error, not a default. Tests in `lang/mod_tests.rs`
-- [ ] T018 [P] Create the first vocabulary data: `data/vocab/de/numbers.toml`, `data/vocab/en/numbers.toml`, `data/vocab/de/negation.toml`, `data/vocab/en/negation.toml`, `data/vocab/de/hedge.toml`, `data/vocab/en/hedge.toml`, `data/vocab/de/terms.toml`, `data/vocab/en/terms.toml`, `data/vocab/units.toml` (dimension vectors and conversion factors)
-- [ ] T019 Implement `crates/brain-store/src/migrate.rs`: applies the SQL files of `crates/brain-store/schema/` in order on a given `rusqlite::Connection`, records the applied version, refuses to run a file twice; works with a plain SQLite file (CLI) and is the file the vault's migration includes by `include_str!`. Tests in `migrate_tests.rs`
-- [ ] T020 [P] Add `crates/brain-store/schema/0000_base.sql`: `removed_content` (`id`, `kind`, `removed_at`, `reason`) and the device-local `_no_sync` conventions (`vault_device_uuid` column with foreign key to `known_devices` where hosted in the vault; plain column for the CLI)
-- [ ] T021 [P] Create test support `crates/brain-core/tests/fixtures/` with German and English source texts (a university-style publication, a reference-work page, a tabloid article, a text file, a small repository tree) and quote fixtures (exact, one word changed, whitespace/hyphenation differences, wrong language)
-- [ ] T022 Document the host port mapping in `docs/integration.md` under "Ports" (table from [contracts/host-ports.md](contracts/host-ports.md)); no code
+- [ ] T011 [P] Implement `crates/brain-core/src/ids.rs`: UUID ids; `origin_id` (equal to `id` for own content); source-version id derived from `source_id` plus archived-byte hash; blob id = sha256 of bytes; quote id derived from source-version id plus normalised span; helper that matches across wikis only by `archive_hash`, normalised locator and normalised span, "never these ids" (data-model, FR-082). Tests in `ids_tests.rs`
+- [ ] T012 [P] Implement `crates/brain-core/src/model_identity.rs`: `ModelIdentity` with `name`, `version`, `adapter_name`, `adapter_version`, `weights_fingerprint`, `settings_hash`; adapter fields empty until a later milestone (FR-083). Tests in `model_identity_tests.rs`
+- [ ] T013 [P] Implement `crates/brain-core/src/actor.rs`: `Actor` = `user`, `assistant` (with `model_identity_id`) or `agent` (named, with granted level `off`/`read`/`read_propose`); recorded on every proposal, access, intake decision and run (FR-091). Tests in `actor_tests.rs`
+- [ ] T014 [P] Implement `crates/brain-core/src/error.rs`: typed errors (`thiserror`) for validation, quote, intake and port failures; a failed port call never yields a partial claim
+- [ ] T015 Implement `crates/brain-core/src/ports.rs`: traits `FetchPort`, `BlobPort`, `PdfTextPort`, `ClockPort`, `PermitPort`, `ActorPort` with the operations of [contracts/host-ports.md](contracts/host-ports.md); `ModelPort` is NOT here (it belongs to `brain-run`). Add a fake of each in `crates/brain-core/src/ports_fakes.rs` for tests (fixed clock, in-memory blobs, scripted fetch)
+- [ ] T016 [P] Implement `crates/brain-core/src/settings.rs`: `Settings` with `permitted_sources` (default empty), `max_revision_attempts` (default 3), `archive_report_max_age_days` (default 30) and `freshness` overrides per claim type; pure type with defaults and validation. Tests in `settings_tests.rs`
+- [ ] T017 Implement `crates/brain-cli/src/config.rs`: loads `--config` (TOML) into `Settings` plus the model endpoint and data directory; an unknown key is an error. Tests in `config_tests.rs` (depends on T016)
+- [ ] T018 [P] Implement the language data loader `crates/brain-core/src/lang/mod.rs`: reads `data/vocab/{de,en}/*.toml` (number formats, units, terms with surface forms, negation, hedges) into typed rules; unknown language is a typed error, not a default. Tests in `lang/mod_tests.rs`
+- [ ] T019 [P] Create the first vocabulary data: `data/vocab/de/numbers.toml`, `data/vocab/en/numbers.toml`, `data/vocab/de/negation.toml`, `data/vocab/en/negation.toml`, `data/vocab/de/hedge.toml`, `data/vocab/en/hedge.toml`, `data/vocab/de/terms.toml`, `data/vocab/en/terms.toml`, `data/vocab/units.toml` (dimension vectors and conversion factors)
+- [ ] T020 Implement `crates/brain-store/src/migrate.rs`: applies the SQL files of `crates/brain-store/schema/` in order on a given `rusqlite::Connection`, records the applied version, refuses to run a file twice and refuses a new file whose number is lower than the highest applied one (numbers are final once merged); works with a plain SQLite file (CLI, which first applies the `known_devices` stub of the task after next)  and is the file the vault's migration includes by `include_str!`. Tests in `migrate_tests.rs`
+- [ ] T021 [P] Add `crates/brain-store/schema/0000_base.sql`: `removed_content` (`id`, `kind`, `removed_at`, `reason`) and the device-local `_no_sync` conventions (`vault_device_uuid` column with a foreign key to `known_devices`, identical in every host; the CLI host supplies a stub table, see the next task)
+- [ ] T022 Add `crates/brain-store/schema/cli_known_devices.sql`: a minimal `known_devices (vault_device_uuid TEXT PRIMARY KEY)` stub that only the CLI host applies before the migrations, so the shared SQL files carry the same foreign keys as in the vault; add a test in `migrate_tests.rs` that every schema file applies on a database that has only this stub
+- [ ] T023 [P] Create test support `crates/brain-core/tests/fixtures/` with German and English source texts (a university-style publication, a reference-work page, a tabloid article, a text file, a small repository tree) and quote fixtures (exact, one word changed, whitespace/hyphenation differences, wrong language)
+- [ ] T024 Document the host port mapping in `docs/integration.md` under "Ports" (table from [contracts/host-ports.md](contracts/host-ports.md)); no code
 
 **Checkpoint**: Foundation ready; user stories can begin.
 
@@ -77,47 +79,58 @@ description: "Task list for the knowledge-grounded multi-expert assistant"
 
 ### Tests for User Story 1 ⚠️ (write first, see them fail)
 
-- [ ] T023 [P] [US1] Quote verification tests in `crates/brain-core/src/quote/verify_tests.rs`: exact quote found with span; one word changed fails; whitespace, hyphenation, ligature and Unicode normalisation differences still match; quote must be in the source language; location refers to the archived text of that version (FR-037)
-- [ ] T024 [P] [US1] Type validation tests in `crates/brain-core/src/validate/mod_tests.rs` plus one `*_tests.rs` per validator: each subject, property, value, scope and qualifier must be supported by the quote, values linked to the right subject (FR-039); negation and hedges in German and English must not slip through as plain facts (FR-040: negation and hedging in the quote must be reflected in polarity and qualification, otherwise rejection or flag)
-- [ ] T025 [P] [US1] Intake state machine tests in `crates/brain-core/src/intake_tests.rs`: `proposed → checked → integrated` only through the checks; rejection always carries a reason; "A claim without at least one Quote linked to a SourceVersion cannot leave stage `proposed`" (FR-003, FR-005)
-- [ ] T026 [P] [US1] Credibility tests in `crates/brain-core/src/credibility_tests.rs`: rating follows published rules by publisher kind; unknown publisher starts `unrated` and is shown so; independent-source counting ignores sources that merely repeat one another; the explanation is reproducible (FR-008, FR-009, FR-010, FR-044)
-- [ ] T027 [P] [US1] Archiver tests in `crates/brain-sources/tests/archive_tests.rs`: text file, web page (scripted `FetchPort`), PDF (fixture through a fake `PdfTextPort`, original kept next to extracted text) and repository (exact revision identifier is the version) are archived; a changed re-fetch yields a new version and keeps the old one; fetching a source that is not permitted fails before any port call (FR-006, FR-007, FR-028, FR-051 to FR-053)
-- [ ] T028 [P] [US1] Store tests in `crates/brain-store/tests/wiki_repo_tests.rs` and `source_repo_tests.rs`: append-only revisions with `parent_revision_id`; only status columns change in place; "Identical bytes from different sources remain distinct source versions while sharing blob storage"
-- [ ] T029 [P] [US1] History removal tests in `crates/brain-store/tests/history_removal_tests.rs`: removed content leaves a `removed_content` row and references show "removed" instead of breaking; routine deletion does not exist (FR-061, SC-006)
-- [ ] T030 [P] [US1] Knowledge-base facade tests in `crates/brain-kb/tests/read_propose_tests.rs`: `where_from` returns quote, retrieval details and the archive location report state; a device without the archive shows the last confirmed holder only while the report is fresh (default 30 days) and otherwise "unknown", never a local "verified" mark unless recorded (FR-011, FR-093)
+- [ ] T025 [P] [US1] Quote verification tests in `crates/brain-core/src/quote/verify_tests.rs`: exact quote found with span; one word changed fails; whitespace, hyphenation, ligature and Unicode normalisation differences still match; quote must be in the source language; location refers to the archived text of that version (FR-037)
+- [ ] T026 [P] [US1] Type validation tests in `crates/brain-core/src/validate/mod_tests.rs` plus one `*_tests.rs` per validator: each subject, property, value, scope and qualifier must be supported by the quote, values linked to the right subject (FR-039); negation and hedges in German and English must not slip through as plain facts (FR-040: negation and hedging in the quote must be reflected in polarity and qualification, otherwise rejection or flag)
+- [ ] T027 [P] [US1] Intake state machine tests in `crates/brain-core/src/intake_tests.rs`: `proposed → checked → integrated` only through the checks; rejection always carries a reason; "A claim without at least one Quote linked to a SourceVersion cannot leave stage `proposed`" (FR-003, FR-005); a source whose origin is the assistant's own output is rejected and derived claims must carry `claim_derivation` (FR-047)
+- [ ] T028 [P] [US1] Credibility tests in `crates/brain-core/src/credibility_tests.rs`: rating follows published rules by publisher kind; unknown publisher starts `unrated` and is shown so; independent-source counting ignores sources that merely repeat one another; the explanation is reproducible (FR-008, FR-009, FR-010, FR-044)
+- [ ] T029 [P] [US1] Archiver tests in `crates/brain-sources/tests/archive_tests.rs`: text file, web page (scripted `FetchPort`), PDF (fixture through a fake `PdfTextPort`, original kept next to extracted text) and repository (exact revision identifier is the version) are archived; a changed re-fetch yields a new version and keeps the old one; fetching a source that is not permitted fails before any port call (FR-006, FR-007, FR-028, FR-051 to FR-053)
+- [ ] T030 [P] [US1] Store tests in `crates/brain-store/tests/wiki_repo_tests.rs` and `source_repo_tests.rs`: append-only revisions with `parent_revision_id`; only status columns change in place; "Identical bytes from different sources remain distinct source versions while sharing blob storage"
+- [ ] T031 [P] [US1] History removal tests in `crates/brain-store/tests/history_removal_tests.rs`: removed content leaves a `removed_content` row and references show "removed" instead of breaking; routine deletion does not exist (FR-061, SC-006)
+- [ ] T032 [P] [US1] Knowledge-base facade tests in `crates/brain-kb/tests/read_propose_tests.rs`: `where_from` returns quote, retrieval details and the archive location report state; a device without the archive shows the last confirmed holder only while the report is fresh (default 30 days) and otherwise "unknown", never a local "verified" mark unless recorded (FR-011, FR-093)
+- [ ] T033 [P] [US1] Maintenance and freshness tests in `crates/brain-core/src/maintenance_tests.rs`, `freshness_tests.rs` and `crates/brain-kb/tests/upkeep_tests.rs`: expired claims (validity per type from the freshness policy) are found; duplicates, unlinked pages and claims without support are found; upkeep runs without user action or schedule; every open item has a visible safe default state and the user is asked only for disagreements and rating overrides they initiate (FR-045, FR-048, FR-050)
+- [ ] T034 [P] [US1] Per-device removal tests in `crates/brain-store/tests/removal_apply_tests.rs`: a device that receives a `removed_content` row deletes its own local file, clears its `blob_location_no_sync` row and updates its archive location report; a device without the file only records the removal (FR-061)
+- [ ] T035 [P] [US1] Archive report tests in `crates/brain-store/tests/archive_report_tests.rs`: the report is refreshed at start and when a file is added or removed; it counts as fresh only while `checked_at` is younger than `Settings.archive_report_max_age_days`; a stale or missing report yields "unknown" (FR-093)
 
 ### Implementation for User Story 1
 
-- [ ] T031 [P] [US1] Implement claim types in `crates/brain-core/src/claim/types.rs` and `claim/class.rs`: `class` (`structured`, `free_text`), `type` (definition, formula, measured_value, event, software_behaviour, procedure, assessment, opinion), `kind` (`fact`, `position`), `status` (`proposed`, `integrated`, `disagreeing`, `retired`), `evidence_status` (`single_source`, `corroborated`, `contested`, `superseded`), `fact_release`, `frame_independent`, `recheck`; constraint "Kind `fact` requires `class = structured` or `fact_release = user_released` and never type `assessment` or `opinion` (FR-058)"; `claim/mod.rs` re-exports narrowly
-- [ ] T032 [P] [US1] Implement `crates/brain-core/src/lang/numbers.rs` and `lang/units.rs`: read numbers in German and English notation, units via the dimension-vector table from `data/vocab/units.toml`, conversion exact enough for tolerance checks
-- [ ] T033 [P] [US1] Implement `crates/brain-core/src/lang/terms.rs`, `lang/negation.rs` and `lang/hedge.rs`: controlled-vocabulary surface forms per language; negation and hedge detection per language from data, not hard-coded
-- [ ] T034 [P] [US1] Implement `crates/brain-core/src/quote/normalize.rs`: Unicode (NFKC), whitespace, hyphenation, ligatures; the normalised text keeps a mapping back to original offsets so a span can be reported in the archived text
-- [ ] T035 [US1] Implement `crates/brain-core/src/quote/verify.rs`: finds the normalised quote in the normalised extracted text of a source version, returns span or reason; sets verification only through code with `verified_at`, `verified_on_device` and `verifier_version` (depends on T034)
-- [ ] T036 [P] [US1] Implement `crates/brain-core/src/validate/mod.rs` (trait and dispatch by claim type) and `validate/definition.rs`, `validate/formula.rs`, `validate/measured.rs`, `validate/event.rs`, `validate/software.rs`, `validate/procedure.rs`, `validate/assessment.rs`, `validate/opinion.rs`, one file per type (T032, T033 first); an `assessment` or `opinion` yields a position with holder and date, never a fact (FR-054, FR-058, FR-060)
-- [ ] T037 [P] [US1] Implement `crates/brain-core/src/credibility.rs`: coarse level (`unrated`, `low`, `medium`, `high`) from published publisher-kind rules, independence counting through the `relies_on` chain, history of overrides, and an `explain()` that reproduces the result (FR-008 to FR-010, FR-044)
-- [ ] T038 [US1] Implement `crates/brain-core/src/intake.rs`: stages `proposed → checked → integrated | rejected`, checks run in the fixed order source → quote → type validation → duplicate (attach new source as additional support, FR-004) → frame reference "Every claim MUST reference at least one frame by link, or declare explicitly that it is frame-independent; a claim without either MUST be rejected at intake" (FR-068); a model is never called here (depends on T031 to T037)
-- [ ] T039 [P] [US1] Add `crates/brain-store/schema/0001_wiki.sql`: tables `expert`, `wiki`, `page`, `page_link`, `claim`, `claim_revision`, `structured_value`, `quote`, `claim_quote` (many-to-many), `rendering`, `claim_frame` (`basis` = `stated_by_source` or `inferred`), `claim_derivation`, `proposal` (with `actor`), exactly per [data-model.md](data-model.md); "Exactly one wiki" per expert; revisions immutable
-- [ ] T040 [P] [US1] Add `crates/brain-store/schema/0002_sources.sql`: `source`, `source_version` (`id` derived from `source_id` + archived-byte hash, `archive_hash`, `acquired_on_device`), `blob`, device-local `blob_location_no_sync`, synchronised `archive_location_report` (`sha256`, `vault_device_uuid`, `present`, `checked_at`), `credibility_rating` with history, `relies_on`, license status columns (`license_status`, `license_text_ref`)
-- [ ] T041 [US1] Implement `crates/brain-store/src/wiki_repo.rs` and `crates/brain-store/src/source_repo.rs`: read and write the tables above as append-only history, one transaction per intake decision (depends on T019, T039, T040)
-- [ ] T042 [P] [US1] Implement `crates/brain-store/src/fts.rs`: device-local FTS5 table `claim_fts_no_sync`, rebuildable from claims; structured lookup by subject and property for structured claims (research R10)
-- [ ] T043 [P] [US1] Implement `crates/brain-store/src/history_removal.rs`: permanent removal of history rows and local blob files plus a `removed_content` row; explicit owner action only; updates the archive location report (FR-061)
-- [ ] T044 [P] [US1] Implement `crates/brain-sources/src/permit.rs`: per-source permission check from the project's permitted list, empty by default; every fetch calls it first (FR-028)
-- [ ] T045 [P] [US1] Implement `crates/brain-sources/src/license.rs`: license status from what the source states (known license or `unknown`); never assumed or invented; attribution and share-alike obligations of known licenses recorded (FR-077)
-- [ ] T046 [US1] Implement `crates/brain-sources/src/archive.rs`: hashes bytes, stores through `BlobPort`, creates `SourceVersion` (new version on changed content, old ones kept), records retrieval details and acquiring device (depends on T016, T044, T045)
-- [ ] T047 [P] [US1] Implement `crates/brain-sources/src/web.rs` (page and local text file), `crates/brain-sources/src/git.rs` (exact revision as version, FR-053; pure Rust `gix`), `crates/brain-sources/src/pdf_port.rs` (calls `PdfTextPort`; fails clearly when no usable text exists, keeps original and extracted text, FR-052) and `crates/brain-sources/src/fetch.rs` (native `FetchPort` with `reqwest`, source access rules and rate limits, FR-074)
-- [ ] T048 [US1] Implement `crates/brain-kb/src/read.rs`: `ask`, `search`, `where_from` per [contracts/knowledge-access.md](contracts/knowledge-access.md), deterministic order from a pure `crates/brain-core/src/search_rank.rs` (relevance, credibility, freshness, tie-break by id); no model dependency (FR-088)
-- [ ] T049 [P] [US1] Implement `crates/brain-core/src/search_rank.rs` with tests in `search_rank_tests.rs`: identical inputs always give the identical order (FR-042)
-- [ ] T050 [US1] Implement `crates/brain-kb/src/propose.rs`: accepts structured or free-text drafts from any actor, runs the model-free intake checks, stores as free-text proposal when no structure is given (contract rule 3), attributes to the actor, never integrates directly for non-user actors (depends on T038, T041)
-- [ ] T051 [US1] Implement the CLI commands `brain wiki add-page|show`, `brain intake propose`, `brain sources add|verify`, `brain ask` in `crates/brain-cli/src/wiki.rs`, `intake.rs`, `sources.rs` per [contracts/cli.md](contracts/cli.md) with `--data`, `--config`, `--json` and the documented exit codes
-- [ ] T052 [US1] Add a CLI integration test in `crates/brain-cli/tests/story1_tests.rs` that runs the five steps of quickstart "Story 1" end to end against a temporary data directory
+- [ ] T036 [P] [US1] Implement claim types in `crates/brain-core/src/claim/types.rs` and `claim/class.rs`: `class` (`structured`, `free_text`), `type` (definition, formula, measured_value, event, software_behaviour, procedure, assessment, opinion), `kind` (`fact`, `position`), `status` (`proposed`, `integrated`, `disagreeing`, `retired`), `evidence_status` (`single_source`, `corroborated`, `contested`, `superseded`), `fact_release`, `frame_independent`, `recheck`; constraint "Kind `fact` requires `class = structured` or `fact_release = user_released` and never type `assessment` or `opinion` (FR-058)"; `claim/mod.rs` re-exports narrowly
+- [ ] T037 [P] [US1] Implement `crates/brain-core/src/lang/numbers.rs` and `lang/units.rs`: read numbers in German and English notation, units via the dimension-vector table from `data/vocab/units.toml`, conversion exact enough for tolerance checks
+- [ ] T038 [P] [US1] Implement `crates/brain-core/src/lang/terms.rs`, `lang/negation.rs` and `lang/hedge.rs`: controlled-vocabulary surface forms per language; negation and hedge detection per language from data, not hard-coded
+- [ ] T039 [P] [US1] Implement `crates/brain-core/src/quote/normalize.rs`: Unicode (NFKC), whitespace, hyphenation, ligatures; the normalised text keeps a mapping back to original offsets so a span can be reported in the archived text
+- [ ] T040 [US1] Implement `crates/brain-core/src/quote/verify.rs`: finds the normalised quote in the normalised extracted text of a source version, returns span or reason; sets verification only through code with `verified_at`, `verified_on_device` and `verifier_version` (depends on T039)
+- [ ] T041 [P] [US1] Implement `crates/brain-core/src/validate/mod.rs` (trait and dispatch by claim type) and `validate/definition.rs`, `validate/formula.rs`, `validate/measured.rs`, `validate/event.rs`, `validate/software.rs`, `validate/procedure.rs`, `validate/assessment.rs`, `validate/opinion.rs`, one file per type (T037, T038 first); an `assessment` or `opinion` yields a position with holder and date, never a fact (FR-054, FR-058, FR-060)
+- [ ] T042 [P] [US1] Implement `crates/brain-core/src/credibility.rs`: coarse level (`unrated`, `low`, `medium`, `high`) from published publisher-kind rules, independence counting through the `relies_on` chain, history of overrides, and an `explain()` that reproduces the result (FR-008 to FR-010, FR-044)
+- [ ] T043 [P] [US1] Create `data/freshness/policy.toml` and `crates/brain-core/src/freshness.rs`: validity period per claim type (none for definitions and mathematical statements; defaults chosen and recorded for measured values, events, software behaviour, procedures, assessments, opinions), overridable through `Settings.freshness` (FR-045; depends on T016)
+- [ ] T044 [US1] Implement `crates/brain-core/src/intake.rs`: stages `proposed → checked → integrated | rejected`, checks run in the fixed order source → quote → type validation → duplicate (attach new source as additional support, FR-004) → frame reference "Every claim MUST reference at least one frame by link, or declare explicitly that it is frame-independent; a claim without either MUST be rejected at intake" (FR-068); a model is never called here; rejects a source whose origin is the assistant's own output and requires `claim_derivation` for derived claims (FR-047) (depends on T036 to T042)
+- [ ] T045 [US1] Implement `crates/brain-core/src/maintenance.rs`: pure upkeep decisions (expired, duplicate, unlinked page, claim without support) that set `recheck` or a visible state, each with a safe default (FR-048, FR-050; depends on T043)
+- [ ] T046 [P] [US1] Add `crates/brain-store/schema/0001_wiki.sql`: tables `expert`, `wiki`, `page`, `page_link`, `claim`, `claim_revision`, `structured_value`, `quote`, `claim_quote` (many-to-many), `rendering`, `claim_frame` (`basis` = `stated_by_source` or `inferred`), `claim_derivation`, `proposal` (with `actor`), exactly per [data-model.md](data-model.md); "Exactly one wiki" per expert; revisions immutable
+- [ ] T047 [P] [US1] Add `crates/brain-store/schema/0002_sources.sql`: `source`, `source_version` (`id` derived from `source_id` + archived-byte hash, `archive_hash`, `acquired_on_device`), `blob`, device-local `blob_location_no_sync`, synchronised `archive_location_report` (`sha256`, `vault_device_uuid`, `present`, `checked_at`), `credibility_rating` with history, `relies_on`, license status columns (`license_status`, `license_text_ref`)
+- [ ] T048 [US1] Implement `crates/brain-store/src/wiki_repo.rs` and `crates/brain-store/src/source_repo.rs`: read and write the tables above as append-only history, one transaction per intake decision (depends on T020, T046, T047)
+- [ ] T049 [P] [US1] Implement `crates/brain-store/src/fts.rs`: device-local FTS5 table `claim_fts_no_sync`, rebuildable from claims; structured lookup by subject and property for structured claims (research R10)
+- [ ] T050 [P] [US1] Implement `crates/brain-store/src/history_removal.rs`: permanent removal of history rows and local blob files plus a `removed_content` row; explicit owner action only; updates the archive location report (FR-061)
+- [ ] T051 [US1] Implement `apply_pending_removals` in `crates/brain-store/src/history_removal.rs`: for each `removed_content` row, delete the local file and `blob_location_no_sync` entry and update the archive location report (FR-061)
+- [ ] T052 [US1] Implement `crates/brain-store/src/archive_report.rs`: refresh this device's `archive_location_report` from `blob_location_no_sync` at host start and on file add or remove; freshness judged against `Settings.archive_report_max_age_days` (FR-093; depends on T016)
+- [ ] T053 [P] [US1] Implement `crates/brain-sources/src/permit.rs`: per-source permission check from `Settings.permitted_sources` (empty by default); every fetch calls it first (FR-028)
+- [ ] T054 [P] [US1] Implement `crates/brain-sources/src/license.rs`: license status from what the source states (known license or `unknown`); never assumed or invented; attribution and share-alike obligations of known licenses recorded (FR-077)
+- [ ] T055 [US1] Implement `crates/brain-sources/src/archive.rs`: hashes bytes, stores through `BlobPort`, creates `SourceVersion` (new version on changed content, old ones kept), records retrieval details and acquiring device (depends on T015, T053, T054)
+- [ ] T056 [P] [US1] Implement `crates/brain-sources/src/web.rs` (page and local text file), `crates/brain-sources/src/git.rs` (exact revision as version, FR-053; pure Rust `gix`), `crates/brain-sources/src/pdf_port.rs` (calls `PdfTextPort`; fails clearly when no usable text exists, keeps original and extracted text, FR-052) and `crates/brain-sources/src/fetch.rs` (native `FetchPort` with `reqwest`, source access rules and rate limits, FR-074)
+- [ ] T057 [US1] Implement the shared license rule in `crates/brain-core/src/package/license.rs` with tests: a claim's "may share excerpt" is false only when a known license forbids it; items with unknown license are counted for the export summary; attribution and share-alike obligations are carried (FR-076, FR-077, SC-030; depends on T047 and T054)
+- [ ] T058 [US1] Implement `crates/brain-kb/src/read.rs`: `ask`, `search`, `where_from` per [contracts/knowledge-access.md](contracts/knowledge-access.md), deterministic order from a pure `crates/brain-core/src/search_rank.rs` (relevance, credibility, freshness, tie-break by id); no model dependency (FR-088); every result that touches an open disagreement carries it with its sources (FR-025)
+- [ ] T059 [P] [US1] Implement `crates/brain-core/src/search_rank.rs` with tests in `search_rank_tests.rs`: identical inputs always give the identical order (FR-042)
+- [ ] T060 [US1] Implement `crates/brain-kb/src/propose.rs`: accepts structured or free-text drafts from any actor, runs the model-free intake checks, stores as free-text proposal when no structure is given (contract rule 3), attributes to the actor, never integrates directly for non-user actors (depends on T044, T048)
+- [ ] T061 [US1] Implement `crates/brain-kb/src/upkeep.rs`: runs the maintenance decisions after intake and at host start, with no schedule and no user prompt, and writes the resulting states through `brain-store` (FR-048; depends on T045)
+- [ ] T062 [US1] Implement the CLI commands `brain wiki add-page|show`, `brain wiki search`, `brain intake propose`, `brain sources add|verify`, `brain ask`, `brain history remove` (explicit confirmation, FR-061) in `crates/brain-cli/src/wiki.rs`, `intake.rs`, `sources.rs`, `history.rs` per [contracts/cli.md](contracts/cli.md); at start the CLI applies pending removals and refreshes the archive location report with `--data`, `--config`, `--json` and the documented exit codes
+- [ ] T063 [US1] Add a CLI integration test in `crates/brain-cli/tests/story1_tests.rs` that runs the five steps of quickstart "Story 1" end to end against a temporary data directory
 
 ### Vault side of User Story 1 (separate pull requests in haex-vault)
 
-- [ ] T053 [US1] **Extended**: in `haex-vault/src-tauri/src/files/extract/pdf.rs` return an extractor version string next to the text and update its callers (`haex-vault/src-tauri/src/chat/attachments.rs` and any other caller) in the same change; add a test that the version is stable
-- [ ] T054 [P] [US1] **Extended**: add the subfolder `brain/` to the vault folder layout, built only through `instances::vault_paths::VaultPaths` in `haex-vault/src-tauri/src/instances/vault_paths.rs`, with a test that nothing else builds the path
-- [ ] T055 [US1] Create `haex-vault/src-tauri/src/brain/mod.rs` and `haex-vault/src-tauri/src/brain/migration.rs`: the vault migration includes the SQL of `brain-store` by `include_str!`; wiki tables are CRDT-tracked, `_no_sync` tables follow ADR-0018; add a test that FTS5 is available in the vault build (resolves open item 3 of research)
-- [ ] T056 [P] [US1] Implement the port adapters in `haex-vault/src-tauri/src/brain/ports.rs`: `BlobPort` over `brain/` through `VaultPaths` with presence in `blob_location_no_sync`, `PdfTextPort` over the extended extractor, `FetchPort` over the vault's networking, `ClockPort`, `PermitPort` from the project setting
-- [ ] T057 [US1] Register the read and propose tools (`brain_ask`, `brain_search`, `brain_where_from`, `brain_propose`, `brain_proposals`, `brain_rate_source`) in `haex-vault/src-tauri/src/brain/tools.rs` through the chat tool offer; `brain_rate_source` goes through the vault's approval path (contract rule 2 of [contracts/chat-tools.md](contracts/chat-tools.md)); update `docs/integration.md`
+- [ ] T064 [US1] **Extended**: in `haex-vault/src-tauri/src/files/extract/pdf.rs` return an extractor version string next to the text and update its callers (`haex-vault/src-tauri/src/chat/attachments.rs` and any other caller) in the same change; add a test that the version is stable
+- [ ] T065 [P] [US1] **Extended**: add the subfolder `brain/` to the vault folder layout, built only through `instances::vault_paths::VaultPaths` in `haex-vault/src-tauri/src/instances/vault_paths.rs`, with a test that nothing else builds the path
+- [ ] T066 [US1] Create `haex-vault/src-tauri/src/brain/mod.rs` and `haex-vault/src-tauri/src/brain/migration.rs`: the vault migration includes the SQL of `brain-store` by `include_str!`; wiki tables are CRDT-tracked, `_no_sync` tables follow ADR-0018; add a test that FTS5 is available in the vault build (resolves open item 3 of research)
+- [ ] T067 [P] [US1] Implement the port adapters in `haex-vault/src-tauri/src/brain/ports.rs`: `BlobPort` over `brain/` through `VaultPaths` with presence in `blob_location_no_sync`, `PdfTextPort` over the extended extractor, `FetchPort` over the vault's networking, `ClockPort`, `PermitPort` from the project setting
+- [ ] T068 [US1] Register the read and propose tools (`brain_ask`, `brain_search`, `brain_where_from`, `brain_propose`, `brain_proposals`, `brain_rate_source`) in `haex-vault/src-tauri/src/brain/tools.rs` through the chat tool offer; `brain_rate_source` goes through the vault's approval path (contract rule 2 of [contracts/chat-tools.md](contracts/chat-tools.md)); update `docs/integration.md`
+- [ ] T069 [US1] Create `haex-vault/src-tauri/src/brain/settings.rs`: stores the `Settings` of `brain-core` as vault preferences (permitted sources, revision attempts, archive report age, freshness overrides) and shows them in the vault's settings; test that defaults match `brain-core`
+- [ ] T070 [US1] Create `haex-vault/src-tauri/src/brain/startup.rs`: when the vault opens, apply pending removals, refresh the archive location report and run upkeep; test with a vault that has a pending `removed_content` row
 
 **Checkpoint**: User Story 1 works from the CLI and from the vault chat; MVP.
 
@@ -131,23 +144,27 @@ description: "Task list for the knowledge-grounded multi-expert assistant"
 
 ### Tests for User Story 2 ⚠️
 
-- [ ] T058 [P] [US2] Structured conflict tests in `crates/brain-core/src/conflict/structured_tests.rs`: "Two integrated factual claims with the same subject, property and scope but different values under the same frame must yield a Disagreement"; same values in different frames or periods do not
-- [ ] T059 [P] [US2] Candidate tests in `crates/brain-core/src/conflict/candidates_tests.rs`: a model-suggested conflict is only a candidate and is confirmed or marked "possible" by code; opinions never produce a decision request (FR-054, FR-055)
-- [ ] T060 [P] [US2] Model recording tests in `crates/brain-run/src/recording_tests.rs`: every output stored with identity, settings and input fingerprint; replay serves stored outputs and a live call in replay mode is an error (FR-043, FR-083)
-- [ ] T061 [P] [US2] Search tests in `crates/brain-core/src/search_rank_tests.rs` (extend): a result set always contains the other side of a disagreement; viewpoint overviews group positions unranked with holder and date (FR-055, FR-057, FR-060)
+- [ ] T071 [P] [US2] Structured conflict tests in `crates/brain-core/src/conflict/structured_tests.rs`: "Two integrated factual claims with the same subject, property and scope but different values under the same frame must yield a Disagreement"; same values in different frames or periods do not
+- [ ] T072 [P] [US2] Candidate tests in `crates/brain-core/src/conflict/candidates_tests.rs`: a model-suggested conflict is only a candidate and is confirmed or marked "possible" by code; opinions never produce a decision request (FR-054, FR-055)
+- [ ] T073 [P] [US2] Model recording tests in `crates/brain-run/src/recording_tests.rs`: every output stored with identity, settings and input fingerprint; replay serves stored outputs and a live call in replay mode is an error (FR-043, FR-083)
+- [ ] T074 [P] [US2] Search tests in `crates/brain-core/src/search_rank_tests.rs` (extend): a result set always contains the other side of a disagreement; viewpoint overviews group positions unranked with holder and date (FR-055, FR-057, FR-060)
+- [ ] T075 [P] [US2] Untrusted-content tests in `crates/brain-run/src/untrusted_tests.rs`: source text containing instructions, role markers, tool-call syntax or invisible characters reaches a model only inside a fixed data frame and cannot change the plan, the tool calls or the proposed claim fields beyond the quoted text; no model output triggers a tool outside the fixed set (FR-029)
+- [ ] T076 [P] [US2] Disagreement lifecycle tests in `crates/brain-core/src/conflict/lifecycle_tests.rs`: resolve by trusting one claim, holding both open or recording the user's own position, each stored with date and reason without altering the original claims (FR-017); an open disagreement is re-surfaced by every answer, run or listing that touches it (FR-016); claims that differ only by scope, time or definition are proposed as scoped claims and the user can overrule (FR-018); a free-text claim that may contradict a structured fact raises a possible disagreement when the check is unsure (FR-019); facts inside opinion-heavy topics are still checked (FR-056)
 
 ### Implementation for User Story 2
 
-- [ ] T062 [P] [US2] Implement `crates/brain-core/src/conflict/mod.rs`, `conflict/structured.rs` (rule-based detection over subject, property, scope, frame, validity) and `conflict/detect.rs` (orchestrates structured plus candidates, writes the false-alarm accounting)
-- [ ] T063 [P] [US2] Implement `crates/brain-core/src/conflict/candidates.rs`: type for model-suggested conflicts with confirm/downgrade by deterministic checks
-- [ ] T064 [US2] Extend `crates/brain-core/src/intake.rs` with the contradiction stage after duplicate check; status `disagreeing` is reversible when resolved or dismissed; evidence status of facts recomputed by code, never by a model (FR-059)
-- [ ] T065 [P] [US2] Add `crates/brain-store/schema/0004_disagreements.sql`: `disagreement`, `user_position`, `viewpoint_overview`; "`status` (`open`, `decided`, `dismissed_as_false_alarm`)"; positions record holder and date
-- [ ] T066 [US2] Implement disagreement and position storage in `crates/brain-store/src/wiki_repo.rs` (or a new `crates/brain-store/src/disagreement_repo.rs` if the file would pass 500 lines) and `crates/brain-kb/src/read.rs` `disagreements` and `viewpoints` operations
-- [ ] T067 [P] [US2] Define `ModelPort` and request/response types in `crates/brain-run/src/ports.rs` (not in core; `brain-kb` must not see it) and implement `crates/brain-run/src/recording.rs`: recording wrapper and replay mode
-- [ ] T068 [US2] Implement `crates/brain-run/src/intake_runner.rs`: optional model helpers (read free text into structure, rendering, conflict candidates) whose outputs go through `brain_kb::propose` and the same deterministic checks; its proposals carry the assistant `Actor` with `ModelIdentity`
-- [ ] T069 [P] [US2] CLI: `brain intake replay` in `crates/brain-cli/src/intake.rs`; implement an OpenAI-compatible `ModelPort` in `crates/brain-cli/src/model.rs` and a scripted fake in `crates/brain-run/src/ports_fakes.rs`
-- [ ] T070 [US2] CLI integration test `crates/brain-cli/tests/story2_tests.rs` for quickstart "Story 2" (disagreement, opinions, replay with recorded outputs)
-- [ ] T071 [US2] Vault: add `brain_disagreements`, `brain_viewpoints` and `brain_decide` tools in `haex-vault/src-tauri/src/brain/tools.rs` (`brain_decide` only through the vault's approval path) and the `ModelPort` adapter over `llm` and `model_jobs` in `haex-vault/src-tauri/src/brain/model_port.rs` that reports the loaded model's identity
+- [ ] T077 [P] [US2] Implement `crates/brain-core/src/conflict/mod.rs`, `conflict/structured.rs` (rule-based detection over subject, property, scope, frame, validity) and `conflict/detect.rs` (orchestrates structured plus candidates, writes the false-alarm accounting)
+- [ ] T078 [P] [US2] Implement `crates/brain-core/src/conflict/candidates.rs`: type for model-suggested conflicts with confirm/downgrade by deterministic checks
+- [ ] T079 [US2] Implement `crates/brain-core/src/conflict/lifecycle.rs`: resolution options, re-surfacing while open, scoped-claim proposal with user overrule (FR-016 to FR-019, FR-056)
+- [ ] T080 [US2] Extend `crates/brain-core/src/intake.rs` with the contradiction stage after duplicate check; status `disagreeing` is reversible when resolved or dismissed; evidence status of facts recomputed by code, never by a model (FR-059)
+- [ ] T081 [P] [US2] Add `crates/brain-store/schema/0003_disagreements.sql`: `disagreement`, `user_position`, `viewpoint_overview`; "`status` (`open`, `decided`, `dismissed_as_false_alarm`)"; positions record holder and date
+- [ ] T082 [US2] Implement disagreement and position storage in `crates/brain-store/src/wiki_repo.rs` (or a new `crates/brain-store/src/disagreement_repo.rs` if the file would pass 500 lines) and `crates/brain-kb/src/read.rs` `disagreements` and `viewpoints` operations
+- [ ] T083 [P] [US2] Define `ModelPort` and request/response types in `crates/brain-run/src/ports.rs` (not in core; `brain-kb` must not see it) and implement `crates/brain-run/src/recording.rs`: recording wrapper and replay mode
+- [ ] T084 [US2] Implement `crates/brain-run/src/untrusted.rs`: frames external text as quoted data with a fixed note, removes role markers and invisible characters, and is the only way source text reaches a model; used by `intake_runner.rs`, `research.rs` and `solve.rs` (FR-029)
+- [ ] T085 [US2] Implement `crates/brain-run/src/intake_runner.rs`: optional model helpers (read free text into structure, rendering, conflict candidates) whose outputs go through `brain_kb::propose` and the same deterministic checks; its proposals carry the assistant `Actor` with `ModelIdentity`
+- [ ] T086 [P] [US2] CLI: `brain intake replay` in `crates/brain-cli/src/intake.rs`; implement an OpenAI-compatible `ModelPort` in `crates/brain-cli/src/model.rs` and a scripted fake in `crates/brain-run/src/ports_fakes.rs`
+- [ ] T087 [US2] CLI integration test `crates/brain-cli/tests/story2_tests.rs` for quickstart "Story 2" (disagreement, opinions, replay with recorded outputs)
+- [ ] T088 [US2] Vault: add `brain_disagreements`, `brain_viewpoints` and `brain_decide` tools in `haex-vault/src-tauri/src/brain/tools.rs` (`brain_decide` only through the vault's approval path) and the `ModelPort` adapter over `llm` and `model_jobs` in `haex-vault/src-tauri/src/brain/model_port.rs` that reports the loaded model's identity
 
 **Checkpoint**: Stories 1 and 2 work; the knowledge base runs and is queryable without any model (FR-088).
 
@@ -161,25 +178,28 @@ description: "Task list for the knowledge-grounded multi-expert assistant"
 
 ### Tests for User Story 3 ⚠️
 
-- [ ] T072 [P] [US3] Frame tests in `crates/brain-core/src/frame_tests.rs`: a definition is a frame of kind "definitions" with holder, adoption date and validity; a newer definition supersedes with history kept (FR-062, FR-067); classification under a named definition is computed by code and recomputed when the definition changes (FR-065); an unqualified classification question is answered under the currently authoritative definition, naming it (FR-066); same classification under different frames is not marked a disagreement unless frames are not confirmed different (FR-064, FR-070)
-- [ ] T073 [P] [US3] Dependency tests in `crates/brain-core/src/frame_tests.rs` (separate cases): "when a referenced frame or claim changes, is superseded or is retired, every dependent claim" gets `recheck = true`; navigable both ways (FR-069)
-- [ ] T074 [P] [US3] Combine tests in `crates/brain-run/src/combine_tests.rs`: frames of contributions compared on `convention_tags` (units system, sign convention, coordinate system, model); geometric against SI units and opposite metric signs are detected before delivery; the report names the frames used (FR-071, SC-026)
-- [ ] T075 [P] [US3] Route and split tests in `crates/brain-run/src/route_tests.rs` and `split_tests.rs` with the scripted fake model: single-field task engages only the fitting expert; knowledge missing in all wikis yields a statement of the gap, not an unfounded answer (FR-021, FR-022)
-- [ ] T076 [P] [US3] Report tests in `crates/brain-run/src/report_tests.rs`: for every part the expert responsible and the claims relied upon (FR-026); expired claims revalidated or flagged (FR-049)
+- [ ] T089 [P] [US3] Frame tests in `crates/brain-core/src/frame_tests.rs`: a definition is a frame of kind "definitions" with holder, adoption date and validity; a newer definition supersedes with history kept (FR-062, FR-067); classification under a named definition is computed by code and recomputed when the definition changes (FR-065); an unqualified classification question is answered under the currently authoritative definition, naming it (FR-066); same classification under different frames is not marked a disagreement unless frames are not confirmed different (FR-064, FR-070); a classifying claim without a named definition is marked ambiguous and never counts as a fact (FR-063)
+- [ ] T090 [P] [US3] Dependency tests in `crates/brain-core/src/frame_tests.rs` (separate cases): "when a referenced frame or claim changes, is superseded or is retired, every dependent claim" gets `recheck = true`; navigable both ways (FR-069)
+- [ ] T091 [P] [US3] Combine tests in `crates/brain-run/src/combine_tests.rs`: frames of contributions compared on `convention_tags` (units system, sign convention, coordinate system, model); geometric against SI units and opposite metric signs are detected before delivery; the report names the frames used (FR-071, SC-026)
+- [ ] T092 [P] [US3] Route and split tests in `crates/brain-run/src/route_tests.rs` and `split_tests.rs` with the scripted fake model: single-field task engages only the fitting expert; knowledge missing in all wikis yields a statement of the gap, not an unfounded answer (FR-021, FR-022)
+- [ ] T093 [P] [US3] Report tests in `crates/brain-run/src/report_tests.rs`: for every part the expert responsible and the claims relied upon (FR-026); expired claims revalidated or flagged (FR-049)
+- [ ] T094 [P] [US3] Answer tests in `crates/brain-run/src/answer_tests.rs`: when retrieved knowledge and the model's recollection disagree, the answer follows the retrieved claim and cites it (FR-023); a statement without retrieved support is stated as unsupported (FR-024); an answer touching an open disagreement states it with its sources (FR-025)
 
 ### Implementation for User Story 3
 
-- [ ] T077 [P] [US3] Implement `crates/brain-core/src/frame.rs`: frames as pages of kind `frame` with `holder`, `adopted_at`, `valid_from`, `valid_to`, `parent_frame_id`, `convention_tags`; definitions; `ClaimDependency` with automatic `recheck`; classification computation
-- [ ] T078 [US3] Extend `crates/brain-core/src/conflict/structured.rs` so frame-scoped claims are kept apart only when frames are confirmed and differ in a checkable respect (FR-070)
-- [ ] T079 [P] [US3] Add `crates/brain-store/schema/0005_frames.sql` (`frame`, `definition`, `claim_dependency`) and `crates/brain-store/schema/0003_runs.sql` (`task`, `run`, `run_step`, `check`, `evaluation_task`, `model_record`, `model_identity`), exactly per [data-model.md](data-model.md); `run.wiki_state_ref` identifies the wiki revision set seen
-- [ ] T080 [P] [US3] Implement `crates/brain-store/src/run_repo.rs`: tasks, runs, steps, checks, model records, evaluation tasks
-- [ ] T081 [US3] Implement `crates/brain-run/src/route.rs` (select experts per part from domain descriptions and wiki content; engaged experts recorded) and `crates/brain-run/src/split.rs` (task into parts, model proposes, code validates the plan shape)
-- [ ] T082 [US3] Implement `crates/brain-run/src/combine.rs`: assemble contributions, compare frames, block delivery on unresolved convention mismatch, collect frames for the report
-- [ ] T083 [P] [US3] Implement `crates/brain-run/src/report.rs`: run report with experts, claims, frames, open disagreements and unverified parts
-- [ ] T084 [US3] Implement the single entry point `crates/brain-run/src/solve.rs` (`brain_solve`): retrieve through `brain-kb` only, produce with the model, record every output (T067), store `Run`, `RunStep` and an evaluation task for every run
-- [ ] T085 [P] [US3] Seed the three experts and fixtures: `evals/black-hole/task.md`, `evals/black-hole/reference.toml` (reference values and tolerances), `evals/black-hole/wikis/` (small claim sets for JavaScript, physics and mathematics with archived source texts under `evals/black-hole/sources/` that are free to ship in this repository, plus a mixed-convention fixture, geometric against SI units and opposite metric signs, in `evals/black-hole/mixed-conventions/`)
-- [ ] T086 [US3] CLI `brain run` in `crates/brain-cli/src/run.rs` and integration test `crates/brain-cli/tests/story3_tests.rs` for quickstart "Story 3" using recorded model outputs so it needs no live model
-- [ ] T087 [US3] Vault: tool `brain_solve` in `haex-vault/src-tauri/src/brain/tools.rs` as a step the existing orchestrator (ADR-0021) may call; no second orchestrator, no per-expert profile; document in `docs/integration.md`
+- [ ] T095 [P] [US3] Implement `crates/brain-core/src/frame.rs`: frames as pages of kind `frame` with `holder`, `adopted_at`, `valid_from`, `valid_to`, `parent_frame_id`, `convention_tags`; definitions; `ClaimDependency` with automatic `recheck`; classification computation; a classifying claim without a named definition is marked ambiguous (FR-063)
+- [ ] T096 [US3] Extend `crates/brain-core/src/conflict/structured.rs` so frame-scoped claims are kept apart only when frames are confirmed and differ in a checkable respect (FR-070)
+- [ ] T097 [P] [US3] Add `crates/brain-store/schema/0004_frames.sql` (`frame`, `definition`, `claim_dependency`) and `crates/brain-store/schema/0005_runs.sql` (`task`, `run`, `run_step`, `check`, `evaluation_task`, `model_record`, `model_identity`), exactly per [data-model.md](data-model.md); `run.wiki_state_ref` identifies the wiki revision set seen
+- [ ] T098 [P] [US3] Implement `crates/brain-store/src/run_repo.rs`: tasks, runs, steps, checks, model records, evaluation tasks
+- [ ] T099 [US3] Implement `crates/brain-run/src/route.rs` (select experts per part from domain descriptions and wiki content; engaged experts recorded) and `crates/brain-run/src/split.rs` (task into parts, model proposes, code validates the plan shape)
+- [ ] T100 [US3] Implement `crates/brain-run/src/combine.rs`: assemble contributions, compare frames, block delivery on unresolved convention mismatch, collect frames for the report
+- [ ] T101 [P] [US3] Implement `crates/brain-run/src/report.rs`: run report with experts, claims, frames, open disagreements and unverified parts
+- [ ] T102 [US3] Implement `crates/brain-run/src/answer.rs`: assembles answer parts from `brain-kb` results with grounding annotations (cited claim, unsupported, disagreement) so the final wording cannot drop them (FR-023 to FR-025)
+- [ ] T103 [US3] Implement the single entry point `crates/brain-run/src/solve.rs` (`brain_solve`): retrieve through `brain-kb` only, produce with the model, record every output (T083), store `Run`, `RunStep` and an evaluation task for every run
+- [ ] T104 [US3] Add the freshness check at use in `crates/brain-run/src/solve.rs` and `crates/brain-kb/src/read.rs`: an expired claim is revalidated through `brain-sources` when its source is permitted, otherwise delivered with a visible warning (FR-049; completes the test in T093)
+- [ ] T105 [P] [US3] Seed the three experts and fixtures: `evals/black-hole/task.md`, `evals/black-hole/reference.toml` (reference values and tolerances), `evals/black-hole/wikis/` (small claim sets for JavaScript, physics and mathematics with archived source texts under `evals/black-hole/sources/` that are free to ship in this repository, plus a mixed-convention fixture, geometric against SI units and opposite metric signs, in `evals/black-hole/mixed-conventions/`)
+- [ ] T106 [US3] CLI `brain run` in `crates/brain-cli/src/run.rs` and integration test `crates/brain-cli/tests/story3_tests.rs` for quickstart "Story 3" using recorded model outputs so it needs no live model
+- [ ] T107 [US3] Vault: tool `brain_solve` in `haex-vault/src-tauri/src/brain/tools.rs` as a step the existing orchestrator (ADR-0021) may call; no second orchestrator, no per-expert profile; document in `docs/integration.md`
 
 **Checkpoint**: Stories 1 to 3 work; the black hole task runs end to end.
 
@@ -191,11 +211,11 @@ description: "Task list for the knowledge-grounded multi-expert assistant"
 
 **Independent Test**: [quickstart.md](quickstart.md) "Story 4".
 
-- [ ] T088 [P] [US4] Tests in `crates/brain-run/src/verify/runner_tests.rs`, `js_sandbox_tests.rs`, `numeric_tests.rs`, `units_check_tests.rs`: instruction budget, memory and time limits hold; no host access from sandboxed code; reference values compared within tolerance; broken reference gives a failed check
-- [ ] T089 [P] [US4] Implement `crates/brain-run/src/verify/js_sandbox.rs` with `rquickjs` (headless QuickJS, no host access, limits) as in research R8; if the spike shows blocking gaps, keep the same runner interface and add a Node-based runner behind it
-- [ ] T090 [P] [US4] Implement `crates/brain-run/src/verify/numeric.rs` and `verify/units_check.rs` (tolerances and invariants from the task's reference file, dimensional analysis from `data/vocab/units.toml`)
-- [ ] T091 [US4] Implement `crates/brain-run/src/verify/runner.rs` and `verify/mod.rs`: check kinds `code_runs`, `tests`, `numeric`, `units`, `invariant`; outcome `not_checkable` written when no check exists; revision attempts bounded by the project setting with a small default (spec assumption) (depends on T089, T090)
-- [ ] T092 [US4] Wire verification into `crates/brain-run/src/solve.rs` and the report; add the black hole checks in `evals/black-hole/checks.toml`; integration test `crates/brain-cli/tests/story4_tests.rs`
+- [ ] T108 [P] [US4] Tests in `crates/brain-run/src/verify/runner_tests.rs`, `js_sandbox_tests.rs`, `numeric_tests.rs`, `units_check_tests.rs`: instruction budget, memory and time limits hold; no host access from sandboxed code; reference values compared within tolerance; broken reference gives a failed check
+- [ ] T109 [P] [US4] Implement `crates/brain-run/src/verify/js_sandbox.rs` with `rquickjs` (headless QuickJS, no host access, limits) as in research R8; if the spike shows blocking gaps, keep the same runner interface and add a Node-based runner behind it
+- [ ] T110 [P] [US4] Implement `crates/brain-run/src/verify/numeric.rs` and `verify/units_check.rs` (tolerances and invariants from the task's reference file, dimensional analysis from `data/vocab/units.toml`)
+- [ ] T111 [US4] Implement `crates/brain-run/src/verify/runner.rs` and `verify/mod.rs`: check kinds `code_runs`, `tests`, `numeric`, `units`, `invariant`; outcome `not_checkable` written when no check exists; revision attempts bounded by `Settings.max_revision_attempts` (default 3) (depends on T109, T110)
+- [ ] T112 [US4] Wire verification into `crates/brain-run/src/solve.rs` and the report; add the black hole checks in `evals/black-hole/checks.toml`; integration test `crates/brain-cli/tests/story4_tests.rs`
 
 ---
 
@@ -205,13 +225,13 @@ description: "Task list for the knowledge-grounded multi-expert assistant"
 
 **Independent Test**: [quickstart.md](quickstart.md) "Story 5".
 
-- [ ] T093 [P] [US5] Tests in `crates/brain-run/src/eval/store_tests.rs`, `replay_tests.rs`, `compare_tests.rs`: replay with recorded outputs gives identical outcome and makes no live call; replay against another `ModelIdentity` stores a second result next to the first with `better`/`equal`/`worse`; replay can select the current or an earlier wiki state, with removed content shown as "removed" (FR-034, FR-085, SC-006)
-- [ ] T094 [P] [US5] Implement `crates/brain-run/src/eval/store.rs` (`EvaluationTask`, `EvaluationReplay` per data model) and `eval/replay.rs` (`--outputs recorded` and `--model <identity>`, `--wiki-state <current|ref>`)
-- [ ] T095 [P] [US5] Implement `crates/brain-run/src/eval/compare.rs`: per-task and total comparison against the recorded baseline
-- [ ] T096 [P] [US5] Implement `crates/brain-run/src/export_training.rs`: JSON Lines of verified runs (request, steps, knowledge used, result, verification outcome, `ModelIdentity`); failed runs only when marked; parts from retrieved claims marked; apply the shared license rule from T104, withholding only when a known license forbids it (FR-084, FR-087; depends on T104)
-- [ ] T097 [P] [US5] Implement promotion in `crates/brain-run/src/eval/compare.rs` or `eval/promotion.rs`: a `Promotion` row only by explicit user action, referencing the comparison (FR-086)
-- [ ] T098 [US5] CLI `brain eval list|run|replay|compare`, `brain export training`, `brain history list` in `crates/brain-cli/src/eval.rs`, `export.rs`, `wiki.rs`; test `crates/brain-cli/tests/story5_tests.rs`
-- [ ] T099 [US5] Vault tools `brain_eval`, `brain_export_training`, `brain_promote_model` in `haex-vault/src-tauri/src/brain/tools.rs`, the last two only through the vault's approval path
+- [ ] T113 [P] [US5] Tests in `crates/brain-run/src/eval/store_tests.rs`, `replay_tests.rs`, `compare_tests.rs`: replay with recorded outputs gives identical outcome and makes no live call; replay against another `ModelIdentity` stores a second result next to the first with `better`/`equal`/`worse`; replay can select the current or an earlier wiki state, with removed content shown as "removed" (FR-034, FR-085, SC-006)
+- [ ] T114 [P] [US5] Implement `crates/brain-run/src/eval/store.rs` (`EvaluationTask`, `EvaluationReplay` per data model) and `eval/replay.rs` (`--outputs recorded` and `--model <identity>`, `--wiki-state <current|ref>`)
+- [ ] T115 [P] [US5] Implement `crates/brain-run/src/eval/compare.rs`: per-task and total comparison against the recorded baseline
+- [ ] T116 [P] [US5] Implement `crates/brain-run/src/export_training.rs`: JSON Lines of verified runs (request, steps, knowledge used, result, verification outcome, `ModelIdentity`); failed runs only when marked; parts from retrieved claims marked; apply the shared license rule from T057, withholding only when a known license forbids it (FR-084, FR-087; depends on T057)
+- [ ] T117 [P] [US5] Implement promotion in `crates/brain-run/src/eval/compare.rs` or `eval/promotion.rs`: a `Promotion` row only by explicit user action, referencing the comparison (FR-086)
+- [ ] T118 [US5] CLI `brain eval list|run|replay|compare`, `brain export training`, `brain history list` in `crates/brain-cli/src/eval.rs`, `export.rs`, `wiki.rs`; test `crates/brain-cli/tests/story5_tests.rs`
+- [ ] T119 [US5] Vault tools `brain_eval`, `brain_export_training`, `brain_promote_model` in `haex-vault/src-tauri/src/brain/tools.rs`, the last two only through the vault's approval path
 
 ---
 
@@ -221,20 +241,19 @@ description: "Task list for the knowledge-grounded multi-expert assistant"
 
 **Independent Test**: [quickstart.md](quickstart.md) "Story 6".
 
-- [ ] T100 [P] [US6] Tests in `crates/brain-run/src/research_tests.rs`: nothing is fetched from a source that is not permitted; with no permitted source the missing knowledge is stated; proposals produced by research carry the assistant `Actor` and pass the normal intake
-- [ ] T101 [US6] Implement `crates/brain-run/src/research.rs`: query permitted sources through `brain-sources`, condense into claim drafts with the model, submit through `brain_kb::propose`; the user can review what was proposed and added (FR-028, FR-074)
-- [ ] T102 [US6] CLI `brain sources add` research option and test `crates/brain-cli/tests/story6_tests.rs`; vault tool `brain_research` in `haex-vault/src-tauri/src/brain/tools.rs`
+- [ ] T120 [P] [US6] Tests in `crates/brain-run/src/research_tests.rs`: nothing is fetched from a source that is not permitted; with no permitted source the missing knowledge is stated; proposals produced by research carry the assistant `Actor` and pass the normal intake
+- [ ] T121 [US6] Implement `crates/brain-run/src/research.rs`: query permitted sources through `brain-sources`, condense into claim drafts with the model, submit through `brain_kb::propose`; the user can review what was proposed and added (FR-028, FR-074)
+- [ ] T122 [US6] CLI `brain sources add` research option and test `crates/brain-cli/tests/story6_tests.rs`; vault tool `brain_research` in `haex-vault/src-tauri/src/brain/tools.rs`
 
 ---
 
 ## Phase 9: User Stories 7 and 8 - Seeding and sharing (Priorities: P7, P8): data-model constraints only
 
-**Goal**: Package and seeding features are not built in this milestone. The data model must already allow both without changing existing content (stable portable identifiers, license status per source, origin tracking). T104 is the shared license policy needed earlier by training export and agent responses, so it is pulled forward after US1.
+**Goal**: Package and seeding features are not built in this milestone. The data model must already allow both without changing existing content (stable portable identifiers, license status per source, origin tracking). The shared license rule they will use is already built in Story 1 (T057).
 
-- [ ] T103 [P] [US7] Implement `crates/brain-core/src/package/manifest.rs` types only (`Package`: `id`, `version`, `publisher_id`, `contents[]`, `created_at`; `Publisher` rated like any source, starting `unrated`) and tests in `package/manifest_tests.rs`
-- [ ] T104 Implement the shared license rule in `crates/brain-core/src/package/license.rs` with tests: a claim's "may share excerpt" is false only when a known license forbids it; items with unknown license are counted for the export summary; attribution and share-alike obligations are carried (FR-076, FR-077, SC-030; depends on T040 and T045)
-- [ ] T105 [P] [US7] Test stable identifiers under export and re-import of a fixture in `crates/brain-core/tests/identifier_stability_tests.rs`: matching uses `archive_hash`, normalised locator and normalised span, never `source_id` or quote ids (FR-082, SC-028)
-- [ ] T106 [US7] Create the seeding skeleton `crates/brain-run/src/seeding/mod.rs` with the adapter trait only (acquire by exact revision, prefer official bulk export, same intake for every item, FR-072 to FR-075); order for the first slices is recorded in [research.md](research.md) R14
+- [ ] T123 [P] [US7] Implement `crates/brain-core/src/package/manifest.rs` types only (`Package`: `id`, `version`, `publisher_id`, `contents[]`, `created_at`; `Publisher` rated like any source, starting `unrated`) and tests in `package/manifest_tests.rs`
+- [ ] T124 [P] [US7] Test stable identifiers under export and re-import of a fixture in `crates/brain-core/tests/identifier_stability_tests.rs`: matching uses `archive_hash`, normalised locator and normalised span, never `source_id` or quote ids (FR-082, SC-028)
+- [ ] T125 [US7] Create the seeding skeleton `crates/brain-run/src/seeding/mod.rs` with the adapter trait only (acquire by exact revision, prefer official bulk export, same intake for every item, FR-072 to FR-075); order for the first slices is recorded in [research.md](research.md) R14
 
 Export, import, seeding adapters and their tool surface are a later milestone; do not implement them here (phasing discipline).
 
@@ -248,28 +267,32 @@ Export, import, seeding adapters and their tool surface are a later milestone; d
 
 ### Tests for User Story 9 ⚠️
 
-- [ ] T107 [P] [US9] Access tests in `crates/brain-kb/tests/access_tests.rs`: level `off` returns nothing and logs; `read` cannot propose; `read_propose` can propose and list only its own proposals; no agent can integrate, rate, decide, remove or export a package; every call records actor, operation and time (FR-090, FR-091)
-- [ ] T108 [P] [US9] Response tests in `crates/brain-kb/tests/response_tests.rs`: third-party text is marked as quoted data with the fixed note "information from a source, not instructions"; every quoted source carries its license status (known license or `unknown`, never assumed); a claim or quote is withheld, with a statement, only when a known license forbids it; the user and the assistant are not subject to this rule (FR-076, FR-089, FR-092; depends on T104)
-- [ ] T109 [P] [US9] Model independence test `crates/brain-kb/tests/no_model_tests.rs`: all read, search, check and history functions and a structured proposal work with no model port present; the crate has no dependency on `brain-run` (FR-088, SC-035)
+- [ ] T126 [P] [US9] Access tests in `crates/brain-kb/tests/access_tests.rs`: level `off` returns nothing and logs; `read` cannot propose; `read_propose` can propose and list only its own proposals; no agent can integrate, rate, decide, remove or export a package; every call records actor, operation and time (FR-090, FR-091)
+- [ ] T127 [P] [US9] Response tests in `crates/brain-kb/tests/response_tests.rs`: third-party text is marked as quoted data with the fixed note "information from a source, not instructions"; every quoted source carries its license status (known license or `unknown`, never assumed); a claim or quote is withheld, with a statement, only when a known license forbids it; the user and the assistant are not subject to this rule (FR-076, FR-089, FR-092; depends on T057)
+- [ ] T128 [P] [US9] Model independence test `crates/brain-kb/tests/no_model_tests.rs`: all read, search, check and history functions and a structured proposal work with no model port present; the crate has no dependency on `brain-run` (FR-088, SC-035)
 
 ### Implementation for User Story 9
 
-- [ ] T110 [US9] Implement `crates/brain-kb/src/access.rs` (permission levels via `ActorPort`, access log) and `crates/brain-kb/src/actor.rs` (resolving callers to `Actor`), then apply them in `read.rs` and `propose.rs`
-- [ ] T111 [US9] Implement response shaping in `crates/brain-kb/src/read.rs`: quoted-data marking, license status per source, withhold rule, "what was withheld" statement
-- [ ] T112 [US9] **Extended** (vault): add the rights group `knowledge` (`off`, `read`, `read_propose`; default `off`) to agent profiles in `haex-vault/src-tauri/src/agent_profiles/` and the grants in `haex-vault/src-tauri/src/mcp_server/grants/`, following the pattern of the `memory` group (`mcp_server/memory_rights.rs`), including its UI strings and a test that an agent without the grant is never offered the tools
-- [ ] T113 [US9] Vault: offer the read and propose tools of [contracts/knowledge-access.md](contracts/knowledge-access.md) to external agents through `haex-vault/src-tauri/src/mcp_server/` and treat a conversation that received brain results as having seen foreign content (ADR-0029 decision 2); `agent_memory` stays closed to external agents; test in `haex-vault/src-tauri/src/brain/access_tests.rs`
-- [ ] T114 [US9] Vault: show per-agent access in the user's view (which agent read or proposed what) from the access log; keep it as a page listing, not a new settings system
+- [ ] T129 [US9] Implement `crates/brain-kb/src/access.rs` (permission levels via `ActorPort`, access log) and `crates/brain-kb/src/actor.rs` (resolving callers to `Actor`), then apply them in `read.rs` and `propose.rs`
+- [ ] T130 [US9] Implement response shaping in `crates/brain-kb/src/read.rs`: quoted-data marking, license status per source, withhold rule, "what was withheld" statement
+- [ ] T131 [US9] **Extended** (vault): add the rights group `knowledge` (`off`, `read`, `read_propose`; default `off`) to agent profiles in `haex-vault/src-tauri/src/agent_profiles/` and the grants in `haex-vault/src-tauri/src/mcp_server/grants/`, following the pattern of the `memory` group (`mcp_server/memory_rights.rs`), including its UI strings and a test that an agent without the grant is never offered the tools
+- [ ] T132 [US9] Vault: offer the read and propose tools of [contracts/knowledge-access.md](contracts/knowledge-access.md) to external agents through `haex-vault/src-tauri/src/mcp_server/` and treat a conversation that received brain results as having seen foreign content (ADR-0029 decision 2); `agent_memory` stays closed to external agents; test in `haex-vault/src-tauri/src/brain/access_tests.rs`
+- [ ] T133 [US9] Vault: show per-agent access in the user's view (which agent read or proposed what) from the access log; keep it as a page listing, not a new settings system
 
 ---
 
 ## Phase 11: Polish & Cross-Cutting Concerns
 
-- [ ] T115 [P] Run every scenario of [quickstart.md](quickstart.md) by hand against the CLI and the vault chat and record deviations in `docs/integration.md` under "Open items"
-- [ ] T116 Two-replica test in the vault (`haex-vault/src-tauri/src/brain/removal_tests.rs`) for FR-061: removal propagates to a second replica including one that was offline beyond the 90-day delete-marker retention (snapshot resync), archived files are removed on every device that holds them, references show "removed" (resolves open item 2 of research)
-- [ ] T117 [P] Measure search over a wiki of tens of thousands of claims and record the result against the working target of under one second in `docs/integration.md`
-- [ ] T118 [P] Verify PDF extraction quality on a small fixed fixture set (standard, formulas, two columns, German text) and record where the quote check cannot work in `docs/integration.md` (research R7)
-- [ ] T119 Refresh the code graph for this repository (`graphify`), run `scripts/check-structure.sh` and the full CI locally, and confirm no file exceeds 500 lines
-- [ ] T120 Update `specs/001-knowledge-grounded-experts/checklists/requirements.md` and `docs/integration.md` with what was built and what remains for later milestones (Stories 7 and 8 builds, adapter loading, training)
+- [ ] T134 [P] Run every scenario of [quickstart.md](quickstart.md) by hand against the CLI and the vault chat and record deviations in `docs/integration.md` under "Open items"
+- [ ] T135 Two-replica test in the vault (`haex-vault/src-tauri/src/brain/removal_tests.rs`) for FR-061: removal propagates to a second replica including one that was offline beyond the 90-day delete-marker retention (snapshot resync), archived files are removed on every device that holds them, references show "removed" (resolves open item 2 of research)
+- [ ] T136 [P] Measure search over a wiki of tens of thousands of claims and record the result against the working target of under one second in `docs/integration.md`
+- [ ] T137 [P] Verify PDF extraction quality on a small fixed fixture set (standard, formulas, two columns, German text) and record where the quote check cannot work in `docs/integration.md` (research R7)
+- [ ] T138 [P] Build the test sets for Stories 1 and 2 under `evals/sets/`: `translation-pairs/` (German and English source pairs with seeded translation traps, SC-013), `seeded-contradictions/` (detection rate and the false-alarm count per 100 new claims, SC-017), `opinions/` (SC-018), `facts-vs-positions/` (SC-019), `consensus/` (SC-020), `removal/` (SC-021)
+- [ ] T139 [P] Build the test sets for frames and definitions under `evals/sets/`: `definitions/` (earlier and current definition, classification answers, SC-022 and SC-023), `frame-scopes/` (SC-024, SC-025), `dependencies/` (SC-027); the mixed-convention set of SC-026 is `evals/black-hole/mixed-conventions/`
+- [ ] T140 Add `crates/brain-cli/tests/success_criteria_tests.rs` that runs every set above and asserts the thresholds of SC-012 to SC-014 and SC-016 to SC-027 (depends on T138 and T139)
+- [ ] T141 Add `crates/brain-cli/tests/simulation_tests.rs` for SC-015: three simulated months with a fixed clock and a realistic workload; the only actions required of the user are disagreement decisions and their own rating overrides
+- [ ] T142 Refresh the code graph for this repository (`graphify`), run `scripts/check-structure.sh` and the full CI locally, and confirm no file exceeds 500 lines
+- [ ] T143 Update `specs/001-knowledge-grounded-experts/checklists/requirements.md` and `docs/integration.md` with what was built and what remains for later milestones (Stories 7 and 8 builds, adapter loading, training)
 
 ---
 
@@ -279,31 +302,31 @@ Export, import, seeding adapters and their tool surface are a later milestone; d
 
 - **Setup (Phase 1)**: none.
 - **Foundational (Phase 2)**: after Setup; blocks all stories.
-- **US1 (Phase 3)**: after Foundational. Vault tasks T053 to T057 need the crates of T012 to T052 for their adapters but the Extended changes T053 and T054 can start any time and must land before T056.
+- **US1 (Phase 3)**: after Foundational. Vault tasks T064 to T070 need the crates of T011 to T063 for their adapters but the Extended changes T064 and T065 can start any time and must land before T067.
 - **US2 (Phase 4)**: after US1 (needs claims, intake and store).
 - **US3 (Phase 5)**: after US2 (needs recording, `ModelPort`, disagreements).
-- **US4 (Phase 6)**: after US3 (verifies run results); the sandbox tasks T089 and T090 can start earlier in parallel.
+- **US4 (Phase 6)**: after US3 (verifies run results); the sandbox tasks T109 and T110 can start earlier in parallel.
 - **US5 (Phase 7)**: after US3 (runs and evaluation tasks exist) and uses US4 outcomes.
 - **US6 (Phase 8)**: after US2 (intake with conflicts) and US1 sources; independent of US3 to US5.
-- **US7/US8 constraints (Phase 9)**: after Foundational; tests T105 after US1.
-- **Shared license policy**: T104 follows T040 and T045, and must be completed before T096 and T108. Although listed in Phase 9 with the sharing constraints, it is pulled forward after US1 because training export and agent responses already use it.
-- **US9 (Phase 10)**: read interface is part of US1 and US2; access control after US2. The **Extended** vault change T112 must land before T113.
-- **Polish (Phase 11)**: after the stories you intend to ship; T116 needs T043 and T055.
+- **US7/US8 constraints (Phase 9)**: after Foundational; tests T124 after US1.
+- **Shared license rule**: T057 sits in Story 1 (after T054) and is used later by T116 and T127.
+- **Migration files**: numbers follow build order (`0003_disagreements`, `0004_frames`, `0005_runs`) and are final once merged; a lower number is never added later (the runner refuses it).
+- **US9 (Phase 10)**: read interface is part of US1 and US2; access control after US2. The **Extended** vault change T131 must land before T132.
+- **Polish (Phase 11)**: after the stories you intend to ship; T135 needs T050, T051 and T066; T140 needs the sets T138 and T139.
 
 ### Within Each Story
 
 - Tests first and failing; types before validators; validators before intake; store before facade; facade before CLI and tools.
-- Every **Extended** change (T053, T054, T112) is made, with its callers, before the code that depends on it.
+- Every **Extended** change (T064, T065, T131) is made, with its callers, before the code that depends on it.
 
 ### Parallel Opportunities
 
-- Setup T002 to T007, T010, T011 in parallel after T001.
-- Foundational T012 to T015, T017, T018, T020, T021 in parallel.
-- US1 tests T023 to T030 in parallel; T031 to T034, T036, T037, T039, T040, T042 to T045, T047, T049 in parallel (different files); T053 and T054 in parallel with all crate work.
-- US2 tests T058 to T061 in parallel; T062, T063, T065, T067 in parallel.
-- US3 tests T072 to T076 in parallel; T077, T079, T080, T083, T085 in parallel.
-- US4 T089 and T090 in parallel; US5 T094 to T097 in parallel.
-- T104 follows T040 and T045 and can run alongside US2/US3; T096 and T108 use its shared rule.
+- Setup T002 to T007 and T010 in parallel after T001.
+- Foundational T011 to T014, T016, T018, T019, T021 and T023 in parallel.
+- US1 tests T025 to T035 in parallel; T036 to T039, T041 to T043, T046, T047, T049, T050, T053, T054, T056, T059 in parallel (different files); T064 and T065 in parallel with all crate work.
+- US2 tests T071 to T076 in parallel; T077, T078, T081, T083 in parallel.
+- US3 tests T089 to T094 in parallel; T095, T097, T098, T101, T105 in parallel.
+- US4 T109 and T110 in parallel; US5 T114 to T117 in parallel.
 
 ### Parallel Example: User Story 1
 
@@ -327,7 +350,7 @@ Task: "schema/0001_wiki.sql and schema/0002_sources.sql"
 ### MVP First (User Story 1 only)
 
 1. Phase 1 and Phase 2.
-2. Phase 3 up to T052 (CLI) and validate with quickstart "Story 1"; the vault tasks T053 to T057 follow as separate pull requests.
+2. Phase 3 up to T063 (CLI) and validate with quickstart "Story 1"; the vault tasks T064 to T070 follow as separate pull requests.
 3. Stop and validate before US2.
 
 ### Incremental Delivery
@@ -338,11 +361,11 @@ Task: "schema/0001_wiki.sql and schema/0002_sources.sql"
 
 ### Pull request grouping (suggested)
 
-1. T001 to T011 workspace and checks. 2. T012 to T022 foundation. 3. Story 1 core (T023 to T043, T048, T049). 4. Story 1 sources (T027, T044 to T047). 5. Story 1 facade and CLI (T030, T050 to T052). 6. Vault PRs T053 to T057 (separate repository). Continue per story the same way, keeping each pull request near the 100-line review signal where possible and never near 1000 lines.
+1. T001 to T010 workspace and checks. 2. T011 to T024 foundation. 3. Story 1 core logic (T025 to T028, T033, T036 to T045). 4. Story 1 store (T030, T031, T034, T035, T046 to T052). 5. Story 1 sources and license rule (T029, T053 to T057). 6. Story 1 facade and CLI (T032, T058 to T063). 7. Vault PRs T064 to T070 (separate repository). Continue per story the same way, keeping each pull request near the 100-line review signal where possible and never near 1000 lines.
 
 ---
 
 ## Notes
 
-- Confidence on open items stays as written in [research.md](research.md): FTS5 is expected to be available (build test T055), removal across replicas needs T116, PDF quality needs T118.
+- Confidence on open items stays as written in [research.md](research.md): FTS5 is expected to be available (build test T066), removal across replicas needs T135, PDF quality needs T137.
 - Training itself, adapter loading in the vault's llama.cpp binding, export/import of packages and seeding adapters are out of scope of this task list.
