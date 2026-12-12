@@ -7,6 +7,7 @@ pub mod error;
 pub mod freshness;
 pub mod ids;
 pub mod lang;
+pub mod maintenance;
 pub mod model_identity;
 pub mod ports;
 pub mod ports_fakes;
