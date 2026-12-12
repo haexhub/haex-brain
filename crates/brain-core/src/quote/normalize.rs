@@ -95,6 +95,21 @@ fn is_hyphen(c: char) -> bool {
 }
 
 pub fn normalize(original: &str, mode: HyphenMode) -> NormalizedText {
+    normalize_with(original, mode, false)
+}
+
+/// The text a validator reads: the same normal form as [`normalize`] (hyphenation joined),
+/// except that superscripts and subscripts stay what they are, because `m/s\u{b2}` must not
+/// become `m/s2`.
+pub fn normalize_for_reading(original: &str) -> NormalizedText {
+    normalize_with(original, HyphenMode::Drop, true)
+}
+
+fn is_script(c: char) -> bool {
+    matches!(c, '\u{b2}' | '\u{b3}' | '\u{b9}' | '\u{2070}'..='\u{209f}')
+}
+
+fn normalize_with(original: &str, mode: HyphenMode, keep_scripts: bool) -> NormalizedText {
     let chars: Vec<(usize, char)> = original.char_indices().collect();
     let end_of = |i: usize| chars.get(i).map_or(original.len(), |(offset, _)| *offset);
     let mut out = NormalizedText {
@@ -142,6 +157,11 @@ pub fn normalize(original: &str, mode: HyphenMode) -> NormalizedText {
             .is_some_and(|(_, m)| canonical_combining_class(*m) != 0 && !is_invisible(*m))
         {
             j += 1;
+        }
+        if keep_scripts && is_script(c) {
+            out.push(c, offset..end_of(j));
+            i = j;
+            continue;
         }
         let cluster = &original[offset..end_of(j)];
         for folded in cluster.nfkc() {

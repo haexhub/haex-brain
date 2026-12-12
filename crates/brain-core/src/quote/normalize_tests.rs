@@ -92,3 +92,14 @@ fn normalising_normalised_text_changes_nothing() {
     let once = text("Wir \u{fb01}nden  keinen Ge-\nschwindigkeit m/s\u{b2}");
     assert_eq!(text(&once), once);
 }
+
+#[test]
+fn the_reading_form_keeps_superscripts_and_still_joins_hyphenation() {
+    let reading = normalize_for_reading(
+        "g = 9,81\u{a0}m/s\u{b2}, Ge-\nschwindigkeit \u{fb01}nden 10\u{207b}\u{b3}",
+    );
+    assert_eq!(
+        reading.as_str(),
+        "g = 9,81 m/s\u{b2}, Geschwindigkeit finden 10\u{207b}\u{b3}"
+    );
+}

@@ -4,7 +4,7 @@
 mod normalize;
 mod verify;
 
-pub use normalize::{normalize, HyphenMode, NormalizedText};
+pub use normalize::{normalize, normalize_for_reading, HyphenMode, NormalizedText};
 pub use verify::{
     verify_quote, QuoteSubmission, VerificationContext, VerifiedQuote, VERIFIER_VERSION,
 };
