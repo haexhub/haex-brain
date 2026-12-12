@@ -29,16 +29,16 @@
 
 ### User Story 1 - Curated wiki where every claim carries its origin (Priority: P1)
 
-A user or the assistant proposes a piece of knowledge for an expert's wiki. The knowledge is written as a clear, self-contained claim, attached to a wiki page for the concept it belongs to, and linked to the source it came from. The system keeps an archived copy of the source as it was when the claim was taken from it, together with where and when it was retrieved. The source has a credibility rating that the user can see and change, and the claim shows the credibility that follows from its sources. A person can at any time ask "where does this come from?" and get the original source, even if the original is no longer reachable or has been corrected since.
+A user or the assistant proposes a piece of knowledge for an expert's wiki. The knowledge is written as a clear, self-contained claim, attached to a wiki page for the concept it belongs to, and linked to the source it came from. The system keeps an archived copy of the source as it was when the claim was taken from it, together with where and when it was retrieved. The source has a credibility rating that the user can see and change, and the claim shows the credibility that follows from its sources. A person can ask "where does this come from?" and get the original source, even if the original is no longer reachable or has been corrected since, on a device that holds the archive; elsewhere the system shows the retrieval details and last confirmed location, or says that the location is unknown.
 
 **Why this priority**: The whole project rests on knowledge that can be questioned. A wiki without provenance is the "dumb data lake" this project explicitly rejects, so this is the foundation for everything else.
 
-**Independent Test**: Propose three claims from three sources of clearly different standing (for example a university publication, a reference work, a tabloid article). Check that each claim lands on the right wiki page, shows its source with credibility, and that the archived copy of each source can be opened with the original made unavailable.
+**Independent Test**: Propose three claims from three sources of clearly different standing (for example a university publication, a reference work, a tabloid article). Check that each claim lands on the right wiki page, shows its source with credibility, and that the archived copy of each source can be opened on a device holding it with the original made unavailable; on other devices, check that retrieval details and the last confirmed location or unknown status are shown.
 
 **Acceptance Scenarios**:
 
 1. **Given** a proposed claim with a source, **When** it is integrated, **Then** it appears on a fitting wiki page with its source, retrieval date, credibility and an archived copy of the source as it was read.
-2. **Given** a claim whose original source is no longer reachable, **When** a person asks where it comes from, **Then** the archived copy and the retrieval details are shown.
+2. **Given** a claim whose original source is no longer reachable, **When** a person asks where it comes from on a device holding the archive, **Then** the archived copy and retrieval details are shown; on another device the retrieval details and last confirmed location (or unknown status) are shown.
 3. **Given** a proposed claim without a traceable source, **When** it is submitted, **Then** it is rejected with a reason and nothing is added.
 4. **Given** two sources of different credibility supporting similar claims, **When** the claims are shown, **Then** the difference in credibility is visible and the reasons for each rating can be read.
 5. **Given** the same claim from a second source, **When** it is integrated, **Then** it is attached as additional support to the existing claim instead of creating a duplicate.
@@ -249,7 +249,7 @@ The knowledge base is not tied to the assistant's own language model. Other agen
 - **FR-008**: The system MUST record, where known, the chain from a secondary source to the primary source it relies on, and MUST NOT count sources that merely repeat one another as independent confirmation.
 - **FR-009**: Every source MUST carry a credibility rating with stated reasons; ratings MUST be visible with every claim, MUST be changeable by the user, and MUST keep their history.
 - **FR-010**: The credibility shown for a claim MUST follow from the credibility of its sources and the number of independent sources, and the way it follows MUST be explainable on request.
-- **FR-011**: At any time, a person MUST be able to ask for any claim "where does this come from?" and receive the sources, their archived copies, retrieval details and credibility.
+- **FR-011**: At any time, a person MUST be able to ask for any claim "where does this come from?" and receive the sources, retrieval details and credibility. A device holding the archive MUST provide its archived copy; another device MUST show the last confirmed holder or "unknown" when no current holder can be confirmed. On-demand transfer from another device is outside this milestone.
 
 **Versioning**
 
@@ -344,7 +344,7 @@ The knowledge base is not tied to the assistant's own language model. Other agen
 
 **Sharing**
 
-- **FR-076**: Nothing MUST leave a wiki without an explicit export action by the user. The user MUST be able to export a selection (frames, definitions, concept pages, claims) as a portable package. For every included claim the package MUST carry the verbatim quote, the source reference, retrieval details, the content fingerprint of the source version, the frame links, the publisher and the package version. A claim MUST be included only when the system can show that its verbatim quote may be redistributed under the source license or another documented basis; otherwise the claim MUST be omitted and the omission MUST be reported to the user.
+- **FR-076**: Nothing MUST leave a wiki without an explicit export action by the user. A user's explicit access grant for a named external agent (FR-090) authorizes only that agent's permitted interface responses and counts as an export action for those responses. The user MUST also be able to export a selection (frames, definitions, concept pages, claims) as a portable package. For every package claim, include the verbatim quote, source reference, retrieval details, source-version fingerprint, frame links, publisher and package version. An agent response or package MUST include a claim or quote only when the system can show that its disclosure is permitted under the source license or another documented basis; otherwise omit it and tell the user or agent what was withheld.
 - **FR-077**: Every source MUST carry a license status (a known license, or unknown). An export MUST include an archived copy of a source only if its license permits redistribution, and MUST carry along any attribution and share-alike obligations.
 - **FR-078**: An import MUST re-run the full intake on every claim: the quote is checked against the importer's own copy of the source, and contradictions are checked against the importer's wiki. Nothing MUST be trusted because it was shared.
 - **FR-079**: An import MUST be one explicit decision per package: before anything is integrated, the user MUST see a summary (verified, failed, conflicting, new frames, publisher) and accept or reject the package without having to judge single claims.
@@ -374,18 +374,18 @@ The knowledge base is not tied to the assistant's own language model. Other agen
 
 - **FR-083**: Every run and every stored model output MUST record the identity of the model used, including the version of any tuned weights (adapter) and the settings that affect the output, so that results of different model versions are never mixed or confused.
 - **FR-084**: On explicit user request the system MUST export verified runs as training examples (request, the steps taken, the knowledge used, the result and the verification outcome). By default only runs whose checks passed are exported; failed runs MAY be exported only when marked as failed. The export MUST respect the license rules for sharing, and MUST mark which parts come from retrieved wiki claims.
-- **FR-085**: Stored evaluation tasks MUST be replayable against a different model or adapter version, and the system MUST report per task and in total whether the new version is better, equal or worse than the recorded baseline.
+- **FR-085**: Stored evaluation tasks MUST be replayable against a different model identity available through the host, and the system MUST report per task and in total whether it is better, equal or worse than the recorded baseline. Adapter-version comparison is supported when the host can select that version; loading new adapters is outside this milestone.
 - **FR-086**: A new model or adapter version MUST NOT replace the active one automatically; switching is an explicit user action that records the comparison of FR-085 that justified it.
 - **FR-087**: Training examples MUST be usable to teach the handling of knowledge (relying on retrieved claims, citing sources, respecting frames, stating gaps); knowledge itself MUST stay in the wiki and MUST NOT be a training target in place of retrieval.
 
 **Independence from the model and use by other agents**
 
 - **FR-088**: The knowledge base (wiki, intake checks, quote verification, validation, disagreement handling, credibility, search and history) MUST work without any particular language model; steps that use a model (reading free text into structure, wording, suspected conflicts in free text) MUST be optional helpers whose proposals go through the same deterministic checks, and a claim proposed in structured form by any party MUST be checkable without a model.
-- **FR-089**: The knowledge base MUST offer a defined interface through which other agents and language models can read (ask, search, show origin, list disagreements) and propose knowledge; the assistant's own model MUST use the same interface and have no privileges the interface does not offer.
-- **FR-090**: Access by an agent other than the assistant MUST be permitted per agent by the user, off by default, visible to the user, and limited to reading and proposing; such an agent MUST NOT integrate, rate, decide disagreements, remove or export anything.
+- **FR-089**: The knowledge base MUST offer a defined interface through which other agents and language models can read (ask, search, show origin, list disagreements, viewpoints) and propose knowledge; the assistant's own model MUST use the same interface and have no privileges the interface does not offer. Responses MUST apply FR-076's disclosure and omission rules.
+- **FR-090**: Access by an agent other than the assistant MUST be permitted per agent by the user, off by default, visible to the user, and limited to reading and proposing; such an agent MUST NOT integrate, rate, decide disagreements, remove content, or export a package. Only disclosures through its explicitly granted interface are permitted under FR-076.
 - **FR-091**: Every proposal and every access MUST record who made it (the user, the assistant with its model identity, or a named other agent), and a proposal from another agent MUST be rated for credibility like any other source of a proposal, starting as unrated.
 - **FR-092**: Material the interface returns that originates from third-party sources MUST be marked as quoted data, so that a receiving agent can treat it as information and not as instructions.
-- **FR-093**: Archived source files MAY stay on the device where they were acquired. A claim MUST remain fully usable on every device: its quote, source reference, fingerprint and retrieval details travel with it. When the archive is not on the current device, the system MUST say so, MUST name the device holding it, and MUST NOT present the quote as verified on this device unless it was verified there, in which case it MUST show where and when.
+- **FR-093**: Archived source files MAY stay on the device where they were acquired. A claim MUST remain usable on every device: its quote, source reference, fingerprint and retrieval details travel with it. When the archive is not on the current device, the system MUST say so and show the last confirmed holder only while its location report is current; otherwise it MUST say the location is unknown. It MUST NOT present the quote as verified on this device unless it was verified there, in which case it MUST show where and when. On-demand transfer from another device is outside this milestone.
 
 ### Key Entities
 
@@ -419,7 +419,7 @@ The knowledge base is not tied to the assistant's own language model. Other agen
 
 ### Measurable Outcomes
 
-- **SC-001**: In 100% of integrated claims, a person can retrieve the source, its archived copy, retrieval date and credibility in one step, including when the original source is made unavailable.
+- **SC-001**: In 100% of integrated claims, a person on a device holding the archive can retrieve the source copy, retrieval date and credibility in one step, including when the original source is unavailable. On other devices, retrieval details and the last confirmed holder or unknown location are shown, without claiming the archive can be opened there.
 - **SC-002**: In 100% of cases where a source is retrieved again with changed content, the earlier archived version remains retrievable next to the new one.
 - **SC-003**: In a test set with seeded contradictions, at least 90% are detected at intake before integration, none is resolved without a user decision, and 100% of detected disagreements are shown to the user with both sources.
 - **SC-004**: In a test set of claims that look contradictory only because of differing scope or time, at least 80% are proposed as scoped claims rather than as disagreements.
@@ -455,7 +455,7 @@ The knowledge base is not tied to the assistant's own language model. Other agen
 - **SC-034**: An export of verified runs in a test contains no failed run unless marked, and no content whose license status forbids sharing; 100% of exported examples mark their wiki-claim parts.
 - **SC-035**: With the assistant's language model unavailable, 100% of the read, search, check and history functions in a test list still work, and a structured proposal still passes or fails intake with the same outcome as with the model.
 - **SC-036**: In a test with a permitted and an unpermitted second agent, the permitted one receives answers carrying provenance and disagreements, the unpermitted one receives nothing, and no proposal from either is integrated without the intake checks; 100% of returned third-party material is marked as quoted data.
-- **SC-037**: On a second device without the archive files, 100% of claims in a test set still show quote, source reference, fingerprint and the holding device, and none is shown as verified on that device without a recorded verification.
+- **SC-037**: On a second device without the archive files, 100% of claims in a test set still show quote, source reference, fingerprint and the last confirmed holder or unknown location, and none is shown as verified on that device without a recorded verification.
 
 ## Assumptions
 

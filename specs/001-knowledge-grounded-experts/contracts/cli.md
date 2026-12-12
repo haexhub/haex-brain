@@ -5,6 +5,7 @@
 | Command | Purpose |
 |---|---|
 | `brain wiki add-page`, `brain wiki show <id>` | Create and read pages and claims with provenance |
+| `brain wiki search <query>` | Search claims without a model |
 | `brain intake propose <file>` | Offer a claim and source for intake; prints stage and check results |
 | `brain intake replay <proposal>` | Re-run intake using recorded model outputs only |
 | `brain sources add <locator>` | Archive a source (only when permitted) |
@@ -12,9 +13,12 @@
 | `brain ask <question>` | Answer from the wiki, same output structure as `brain_ask` |
 | `brain run <task>` | Solve a task; prints the run report |
 | `brain eval run <suite>` | Run evaluation tasks (for example `evals/black-hole`) |
-| `brain eval replay <run> --model <identity>` | Replay a stored task against another model or adapter version |
+| `brain eval list` | List every stored evaluation task, including failed runs |
+| `brain eval replay <task> --outputs recorded [--wiki-state <current|ref>]` | Replay with the task's recorded model outputs and the selected current or earlier wiki state; makes no live model calls |
+| `brain eval replay <task> --model <identity> [--wiki-state <current|ref>]` | Replay with a live comparison model available through the host and store its result next to the baseline |
 | `brain eval compare <baseline> <candidate>` | Per-task and total comparison |
 | `brain export training <selection>` | Export verified runs as JSON Lines (FR-084) |
+| `brain history list [--wiki-state <current|ref>]` | Read the current or an earlier wiki history state |
 | `brain history remove <id> --reason <text>` | Permanent removal under FR-061, with explicit confirmation |
 
 Exit codes: `0` success, `1` check or validation failed, `2` usage error, `3` a permission or port failure. Output is plain text by default and JSON with `--json`.

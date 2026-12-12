@@ -44,7 +44,7 @@ Two constitutions exist. The Spec Kit file `.specify/memory/constitution.md` is 
 | 500 LoC as the upper boundary of hand-maintained files (general coding) | Pass | Structure below names one responsibility per file; the Reuse section lists the planned files. Generated artifacts (SQL migrations from schema, fixtures) are excluded from the assessment. |
 | Tests in separate files from production code (general coding) | Pass | Every module has a `*_tests.rs` sibling registered by a `#[cfg(test)] mod` line, or lives under `tests/`. |
 | Side effects at visible boundaries, pure decisions testable without database, network, filesystem or clock (general coding) | Pass | `brain-core` has no I/O dependencies; ports are traits; the clock is a port. A purity check in CI forbids I/O crates in `brain-core`. |
-| Narrow public interfaces, directed dependencies, no circular imports (general coding) | Pass | Dependency direction `core ← store, sources ← kb ← run ← cli`; `brain-kb` has no dependency on `brain-run` or any model port, enforced by a check; the vault depends on these, never the reverse. |
+| Narrow public interfaces, directed dependencies, no circular imports (general coding) | Pass | Dependency direction `core ← store, sources ← kb ← run ← cli`; shared ports are declared in `brain-core`, while `ModelPort` belongs to `brain-run`. `brain-kb` has no dependency on `brain-run` or any model port, enforced by a check; the vault depends on these, never the reverse. |
 | Do not abstract merely because things look similar (general coding) | Pass | Validators per claim type stay separate; shared parts are drawn out only where the rule is the same (for example the quote normaliser). |
 | graphify-first authoring and reuse check (graphify, speckit-reuse-plan) | Pass | The reuse step ran before the plan; its result stands unchanged under `## Reuse`, with an addendum for what haex-vault already offers. The graph of this repository is empty until code exists and is refreshed per the principle. |
 | Phasing discipline: later phases specified in advance but not implemented before their prerequisites are in use (spaex-constitution) | Pass | Stories 7 and 8 constrain the data model only; training is prepared by records and export, not implemented. |
@@ -88,7 +88,7 @@ The reuse step above searched this repository only. haex-vault was read afterwar
 
 | Need | Existing in haex-vault | Decision |
 |---|---|---|
-| Model access, local engine | `llm` module with llama.cpp (ADR-0023), `chat` model loading, `model_jobs` (spec 055) | **Reused** through the model port; the vault stays the only place that loads models. **Extended later** (training milestone): adapter loading in `llm/llamacpp`, which has no LoRA support today. |
+| Model access, local engine | `llm` module with llama.cpp (ADR-0023), `chat` model loading, `model_jobs` (spec 055) | **Reused** through the model port; the vault stays the only place that loads models. Evaluation compares model identities the host can select in this milestone; adapter-version comparison is available only when the host already supports it. **Extended later** (training milestone): adapter loading in `llm/llamacpp`, which has no LoRA support today. |
 | Chat as the way to operate | `chat/tools` (native actions, offer, domains), ADR-0006, ADR-0011 | **Extended**: register the brain tools of `contracts/chat-tools.md`; no new chat. |
 | Task dispatch and parallel turns | Orchestrator of spec 068 / ADR-0021: dispatches tasks to executors, holds no power to change data | **Reused as is.** Our splitting by domain runs inside one tool call (`brain_solve`) of an executor; the vault orchestrator is not replaced and not duplicated. |
 | Rights and approval of tools | `agent_profiles`, `permission::decide`, per-profile grants | **Reused**: one set of rights for the whole assistant, none per expert. Network research (FR-028) is a grant. |
@@ -129,6 +129,7 @@ crates/
 │       ├── ids.rs                 # stable portable identifiers (R4)
 │       ├── model_identity.rs      # model + adapter identity (FR-083)
 │       ├── claim/{mod,types,class}.rs   # claim, kind, class, status, evidence status
+│       ├── ports.rs               # FetchPort, BlobPort, ClockPort, PermitPort, ActorPort
 │       ├── validate/              # one file per claim type (FR-039)
 │       │   ├── mod.rs  definition.rs  formula.rs  measured.rs
 │       │   ├── event.rs  software.rs  procedure.rs  assessment.rs  opinion.rs
@@ -150,7 +151,7 @@ crates/
 │   └── src/{lib,read,propose,actor,access}.rs   # ask, search, origin, disagreements, propose; actor and access checks
 ├── brain-run/                     # orchestration, verification, evaluation
 │   └── src/
-│       ├── lib.rs  ports.rs       # ModelPort, FetchPort, BlobPort, ClockPort
+│       ├── lib.rs  ports.rs       # ModelPort; shared ports are in brain-core
 │       ├── recording.rs           # model output recording and replay (FR-043)
 │       ├── intake_runner.rs       # wires model proposals into brain-core intake
 │       ├── route.rs  split.rs  combine.rs   # expert routing, task split, frame comparison

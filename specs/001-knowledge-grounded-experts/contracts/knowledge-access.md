@@ -8,7 +8,7 @@ The interface of `brain-kb`. It has no dependency on a language model. The assis
 |---|---|
 | `off` (default for every agent except the user) | Nothing; the attempt is logged and visible to the user |
 | `read` | ask, search, where_from, disagreements, viewpoints |
-| `read_propose` | everything in `read`, plus `propose` |
+| `read_propose` | everything in `read`, plus `propose` and listing that agent's own proposals |
 
 The user and the vault's own assistant act with their own rights (the assistant is a normal client with `read_propose`, and the tools of `chat-tools.md` that decide, rate, export or promote stay with the user's approval). No agent can integrate, decide a disagreement, rate a source, export, remove or change a frame.
 
@@ -22,6 +22,7 @@ The user and the vault's own assistant act with their own rights (the assistant 
 | `disagreements` | optional expert | Open disagreements with claims side by side |
 | `viewpoints` | question | Positions with holders and sources, unranked |
 | `propose` | claim draft (structured or free text), source reference or supplied text, optional expert and frame | `proposal_id`, stage, check results or rejection reason. Attributed to the caller's `Actor`, starts unrated, never integrated directly |
+| `proposals` | optional stage filter | For an agent, only that agent's proposals and their check results; the user may inspect all proposals |
 
 ## Rules
 
@@ -30,3 +31,4 @@ The user and the vault's own assistant act with their own rights (the assistant 
 3. **No model inside**: when a proposal arrives as free text without structure, `brain-kb` stores it as a free-text proposal and runs the checks that need no model; structuring it is an optional step of `brain-run` that itself calls `propose`.
 4. **Visibility**: every call is recorded with its actor, operation and time; the user can see which agent read or proposed what.
 5. **Stability**: results carry the stable portable identifiers of the data model, so another agent can refer to a claim in a later call.
+6. **Disclosure**: a user's explicit `knowledge` grant to a named agent authorizes its interface responses as exports to that agent. Responses omit claims or quotes that cannot be disclosed under the source license or another documented basis and say what was withheld; granting access does not permit bulk export or access by other agents.

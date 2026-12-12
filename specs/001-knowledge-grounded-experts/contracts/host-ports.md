@@ -15,8 +15,8 @@ What the crates need from the program that embeds them. Two hosts exist: haex-va
 
 ## Rules
 
-1. Every port call that leaves the process (`FetchPort`, `ModelPort`) is made by `brain-run` or `brain-sources`, never by `brain-core`. `ModelPort` is used by `brain-run` only; `brain-kb` has no model port, which is how the knowledge base stays independent of any model (FR-088).
-2. `ModelPort` results are always wrapped by the recording layer (FR-043); in replay mode a live call is an error.
+1. Every port call that leaves the process (`FetchPort`, `ModelPort`) is made by `brain-run` or `brain-sources`, never by `brain-core`. Shared port traits live in `brain-core::ports`; `ModelPort` is defined and used by `brain-run` only. `brain-kb` has no model port, which is how the knowledge base stays independent of any model (FR-088).
+2. `ModelPort` results are always wrapped by the recording layer (FR-043). Recorded-output replay serves stored outputs and forbids live calls; comparison-model replay explicitly calls the selected model through the port and stores a separate result.
 3. `PermitPort` is checked by `brain-sources` before any `FetchPort` call, so the CLI obeys the same rule as the vault. The vault's profile grant is a second, independent check.
 4. Ports return typed errors; a failed fetch or model call never produces a partial claim.
 5. The host supplies no domain decisions. If a port implementation needs logic beyond translating a call, that logic belongs in a crate.

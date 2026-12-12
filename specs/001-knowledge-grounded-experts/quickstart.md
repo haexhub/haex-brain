@@ -10,7 +10,7 @@ How to see each story work once the matching tasks are done. All commands use th
 
 ## Story 1: a claim carries its origin
 
-1. Add a small text file as a source and propose a structured claim with a quote from it.
+1. Add a small text file as a source and propose a structured, frame-independent claim with a quote from it.
 2. Expect: stage `integrated`, quote verified against the archived version, credibility shown with the source marked `unrated`.
 3. Alter the quote by one word and propose again. Expect: rejection with the reason "quote not found".
 4. Run `brain wiki show` on the claim. Expect: quote, source version fingerprint, retrieval time.
@@ -36,9 +36,9 @@ How to see each story work once the matching tasks are done. All commands use th
 
 ## Story 5: evaluation tasks and replay
 
-1. After any run, list evaluation tasks. Expect one per run, failures included.
-2. `brain eval replay` the same task with the recorded outputs. Expect an identical outcome.
-3. Replay against a different model identity. Expect a stored second result next to the first and a better/equal/worse comparison.
+1. After any run, use `brain eval list`. Expect one evaluation task per run, failures included.
+2. `brain eval replay <task> --outputs recorded` with the recorded outputs. Expect an identical outcome; no model endpoint is needed.
+3. Replay with `--model <identity>`. Expect a stored second result next to the first and a better/equal/worse comparison. Use `--wiki-state <current|ref>` to select the current or an earlier wiki state.
 4. `brain export training` on the passed runs. Expect JSON Lines with model identity and marked wiki-claim parts, and no failed runs.
 
 ## Story 6: research
@@ -48,13 +48,13 @@ How to see each story work once the matching tasks are done. All commands use th
 
 ## Story 9: other agents and models
 
-1. Switch the assistant's own model off (CLI: no model endpoint configured). Run `brain ask`, search, `sources verify` and the history commands. Expect all to work.
+1. Switch the assistant's own model off (CLI: no model endpoint configured). Run `brain ask`, `brain wiki search`, `brain sources verify` and `brain history list`. Expect all to work.
 2. Propose a structured claim without a model. Expect the same pass or fail as with the model.
 3. Connect a second agent through the vault's MCP server with the `knowledge` group set to read: it gets answers with provenance, disagreements and the "quoted data" marking; with the group off it gets nothing and the attempt is logged; with read and propose its proposal appears unrated, attributed to it, and is not integrated before the checks.
 
 ## Archives on another device
 
-On a second device without `brain/` files, open a claim. Expect quote, source reference, fingerprint, retrieval details and "archive on device X", and no local "verified" mark unless the recorded verification exists.
+On a second device without `brain/` files, open a claim. Expect quote, source reference, fingerprint and retrieval details, plus the last confirmed archive location or "archive location unknown" when no current holder can be confirmed. Do not expect on-demand retrieval in this milestone, and do not show a local "verified" mark unless verification was recorded for this device.
 
 ## Stories 7 and 8 (data model only in this milestone)
 
