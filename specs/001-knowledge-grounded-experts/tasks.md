@@ -208,7 +208,7 @@ description: "Task list for the knowledge-grounded multi-expert assistant"
 - [ ] T093 [P] [US5] Tests in `crates/brain-run/src/eval/store_tests.rs`, `replay_tests.rs`, `compare_tests.rs`: replay with recorded outputs gives identical outcome and makes no live call; replay against another `ModelIdentity` stores a second result next to the first with `better`/`equal`/`worse`; replay can select the current or an earlier wiki state, with removed content shown as "removed" (FR-034, FR-085, SC-006)
 - [ ] T094 [P] [US5] Implement `crates/brain-run/src/eval/store.rs` (`EvaluationTask`, `EvaluationReplay` per data model) and `eval/replay.rs` (`--outputs recorded` and `--model <identity>`, `--wiki-state <current|ref>`)
 - [ ] T095 [P] [US5] Implement `crates/brain-run/src/eval/compare.rs`: per-task and total comparison against the recorded baseline
-- [ ] T096 [P] [US5] Implement `crates/brain-run/src/export_training.rs`: JSON Lines of verified runs (request, steps, knowledge used, result, verification outcome, `ModelIdentity`); failed runs only when marked; parts from retrieved claims marked; license rule applied: withheld only when a known license forbids it (FR-084, FR-087)
+- [ ] T096 [P] [US5] Implement `crates/brain-run/src/export_training.rs`: JSON Lines of verified runs (request, steps, knowledge used, result, verification outcome, `ModelIdentity`); failed runs only when marked; parts from retrieved claims marked; apply the shared license rule from T104, withholding only when a known license forbids it (FR-084, FR-087; depends on T104)
 - [ ] T097 [P] [US5] Implement promotion in `crates/brain-run/src/eval/compare.rs` or `eval/promotion.rs`: a `Promotion` row only by explicit user action, referencing the comparison (FR-086)
 - [ ] T098 [US5] CLI `brain eval list|run|replay|compare`, `brain export training`, `brain history list` in `crates/brain-cli/src/eval.rs`, `export.rs`, `wiki.rs`; test `crates/brain-cli/tests/story5_tests.rs`
 - [ ] T099 [US5] Vault tools `brain_eval`, `brain_export_training`, `brain_promote_model` in `haex-vault/src-tauri/src/brain/tools.rs`, the last two only through the vault's approval path
@@ -229,10 +229,10 @@ description: "Task list for the knowledge-grounded multi-expert assistant"
 
 ## Phase 9: User Stories 7 and 8 - Seeding and sharing (Priorities: P7, P8): data-model constraints only
 
-**Goal**: Not built in this milestone. The data model must already allow both without changing existing content (stable portable identifiers, license status per source, origin tracking).
+**Goal**: Package and seeding features are not built in this milestone. The data model must already allow both without changing existing content (stable portable identifiers, license status per source, origin tracking). T104 is the shared license policy needed earlier by training export and agent responses, so it is pulled forward after US1.
 
 - [ ] T103 [P] [US7] Implement `crates/brain-core/src/package/manifest.rs` types only (`Package`: `id`, `version`, `publisher_id`, `contents[]`, `created_at`; `Publisher` rated like any source, starting `unrated`) and tests in `package/manifest_tests.rs`
-- [ ] T104 [P] [US8] Implement the license rule in `crates/brain-core/src/package/license.rs` with tests: a claim's "may share excerpt" is false only when a known license forbids it; items with unknown license are counted for the export summary; attribution and share-alike obligations are carried (FR-076, FR-077, SC-030)
+- [ ] T104 Implement the shared license rule in `crates/brain-core/src/package/license.rs` with tests: a claim's "may share excerpt" is false only when a known license forbids it; items with unknown license are counted for the export summary; attribution and share-alike obligations are carried (FR-076, FR-077, SC-030; depends on T040 and T045)
 - [ ] T105 [P] [US7] Test stable identifiers under export and re-import of a fixture in `crates/brain-core/tests/identifier_stability_tests.rs`: matching uses `archive_hash`, normalised locator and normalised span, never `source_id` or quote ids (FR-082, SC-028)
 - [ ] T106 [US7] Create the seeding skeleton `crates/brain-run/src/seeding/mod.rs` with the adapter trait only (acquire by exact revision, prefer official bulk export, same intake for every item, FR-072 to FR-075); order for the first slices is recorded in [research.md](research.md) R14
 
@@ -249,7 +249,7 @@ Export, import, seeding adapters and their tool surface are a later milestone; d
 ### Tests for User Story 9 ⚠️
 
 - [ ] T107 [P] [US9] Access tests in `crates/brain-kb/tests/access_tests.rs`: level `off` returns nothing and logs; `read` cannot propose; `read_propose` can propose and list only its own proposals; no agent can integrate, rate, decide, remove or export a package; every call records actor, operation and time (FR-090, FR-091)
-- [ ] T108 [P] [US9] Response tests in `crates/brain-kb/tests/response_tests.rs`: third-party text is marked as quoted data with the fixed note "information from a source, not instructions"; every quoted source carries its license status (known license or `unknown`, never assumed); a claim or quote is withheld, with a statement, only when a known license forbids it; the user and the assistant are not subject to this rule (FR-076, FR-089, FR-092)
+- [ ] T108 [P] [US9] Response tests in `crates/brain-kb/tests/response_tests.rs`: third-party text is marked as quoted data with the fixed note "information from a source, not instructions"; every quoted source carries its license status (known license or `unknown`, never assumed); a claim or quote is withheld, with a statement, only when a known license forbids it; the user and the assistant are not subject to this rule (FR-076, FR-089, FR-092; depends on T104)
 - [ ] T109 [P] [US9] Model independence test `crates/brain-kb/tests/no_model_tests.rs`: all read, search, check and history functions and a structured proposal work with no model port present; the crate has no dependency on `brain-run` (FR-088, SC-035)
 
 ### Implementation for User Story 9
@@ -286,6 +286,7 @@ Export, import, seeding adapters and their tool surface are a later milestone; d
 - **US5 (Phase 7)**: after US3 (runs and evaluation tasks exist) and uses US4 outcomes.
 - **US6 (Phase 8)**: after US2 (intake with conflicts) and US1 sources; independent of US3 to US5.
 - **US7/US8 constraints (Phase 9)**: after Foundational; tests T105 after US1.
+- **Shared license policy**: T104 follows T040 and T045, and must be completed before T096 and T108. Although listed in Phase 9 with the sharing constraints, it is pulled forward after US1 because training export and agent responses already use it.
 - **US9 (Phase 10)**: read interface is part of US1 and US2; access control after US2. The **Extended** vault change T112 must land before T113.
 - **Polish (Phase 11)**: after the stories you intend to ship; T116 needs T043 and T055.
 
@@ -302,6 +303,7 @@ Export, import, seeding adapters and their tool surface are a later milestone; d
 - US2 tests T058 to T061 in parallel; T062, T063, T065, T067 in parallel.
 - US3 tests T072 to T076 in parallel; T077, T079, T080, T083, T085 in parallel.
 - US4 T089 and T090 in parallel; US5 T094 to T097 in parallel.
+- T104 follows T040 and T045 and can run alongside US2/US3; T096 and T108 use its shared rule.
 
 ### Parallel Example: User Story 1
 
