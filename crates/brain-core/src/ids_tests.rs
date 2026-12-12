@@ -223,4 +223,5 @@ fn derivation_is_pinned_to_fixed_vectors() {
 fn claim_and_page_ids_are_random_and_distinct() {
     assert_ne!(ClaimId::new_random(), ClaimId::new_random());
     assert_ne!(PageId::new_random(), PageId::new_random());
+    assert_ne!(DisagreementId::new_random(), DisagreementId::new_random());
 }

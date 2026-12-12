@@ -86,6 +86,16 @@ uuid_newtype!(
     /// Random id of a page; a frame is a page of kind `frame`.
     PageId
 );
+uuid_newtype!(
+    /// Random id of a disagreement between claims.
+    DisagreementId
+);
+
+impl DisagreementId {
+    pub fn new_random() -> Self {
+        Self(new_id())
+    }
+}
 
 impl ClaimId {
     pub fn new_random() -> Self {
