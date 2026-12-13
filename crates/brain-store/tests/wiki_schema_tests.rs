@@ -13,6 +13,7 @@ fn seed(conn: &Connection) {
         "INSERT INTO expert (id, name, domain_description) VALUES ('e1', 'Physik', 'Mechanik');
          INSERT INTO wiki (id, expert_id) VALUES ('w1', 'e1');
          INSERT INTO page (id, origin_id, wiki_id, title, kind) VALUES ('p1', 'p1', 'w1', 'Pendel', 'concept');
+         INSERT INTO page (id, origin_id, wiki_id, title, kind) VALUES ('p2', 'p2', 'w1', 'Rahmen', 'frame');
          INSERT INTO claim (id, origin_id, page_id, class, type, kind, status, evidence_status,
                             fact_release, frame_independent, recheck, derived)
          VALUES ('c1', 'c1', 'p1', 'structured', 'measured_value', 'fact', 'integrated',
@@ -189,7 +190,7 @@ fn structured_values_renderings_and_links_are_immutable_too() {
          VALUES ('r1', '{}', NULL, '{}', '[]', '[]', 'affirmed', '[]', '[]', NULL, 's', NULL);
          INSERT INTO rendering (id, claim_revision_id, text, language, machine_made, model_record_id)
          VALUES ('n1', 'r1', 'Die Masse betraegt 0,5 kg.', 'de', 1, NULL);
-         INSERT INTO claim_frame (claim_id, frame_id, basis) VALUES ('c1', 'p1', 'stated_by_source');
+         INSERT INTO claim_frame (claim_id, frame_id, basis) VALUES ('c1', 'p2', 'stated_by_source');
          INSERT INTO claim (id, origin_id, page_id, class, type, kind, status, evidence_status,
                             fact_release, frame_independent, recheck, derived)
          VALUES ('c2', 'c2', 'p1', 'structured', 'measured_value', 'fact', 'integrated',

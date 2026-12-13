@@ -120,7 +120,7 @@ END;
 
 CREATE TRIGGER claim_revision_removal_only BEFORE DELETE ON claim_revision
 BEGIN
-    SELECT RAISE(ABORT, 'claim_revision: preserve ancestry, permanently removed content is scrubbed');
+    SELECT RAISE(ABORT, 'claim_revision: append-only, preserve ancestry during permanent removal');
 END;
 
 -- Language-neutral content of a structured claim. The JSON columns hold the serialized
