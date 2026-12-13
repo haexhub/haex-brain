@@ -116,7 +116,7 @@ fn a_location_whose_file_is_gone_is_cleared_and_reported_absent() {
     let applied = apply_pending_removals(&conn, &blobs, DEVICE, &clock()).unwrap();
     assert_eq!(applied.recorded_only, vec![hash.clone()]);
     assert_eq!(rows(&conn, "blob_location_no_sync"), 0);
-    assert_eq!(report(&conn, DEVICE, &hash).unwrap().0, false);
+    assert!(!report(&conn, DEVICE, &hash).unwrap().0);
 }
 
 #[test]
@@ -185,7 +185,7 @@ fn a_file_that_a_live_source_version_still_holds_is_kept() {
     assert_eq!(applied.kept, vec![hash.clone()]);
     assert!(blobs.exists(&hash).unwrap());
     assert_eq!(rows(&conn, "blob_location_no_sync"), 1);
-    assert_eq!(report(&conn, DEVICE, &hash).unwrap().0, true);
+    assert!(report(&conn, DEVICE, &hash).unwrap().0);
 }
 
 #[test]
@@ -205,7 +205,7 @@ fn only_this_devices_rows_are_touched() {
     assert!(source_repo::blob_location(&conn, OTHER_DEVICE, &hash)
         .unwrap()
         .is_some());
-    assert_eq!(report(&conn, OTHER_DEVICE, &hash).unwrap().0, true);
+    assert!(report(&conn, OTHER_DEVICE, &hash).unwrap().0);
 }
 
 #[test]
@@ -254,7 +254,7 @@ fn a_file_that_cannot_be_deleted_is_reported_and_retried_without_blocking_the_ot
         1,
         "the location stays so that the next run retries"
     );
-    assert_eq!(report(&conn, DEVICE, &stuck).unwrap().0, true);
+    assert!(report(&conn, DEVICE, &stuck).unwrap().0);
 
     let fixed = broken.0;
     let retried = apply_pending_removals(&conn, &fixed, DEVICE, &clock()).unwrap();
