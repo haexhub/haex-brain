@@ -1,4 +1,4 @@
-use brain_core::package::license::{obligations, LicenseStatus};
+use brain_core::package::license::{may_share_archived_copy, obligations, LicenseStatus};
 
 use super::*;
 
@@ -165,4 +165,118 @@ fn obligations_of_a_read_license_reach_the_shared_rule() {
     assert_eq!(duty.license.as_deref(), Some("CC BY-SA 4.0"));
     assert!(duty.attribution);
     assert!(duty.share_alike);
+}
+
+#[test]
+fn a_tagged_creative_commons_identifier_is_read_only_when_complete() {
+    assert_eq!(
+        known("SPDX-License-Identifier: CC-BY-4.0").name,
+        "CC BY 4.0"
+    );
+    assert_eq!(
+        known("SPDX-License-Identifier: cc-by-nc-sa-4.0").name,
+        "CC BY-NC-SA 4.0"
+    );
+    assert_eq!(known("SPDX-License-Identifier: CC0-1.0").name, "CC0 1.0");
+    for statement in [
+        "SPDX-License-Identifier: CC-BY-4.0-garbage",
+        "SPDX-License-Identifier: CC-BY-SA-4.0-extra",
+        "SPDX-License-Identifier: CC-BY-SA-SA-4.0",
+        "SPDX-License-Identifier: CC-BY-SA-NC-4.0",
+        "SPDX-License-Identifier: CC0-2.0",
+    ] {
+        assert!(is_unknown(statement), "{statement}");
+    }
+}
+
+#[test]
+fn a_license_name_offered_with_an_alternative_is_unknown() {
+    for statement in [
+        "MIT License OR BSD-4-Clause",
+        "BSD-4-Clause or MIT License",
+        "Licensed under the Apache License, Version 2.0 or the BSD-4-Clause license",
+        "MIT-Lizenz oder BSD-4-Clause",
+        "BSD-4-Clause oder MIT-Lizenz",
+        "Lizenziert unter der Apache-Lizenz, Version 2.0 und der BSD-4-Clause",
+        "Licensed CC BY 4.0 or BSD-4-Clause",
+        "Lizenz: CC BY 4.0 oder BSD-4-Clause",
+        "CC0 or BSD-4-Clause",
+    ] {
+        assert!(is_unknown(statement), "{statement}");
+    }
+    assert_eq!(known("MIT License").name, "MIT");
+    assert_eq!(known("MIT-Lizenz").name, "MIT");
+}
+
+#[test]
+fn a_conjunction_outside_the_license_does_not_hide_it() {
+    for statement in [
+        "Copyright Alice and Bob. All rights reserved.",
+        "Copyright Alice und Bob. Alle Rechte vorbehalten.",
+        "All rights reserved and protected by copyright law.",
+        "Alle Rechte vorbehalten und urheberrechtlich geschützt.",
+    ] {
+        let status = license_from_statement(statement);
+        assert_eq!(status.statement(), "all rights reserved", "{statement}");
+        assert!(!may_share_archived_copy(&status), "{statement}");
+    }
+    assert_eq!(
+        known("Copyright Alice and Bob. Licensed under the MIT License.").name,
+        "MIT"
+    );
+    assert_eq!(
+        known("© Alice und Bob. Veröffentlicht unter der MIT-Lizenz.").name,
+        "MIT"
+    );
+}
+
+#[test]
+fn an_explicit_cc0_version_other_than_1_0_is_unknown() {
+    for statement in [
+        "Creative Commons Zero 2.0",
+        "CC0 2.0",
+        "CC Zero 1.1",
+        "Released under CC0 2.0.",
+        "Lizenz: CC0 2.0",
+    ] {
+        assert!(is_unknown(statement), "{statement}");
+    }
+    for statement in [
+        "Creative Commons Zero 1.0",
+        "CC0",
+        "CC0 1.0 Universal",
+        "Lizenz: CC0 1.0",
+    ] {
+        assert_eq!(known(statement).name, "CC0 1.0", "{statement}");
+    }
+}
+
+#[test]
+fn cc_by_in_unrelated_prose_states_no_license() {
+    for statement in [
+        "sent cc by John",
+        "Please send the report cc by Friday to the whole team.",
+        "Die Mail ging in cc by Max an alle.",
+        "Bitte das Protokoll cc by Montag an das Team schicken.",
+    ] {
+        assert!(is_unknown(statement), "{statement}");
+    }
+    assert_eq!(known("CC BY 4.0").name, "CC BY 4.0");
+    assert_eq!(known("Licensed CC BY 4.0").name, "CC BY 4.0");
+}
+
+#[test]
+fn a_short_form_after_a_licensing_word_is_read_in_english_and_german() {
+    for statement in [
+        "Lizenz: CC BY-SA 4.0",
+        "Lizenziert unter CC BY-SA 4.0",
+        "Veröffentlicht unter CC BY-SA 4.0",
+        "License: CC BY-SA 4.0",
+        "Licensed under CC BY-SA 4.0",
+    ] {
+        let license = known(statement);
+        assert_eq!(license.name, "CC BY-SA 4.0", "{statement}");
+        assert!(license.requires_attribution, "{statement}");
+        assert!(license.requires_share_alike, "{statement}");
+    }
 }

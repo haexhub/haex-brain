@@ -1,10 +1,10 @@
 //! License status from what a source states (FR-076, FR-077): a known license, read from an SPDX
 //! identifier, a license name or a Creative Commons statement in English or German, or
 //! `unknown`. Nothing is assumed: a statement that names no license, names one this module does
-//! not know, combines several (an SPDX expression with `OR`/`AND`) or contradicts itself is
-//! `unknown`. The terms of a known license (redistribution, quotation, attribution, share-alike)
-//! are those the license text itself grants or asks for; the shared rule in
-//! `brain_core::package::license` decides what may leave.
+//! not know, combines several (an SPDX expression with `OR`/`AND`, a license named next to
+//! "or"/"and" or "oder"/"und") or contradicts itself is `unknown`. The terms of a known license
+//! (redistribution, quotation, attribution, share-alike) are those the license text itself grants
+//! or asks for; the shared rule in `brain_core::package::license` decides what may leave.
 
 use std::sync::LazyLock;
 
@@ -157,26 +157,15 @@ fn is_creative_commons_id(id: &str) -> bool {
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("cc"))
 }
 
+/// A whole Creative Commons identifier as SPDX spells it: its elements in their fixed order, each
+/// at most once, and an optional version.
+static CREATIVE_COMMONS_ID: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(?:CC0(?:-1\.0)?|CC-BY(?:-NC)?(?:-SA|-ND)?(?:-\d\.\d)?)$")
+        .expect("valid Creative Commons identifier pattern")
+});
+
 fn single_creative_commons(id: &str) -> Finding {
-    let parts: Vec<&str> = id.split('-').collect();
-    let valid = match parts.as_slice() {
-        [cc0] if cc0.eq_ignore_ascii_case("CC0") => true,
-        [cc0, version] if cc0.eq_ignore_ascii_case("CC0") && *version == "1.0" => true,
-        [cc, by, rest @ ..] if cc.eq_ignore_ascii_case("CC") && by.eq_ignore_ascii_case("BY") => {
-            let mut terms = rest.iter().copied().peekable();
-            let mut valid = true;
-            while matches!(terms.peek(), Some(term) if ["NC", "SA", "ND"].iter().any(|allowed| term.eq_ignore_ascii_case(allowed)))
-            {
-                terms.next();
-            }
-            if let Some(version) = terms.next() {
-                valid &= is_version(version) && terms.next().is_none();
-            }
-            valid && terms.next().is_none()
-        }
-        _ => false,
-    };
-    if !valid {
+    if !CREATIVE_COMMONS_ID.is_match(id) {
         return None;
     }
     match creative_commons_findings(&words(id)).as_slice() {
@@ -204,20 +193,30 @@ static NAMES: LazyLock<[(Regex, KnownLicense); 3]> = LazyLock::new(|| {
 });
 
 fn name_findings(statement: &str) -> Vec<Finding> {
-    let findings: Vec<Finding> = NAMES
+    NAMES
         .iter()
-        .filter(|(pattern, _)| pattern.is_match(statement))
-        .map(|(_, license)| Some(license.clone()))
-        .collect();
-    if !findings.is_empty()
-        && words(statement)
-            .iter()
-            .any(|word| matches!(word.as_str(), "or" | "and"))
-    {
-        vec![None]
-    } else {
-        findings
-    }
+        .flat_map(|(pattern, license)| {
+            pattern.find_iter(statement).map(|found| {
+                // "All rights reserved" grants nothing, so it is never offered as an alternative;
+                // an "and" next to it joins prose ("All rights reserved and protected").
+                let combined = license.allows_redistribution
+                    && joins_another(
+                        &words(&statement[..found.start()]),
+                        &words(&statement[found.end()..]),
+                    );
+                (!combined).then(|| license.clone())
+            })
+        })
+        .collect()
+}
+
+/// Whether a license mention stands next to "or"/"and" ("oder"/"und"): offered with an
+/// alternative or combined with another license, which this module does not read.
+fn joins_another(before: &[String], after: &[String]) -> bool {
+    [before.last(), after.first()]
+        .into_iter()
+        .flatten()
+        .any(|word| matches!(word.as_str(), "or" | "and" | "oder" | "und"))
 }
 
 /// Lowercase words; everything but letters, digits and inner dots separates them.
@@ -299,15 +298,17 @@ fn creative_commons_findings(words: &[String]) -> Vec<Finding> {
                 1
             };
             let explicit_version = rest.get(prefix).filter(|word| is_version(word));
+            let end = index + prefix + usize::from(explicit_version.is_some());
             findings.push(
-                if explicit_version.is_some_and(|version| version != "1.0") {
+                if explicit_version.is_some_and(|version| version != "1.0")
+                    || joins_another(&words[..index], &words[end..])
+                {
                     None
                 } else {
                     Some(license("CC0 1.0", NONE))
                 },
             );
-            let version_count = if explicit_version.is_some() { 1 } else { 0 };
-            index += prefix + version_count;
+            index = end;
             continue;
         }
         let prefix = if starts_with(rest, &["creative", "commons"]) {
@@ -319,19 +320,22 @@ fn creative_commons_findings(words: &[String]) -> Vec<Finding> {
             continue;
         };
         if prefix == 1 && index > 0 {
-            let licensing_context = words[..index]
-                .iter()
-                .rev()
-                .take(5)
-                .any(|word| matches!(word.as_str(), "license" | "licensed" | "under"));
+            let licensing_context = words[..index].iter().rev().take(5).any(|word| {
+                matches!(
+                    word.as_str(),
+                    "license" | "licensed" | "under" | "lizenz" | "lizenziert" | "unter"
+                )
+            });
             if !licensing_context {
                 index += 1;
                 continue;
             }
         }
         let (finding, consumed) = creative_commons_terms(&rest[prefix..]);
-        findings.extend(finding);
-        index += prefix + consumed;
+        let end = index + prefix + consumed;
+        let combined = joins_another(&words[..index], &words[end..]);
+        findings.extend(finding.map(|finding| finding.filter(|_| !combined)));
+        index = end;
     }
     findings
 }
