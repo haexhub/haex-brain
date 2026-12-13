@@ -78,7 +78,7 @@ pub fn file_added(
 
 /// A file was removed from this device: marks it absent and reports that. A device that never
 /// held the file has nothing to report, and a report it already made is only brought up to date.
-pub fn file_removed(
+pub fn file_absent(
     conn: &Connection,
     device: &str,
     hash: &BlobId,

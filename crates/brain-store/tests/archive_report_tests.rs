@@ -146,7 +146,7 @@ fn removing_a_file_marks_it_absent_and_reports_that() {
     let clock = clock(2_000_000);
     archive_report::file_added(&conn, DEVICE, &hash, "al/pha", &clock).unwrap();
     clock.advance_seconds(DAY);
-    archive_report::file_removed(&conn, DEVICE, &hash, &clock).unwrap();
+    archive_report::file_absent(&conn, DEVICE, &hash, &clock).unwrap();
 
     assert!(
         !source_repo::blob_location(&conn, DEVICE, &hash)
@@ -164,7 +164,7 @@ fn removing_a_file_marks_it_absent_and_reports_that() {
 fn removing_a_file_this_device_never_held_creates_no_report() {
     let conn = db();
     let hash = blob(&conn, b"alpha");
-    archive_report::file_removed(&conn, DEVICE, &hash, &clock(1)).unwrap();
+    archive_report::file_absent(&conn, DEVICE, &hash, &clock(1)).unwrap();
     assert_eq!(rows(&conn, "archive_location_report"), 0);
     assert_eq!(rows(&conn, "blob_location_no_sync"), 0);
 }
