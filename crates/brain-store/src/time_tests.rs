@@ -53,3 +53,45 @@ fn text_that_is_not_the_stored_form_is_refused() {
         assert_eq!(from_text(text), None, "{text:?}");
     }
 }
+
+#[test]
+fn every_timestamp_that_is_written_is_read_back_unchanged() {
+    for seconds in [
+        i64::MIN,
+        i64::MIN + 1,
+        -62_167_219_201,
+        -62_167_219_200,
+        -1,
+        0,
+        253_402_300_799,
+        253_402_300_800,
+        i64::MAX - 1,
+        i64::MAX,
+    ] {
+        let text = to_text(at(seconds));
+        assert_eq!(from_text(&text), Some(at(seconds)), "{seconds} as {text}");
+    }
+}
+
+#[test]
+fn text_beyond_the_range_of_a_timestamp_is_refused_without_a_panic() {
+    for text in [
+        "99999999999999999-01-01T00:00:00Z",
+        "-99999999999999999-01-01T00:00:00Z",
+        "292277026597-01-01T00:00:00Z",
+        "-292277026597-01-01T00:00:00Z",
+        "9223372036854775807-12-31T23:59:59Z",
+    ] {
+        assert_eq!(from_text(text), None, "{text:?}");
+    }
+}
+
+#[test]
+fn the_first_second_of_year_10000_is_written_in_a_form_that_reads_back() {
+    assert_eq!(to_text(at(253_402_300_799)), "9999-12-31T23:59:59Z");
+    assert_eq!(to_text(at(253_402_300_800)), "10000-01-01T00:00:00Z");
+    assert_eq!(
+        from_text("10000-01-01T00:00:00Z"),
+        Some(at(253_402_300_800))
+    );
+}
