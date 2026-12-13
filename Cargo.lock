@@ -266,6 +266,7 @@ dependencies = [
  "gix",
  "lopdf",
  "pdf-extract",
+ "regex",
  "reqwest",
 ]
 
