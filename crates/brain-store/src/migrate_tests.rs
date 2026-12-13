@@ -286,3 +286,106 @@ fn removed_content_keeps_hashes_never_file_contents() {
         assert!(result.is_err(), "{malformed}");
     }
 }
+
+// ---- device-local conventions (T047) ----
+
+const HASH: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+const REGISTERED: &str = "0b6c1a52-3f1e-4d34-9d3a-6c1b7e3c9a10";
+const UNREGISTERED: &str = "9d9d9d9d-0000-4000-8000-000000000000";
+
+fn insert_location(conn: &Connection, device: &str) -> rusqlite::Result<usize> {
+    conn.execute(
+        "INSERT INTO blob_location_no_sync (sha256, vault_device_uuid, path_under_brain_folder, present)
+         VALUES (?1, ?2, 'e3/b0/e3b0c442', 1)",
+        (HASH, device),
+    )
+}
+
+#[test]
+fn a_blob_location_write_succeeds_for_the_registered_device_and_is_rejected_for_another() {
+    let conn = cli_connection();
+    conn.execute(
+        "INSERT INTO known_devices (vault_device_uuid) VALUES (?1)",
+        [REGISTERED],
+    )
+    .unwrap();
+    conn.execute("INSERT INTO blob (sha256, size) VALUES (?1, 0)", [HASH])
+        .unwrap();
+
+    insert_location(&conn, REGISTERED).unwrap();
+    let error = insert_location(&conn, UNREGISTERED).unwrap_err();
+    assert!(error.to_string().contains("FOREIGN KEY"), "{error}");
+}
+
+fn foreign_key_targets(conn: &Connection, table: &str) -> Vec<(String, String)> {
+    conn.prepare("SELECT \"table\", \"from\" FROM pragma_foreign_key_list(?1)")
+        .unwrap()
+        .query_map([table], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+#[test]
+fn device_local_tables_reference_known_devices_and_synchronised_tables_never_reference_them() {
+    let conn = cli_connection();
+    let mut checked_local = 0;
+    for table in tables(&conn) {
+        let virtual_table: bool = conn
+            .query_row(
+                "SELECT sql LIKE 'CREATE VIRTUAL%' FROM sqlite_master WHERE name = ?1",
+                [&table],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let targets = foreign_key_targets(&conn, &table);
+        if table.ends_with("_no_sync") && !virtual_table {
+            checked_local += 1;
+            assert!(
+                targets
+                    .iter()
+                    .any(|(target, column)| target == "known_devices"
+                        && column == "vault_device_uuid"),
+                "{table} needs a foreign key from vault_device_uuid to known_devices"
+            );
+        } else {
+            assert!(
+                targets
+                    .iter()
+                    .all(|(target, _)| !target.ends_with("_no_sync")),
+                "{table} is synchronised and must not reference a device-local table"
+            );
+        }
+    }
+    assert!(checked_local >= 1, "blob_location_no_sync is device-local");
+}
+
+#[test]
+fn the_archive_location_report_is_synchronised() {
+    let conn = cli_connection();
+    assert!(has_table(&conn, "archive_location_report"));
+    let columns: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('archive_location_report') ORDER BY cid")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        columns,
+        vec!["sha256", "vault_device_uuid", "present", "checked_at"]
+    );
+}
+
+#[test]
+fn the_first_numbered_files_are_base_wiki_and_sources() {
+    let names: Vec<&str> = shared_migrations()
+        .unwrap()
+        .iter()
+        .map(|m| m.name)
+        .collect();
+    assert_eq!(
+        &names[..3],
+        ["0000_base.sql", "0001_wiki.sql", "0002_sources.sql"]
+    );
+}
