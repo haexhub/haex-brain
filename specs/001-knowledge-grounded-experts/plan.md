@@ -6,7 +6,7 @@
 
 ## Summary
 
-haex-brain becomes a core part of haex-vault, but the knowledge base is deliberately independent of any language model: its crates never depend on a model, and other agents and models can read it and propose to it through the same interface the assistant's own model uses. The logic that decides things (quote verification, claim validation, conflict detection, credibility, intake, routing of results, verification, replay) is written as pure Rust in a workspace of small crates that know nothing about Tauri. haex-vault embeds those crates and supplies the ports they need: its encrypted CRDT-synchronised database for the wiki, its vault folder for archived sources, its language models, its network access with per-source permission, and its chat as the way to operate everything. A native command-line tool over the same crates serves development, evals and seeding.
+haex-brain becomes a core part of haex-vault, but the knowledge base is deliberately independent of any language model: its crates never depend on a model, and other agents and models can read it and propose to it through the same interface the assistant's own model uses. The logic that decides things (quote verification, claim validation, conflict detection, credibility, intake, routing of results, verification, replay) is written as pure Rust in a workspace of small crates that know nothing about Tauri. haex-vault embeds those crates and supplies the ports they need: its encrypted CRDT-synchronised database for the wiki (including source fingerprints and evidence excerpts), its vault folder for the full copies a user explicitly asks for, its language models, its network access with per-source permission, and its chat as the way to operate everything. A native command-line tool over the same crates serves development, evals and seeding.
 
 The language model only proposes (structure of a claim, a rendering, a suspected conflict, a plan, code); deterministic code decides and every model output is recorded with the exact model and adapter identity. That record is also what a later training milestone consumes: verified runs can be exported as examples, and stored evaluation tasks replay against any model version, so a new adapter is promoted only on measured improvement.
 
@@ -18,7 +18,7 @@ Plan depth follows the earlier agreement: Stories 1 to 3 are designed in detail,
 
 **Primary Dependencies**: `rusqlite` (SQLite), `serde`/`serde_json`/`toml`, `uuid`, `sha2`, `unicode-normalization`, `regex`; HTTP and git through a port, with a native implementation using `reqwest` and `gix` (decision in [research.md](research.md) R6); PDF text through a port, implemented in the vault by its existing `pdf-extract` and `lopdf` code (R7); `rquickjs` (QuickJS) as the headless JavaScript sandbox for checks (R8); `thiserror`. In haex-vault: `haex-crdt`, `llama-cpp-2` and the existing chat, `model_jobs`, `agent_profiles` and vault-folder modules, used through ports, never imported by the pure crates.
 
-**Storage**: Tables in the vault database (SQLite, CRDT-tracked, synchronised across the user's own devices), created by migrations that ship in this repository as plain SQL. Archived source files are content-addressed and stay on the device that acquired them, in a `brain/` subfolder of the vault folder; which device holds which file, and the full-text index, are device-local `_no_sync` tables (ADR-0018 pattern). Users who want files on several devices create the vault's own sync rules. See R3, R4.
+**Storage**: Tables in the vault database (SQLite, CRDT-tracked, synchronised across the user's own devices), created by migrations that ship in this repository as plain SQL. Sources are stored minimally (R16): each source version keeps a fingerprint (hashes of the original bytes and of the normalised extracted text, size, content type, retrieval details, extractor version, commit id or page count where they apply), and each quote keeps an evidence excerpt of at most 1500 characters; both synchronise with the wiki. Fetched bytes and extracted text are held in memory only for the intake or re-check that fetched them. Only when the user asks to keep a full copy are the original file and its extracted text stored, content-addressed, on the device that fetched them, in a `brain/` subfolder of the vault folder; which device holds which full copy, and the full-text index, are device-local `_no_sync` tables (ADR-0018 pattern). Users who want full copies on several devices create the vault's own sync rules. See R3, R4, R16.
 
 **Testing**: `cargo test` per crate; test bodies in separate files (`*_tests.rs` or `tests/`), as the spaex constitution requires; fixtures for sources, quotes (German and English), validators and conflict pairs; a fake model port with recorded outputs so intake and runs are reproducible; evaluation tasks under `evals/` (the black hole task first).
 
@@ -28,9 +28,9 @@ Plan depth follows the earlier agreement: Stories 1 to 3 are designed in detail,
 
 **Performance Goals**: The quote check and structured validation of a claim run in milliseconds and never call a model; an intake of one claim is dominated by the model call. The spec sets no latency criterion; the working target is a search over a wiki of tens of thousands of claims in under one second on the reference laptop, to be confirmed by a benchmark in the evaluation set. No throughput targets beyond that for this milestone.
 
-**Constraints**: No file above 500 lines; side effects only in ports and edges; identical inputs give identical outcomes except where a recorded model output is replayed (FR-042, FR-043); external fetching only from sources the project permitted (FR-028); the wiki and archived third-party sources never enter this public repository; hand-written code contains no absolute local paths.
+**Constraints**: No file above 500 lines; side effects only in ports and edges; identical inputs give identical outcomes except where a recorded model output is replayed (FR-042, FR-043); external fetching only from sources the project permitted (FR-028); the wiki, evidence excerpts and full copies of third-party sources never enter this public repository; stored source data does not grow with the size of a source unless the user keeps a full copy (FR-006, FR-096); hand-written code contains no absolute local paths.
 
-**Scale/Scope**: One user, three experts (JavaScript, physics, mathematics), wikis from hundreds to tens of thousands of claims, archived sources up to a few GB per vault.
+**Scale/Scope**: One user, three experts (JavaScript, physics, mathematics), wikis from hundreds to tens of thousands of claims, a fingerprint per source version and an excerpt of at most 1500 characters per quote; full copies only where the user asked for them.
 
 ## Constitution Check
 
@@ -48,7 +48,7 @@ Two constitutions exist. The Spec Kit file `.specify/memory/constitution.md` is 
 | Do not abstract merely because things look similar (general coding) | Pass | Validators per claim type stay separate; shared parts are drawn out only where the rule is the same (for example the quote normaliser). |
 | graphify-first authoring and reuse check (graphify, speckit-reuse-plan) | Pass | The reuse step ran before the plan; its result stands unchanged under `## Reuse`, with an addendum for what haex-vault already offers. The graph of this repository is empty until code exists and is refreshed per the principle. |
 | Phasing discipline: later phases specified in advance but not implemented before their prerequisites are in use (spaex-constitution) | Pass | Stories 7 and 8 constrain the data model only; training is prepared by records and export, not implemented. |
-| No secrets or absolute local paths in git (repo-safety) | Pass | Model credentials stay in the vault's own secret store; wiki and archives are outside the repository; paths come from the vault's path service or CLI arguments. |
+| No secrets or absolute local paths in git (repo-safety) | Pass | Model credentials stay in the vault's own secret store; wiki, excerpts and full copies are outside the repository; paths come from the vault's path service or CLI arguments. |
 | No agent self-reference in artifacts, conventional commits (general coding, git-workflow) | Pass | Applied to every commit of this series. |
 | Constitution covers the chosen language | Gap, noted | The constitution has atoms for JavaScript, TypeScript and Python, none for Rust. The general rules above apply; adding a Rust atom is a candidate for the atoms repository, not a blocker. |
 
@@ -62,7 +62,9 @@ Extended: nothing.
 
 New:
 
-- source archiver (web page, local text file, code repository with exact revision)
+- source fetcher and fingerprinter (web page, local text file, PDF, file of a code repository at an exact commit); full text held only in memory; full copy only on request
+- evidence excerpt (paragraph around a quote, at most 1500 characters, cut at sentence boundaries from per-language data)
+- re-check by re-fetch (same version, new version, unreachable)
 - PDF text extraction
 - quote normaliser and verifier
 - per-language number, unit and term reader
@@ -93,12 +95,27 @@ The reuse step above searched this repository only. haex-vault was read afterwar
 | Task dispatch and parallel turns | Orchestrator of spec 068 / ADR-0021: dispatches tasks to executors, holds no power to change data | **Reused as is.** Our splitting by domain runs inside one tool call (`brain_solve`) of an executor; the vault orchestrator is not replaced and not duplicated. |
 | Rights and approval of tools | `agent_profiles`, `permission::decide`, per-profile grants | **Reused**: one set of rights for the whole assistant, none per expert. Network research (FR-028) is a grant. |
 | Database, CRDT, migrations | `haex-crdt` tables, device-scoped data (ADR-0001), migrations | **Reused**; wiki tables are CRDT-tracked tables added by migration. |
-| Vault folder, encrypted subfolders | `instances::vault_paths::VaultPaths`, `files`, `file_sync` | **Extended**: one new subfolder `brain/`, built only through `VaultPaths`. |
+| Vault folder, encrypted subfolders | `instances::vault_paths::VaultPaths`, `files`, `file_sync` | **Extended**: one new subfolder `brain/` for full copies the user asks for, built only through `VaultPaths`. |
 | Shared notes of agents | `agent_memory` (Markdown pages, `[[links]]`) | **Candidate, not the same thing** (owner approved keeping them separate): notes of agents versus claims with verified quotes. Only the `[[Title]]` link convention is adopted; no code is shared. |
 | Network access | extension web bridge, `providers` | A core module may fetch directly (owner decision: only extensions need separate permissions). The per-source permission of FR-028 is our own rule and is enforced in `brain-sources`. |
-| PDF text | `files/extract/pdf.rs` (`pdf-extract` 0.12 on `lopdf` 0.42, spec 044) | **Reused** through a `PdfTextPort` implemented by the vault with this function. **Extended**: it also returns an extractor version string so that `SourceVersion.extractor_version` is recorded. The CLI uses the same two crates. |
+| PDF text | `files/extract/pdf.rs` (`pdf-extract` 0.12 on `lopdf` 0.42, spec 044) | **Reused** through a `PdfTextPort` implemented by the vault with this function. **Extended**: it also returns an extractor version string so that `SourceVersion.extractor_version` is recorded, and page boundaries where the extractor can report them (page of a quote and page count, FR-052). The CLI uses the same two crates. |
 | Use by other agents and models | `mcp_server` (external agents, per-profile grants, ADR-0005), rights groups such as `memory` (ADR-0029) | **Extended**: a new rights group `knowledge` (read, propose; off by default) in `agent_profiles` and the tools of `contracts/knowledge-access.md` offered over the MCP server and to the vault's own agents. `agent_memory` stays closed to external agents; the brain's group is a separate decision. |
-| Device-local data, files across devices | ADR-0018 (`*_no_sync` tables with `vault_device_uuid`), `file_sync` rules, ADR-0015 file access between devices | **Reused**: blob location and full-text index live in `_no_sync` tables; keeping files on several devices is the user's own sync rule. |
+| Device-local data, files across devices | ADR-0018 (`*_no_sync` tables with `vault_device_uuid`), `file_sync` rules, ADR-0015 file access between devices | **Reused**: the location of full-copy files and the full-text index live in `_no_sync` tables; keeping full copies on several devices is the user's own sync rule. |
+
+### Reuse addendum: minimal source storage (2026-12-13)
+
+The owner's decision on source storage (spec Clarifications, Session 2026-12-13; R16) lands on code that already exists from Story 1. It is an extension of that code, not a parallel implementation.
+
+| Need | Existing artifact | Decision |
+|---|---|---|
+| Fetch, extract, fingerprint | `crates/brain-sources/src/archive.rs` (`Archiver::store`), `web.rs`, `pdf_port.rs` | **Extended**: `store` keeps the fingerprint and returns the extracted text to the caller for the quote check and excerpt; it calls `BlobPort` only for a full copy. |
+| Repositories | `crates/brain-sources/src/git.rs` (`snapshot`, `revisions`) | **Extended**: reads one file at the exact commit through `FetchPort`; the whole-tree snapshot, its serialisation format and its byte limit are removed. `revisions` stays. |
+| Ports | `crates/brain-core/src/ports.rs` (`FetchPort`, `PdfText`, `BlobPort`) | **Extended**: `FetchPort` gains reading a file of a repository at a revision; `PdfText` gains page boundaries where known; `BlobPort` serves full copies only. |
+| Quote check | `crates/brain-core/src/quote/{normalize,verify}.rs` | **Reused as is**; the new `quote/excerpt.rs` uses the normalised text and span they produce. |
+| Quote ids | `crates/brain-core/src/ids.rs` | **Extended**: a quote from a repository derives its id from the source-version id, the file path and the normalised span. |
+| Schema | `crates/brain-store/schema/0001_wiki.sql` (`quote`), `0002_sources.sql` (`source_version`, `blob`) | **Extended in place**: no vault has applied these files yet (vault task T066 is open), so they are edited rather than followed by a new migration. Once a vault applies them, changes need a new numbered file. |
+| Persistence | `crates/brain-store/src/source_repo.rs`, `source_repo/locations.rs`, `wiki_repo/quotes.rs`, `history_removal.rs` | **Extended**; full-copy rows go to a new submodule `source_repo/full_copy.rs` so that `source_repo.rs` (409 lines) stays below 500. |
+| Sentence rules, excerpt, re-check | none | **New**: `lang/sentences.rs` with `data/vocab/{de,en}/sentences.toml`, `quote/excerpt.rs` and `recheck.rs` in `brain-core`; `recheck.rs` and `full_copy.rs` in `brain-kb`. |
 
 ## Project Structure
 
@@ -129,7 +146,7 @@ crates/
 │       ├── ids.rs                 # stable portable identifiers (R4)
 │       ├── model_identity.rs      # model + adapter identity (FR-083)
 │       ├── claim/{mod,types,class}.rs   # claim, kind, class, status, evidence status
-│       ├── ports.rs               # FetchPort, BlobPort, PdfTextPort, ClockPort, PermitPort, ActorPort
+│       ├── ports.rs               # FetchPort (incl. file at a commit), BlobPort (full copies only), PdfTextPort, ClockPort, PermitPort, ActorPort
 │       ├── ports_fakes.rs         # in-memory fakes of the ports for tests
 │       ├── actor.rs               # Actor: user, assistant (model identity) or named agent (FR-091)
 │       ├── error.rs               # typed errors
@@ -139,8 +156,9 @@ crates/
 │       ├── validate/              # one file per claim type (FR-039)
 │       │   ├── mod.rs  definition.rs  formula.rs  measured.rs
 │       │   ├── event.rs  software.rs  procedure.rs  assessment.rs  opinion.rs
-│       ├── quote/{normalize,verify}.rs  # quote in source language, location (FR-037)
-│       ├── lang/{mod,numbers,units,terms,negation,hedge}.rs  # data-driven per language
+│       ├── quote/{normalize,verify,excerpt}.rs  # quote in source language, location (FR-037); evidence excerpt (FR-094)
+│       ├── recheck.rs             # re-check decision: same version, new version, unreachable (FR-097, FR-098)
+│       ├── lang/{mod,numbers,units,terms,negation,hedge,sentences}.rs  # data-driven per language
 │       ├── conflict/{mod,detect,structured,candidates,lifecycle}.rs  # detection; resolve, remind, scope (FR-016 to FR-019)
 │       ├── credibility.rs         # source rating and claim credibility, explainable
 │       ├── intake.rs              # proposed → checked → integrated state machine
@@ -153,11 +171,11 @@ crates/
 │   │   ├── 0000_base.sql  0001_wiki.sql  0002_sources.sql
 │   │   ├── 0003_disagreements.sql  0004_frames.sql  0005_runs.sql
 │   │   └── cli_known_devices.sql  # minimal known_devices stub, applied by the CLI host only
-│   └── src/{lib,migrate,wiki_repo,disagreement_repo,source_repo,run_repo,fts,history_removal,archive_report}.rs
+│   └── src/{lib,migrate,wiki_repo,disagreement_repo,source_repo,run_repo,fts,history_removal,archive_report}.rs   # wiki_repo: quotes with excerpts and checks; source_repo: fingerprints, full copies
 ├── brain-sources/                 # I/O edge for sources
-│   └── src/{lib,fetch,archive,web,git,pdf_port,permit,license}.rs
+│   └── src/{lib,fetch,archive,web,git,pdf_port,permit,license}.rs   # archive: fetch, transient text, fingerprint, full copy on request; git: file at exact commit
 ├── brain-kb/                      # model-free facade: the knowledge base's own interface
-│   └── src/{lib,read,propose,actor,access,upkeep}.rs   # ask, search, origin, disagreements, propose; access checks; upkeep without user action
+│   └── src/{lib,read,propose,actor,access,upkeep,recheck,full_copy}.rs   # ask, search, origin, disagreements, propose; access checks; upkeep; re-check by re-fetch; full copy on request
 ├── brain-run/                     # orchestration, verification, evaluation
 │   └── src/
 │       ├── lib.rs  ports.rs  ports_fakes.rs   # ModelPort and its scripted fake; shared ports are in brain-core
@@ -176,7 +194,7 @@ crates/
 └── brain-cli/
     └── src/{main,config,model,wiki,intake,run,eval,sources,history,export}.rs
 data/
-├── vocab/{de,en}/*.toml           # controlled vocabularies, number/negation/hedge rules per language
+├── vocab/{de,en}/*.toml           # controlled vocabularies, number/negation/hedge/sentence rules per language
 └── freshness/policy.toml          # how long each claim type stays fresh; overridable in settings
 evals/
 ├── black-hole/                    # task, reference values, tolerances, expected checks, mixed-convention fixture
@@ -195,7 +213,7 @@ The vault side (separate pull requests in haex-vault, tracked by `docs/integrati
 
 | Story | Depth | Main artifacts |
 |---|---|---|
-| 1 Curated wiki with provenance | Detailed | `brain-core` claim, quote, validate, credibility; `brain-store`; `brain-sources` archiver |
+| 1 Curated wiki with provenance | Detailed | `brain-core` claim, quote, excerpt, re-check decision, validate, credibility; `brain-store`; `brain-sources` fetcher and fingerprinter; `brain-kb` re-check and full copy |
 | 2 Contradictions at intake | Detailed | `brain-core` conflict, `brain-run` intake runner and recording |
 | 3 Cross-domain task | Detailed | `brain-run` route, split, combine; frames; chat tools |
 | 4 Automatic verification | Design level | `verify/*`, QuickJS sandbox, tolerances from reference tasks |

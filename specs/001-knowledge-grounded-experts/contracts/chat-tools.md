@@ -5,7 +5,7 @@ The chat of haex-vault is the way to operate brain. The vault's agent sees these
 | Tool | Purpose | Input | Result |
 |---|---|---|---|
 | `brain_solve` | Solve a task with the fitting experts (Story 3) | `task` text | `run_id`, result reference, report (experts, claims used, frames used, open disagreements, unverified parts), `outcome` |
-| `brain_ask` | Answer a question from the wiki (Stories 1, 2) | `question`, optional `expert` | Answer parts, each with claim ids, quote, source version, credibility; disagreements and positions shown side by side; gaps stated |
+| `brain_ask` | Answer a question from the wiki (Stories 1, 2) | `question`, optional `expert` | Answer parts, each with claim ids, quote with evidence excerpt, source version, re-check state, credibility; disagreements and positions shown side by side; gaps stated |
 | `brain_search` | Search the wiki without a model (Story 9) | terms or structured query | Ranked claims with the same evidence fields as `brain_ask` |
 | `brain_viewpoints` | Read positions on a question without a model | `question` | Positions with holders and sources, unranked |
 | `brain_propose` | Offer knowledge for intake (Story 1) | claim text, source (locator or text), optional expert and frame | `proposal_id`, stage, check results or rejection reason |
@@ -13,8 +13,9 @@ The chat of haex-vault is the way to operate brain. The vault's agent sees these
 | `brain_disagreements` | List open disagreements | optional expert | Disagreements with claims side by side |
 | `brain_decide` | Record the user's decision on a disagreement | `disagreement_id`, decision, optional note | Updated disagreement. Offered only through the vault's approval path, since the decision is the user's |
 | `brain_rate_source` | Override a source credibility | `source_id`, level, reasons | New rating with history |
-| `brain_where_from` | Show where a claim comes from | `claim_id` | Quote, archived source version, retrieval details, chain to primary source |
-| `brain_research` | Research a missing topic in permitted sources (Story 6) | topic, optional expert | Proposals created, sources archived, claims integrated or held |
+| `brain_where_from` | Show where a claim comes from | `claim_id` | Quote with evidence excerpt and position, source-version fingerprint, retrieval details, re-check state (last verification with date, device and version, or "original no longer reachable"), chain to primary source; the full-copy location only when a full copy exists |
+| `brain_keep_full_copy` | Keep a full copy of a source (FR-096) | `source_id` | The source is fetched again; the full copy and the version it belongs to, or why none could be made (source unreachable, earlier version's bytes gone). Explicit user action |
+| `brain_research` | Research a missing topic in permitted sources (Story 6) | topic, optional expert | Proposals created, sources fingerprinted with evidence excerpts, claims integrated or held |
 | `brain_eval` | Replay evaluation tasks (Story 5) | selection, optional model identity | Per-task and total comparison against the baseline |
 | `brain_export_training` | Export verified runs (FR-084) | selection | Export id and file reference; explicit user action |
 | `brain_promote_model` | Record a switch to a new model or adapter version (FR-086) | `model_identity_id`, `comparison_ref` | Promotion record; explicit user action |
@@ -22,6 +23,6 @@ The chat of haex-vault is the way to operate brain. The vault's agent sees these
 ## Rules
 
 1. Tools never bypass intake: `brain_propose` and `brain_research` end in the same checks as anything else.
-2. A tool that changes user-owned decisions (`brain_decide`, `brain_rate_source`, `brain_promote_model`, `brain_export_training`) goes through the vault's approval, not auto-approval; the vault orchestrator of ADR-0021 may relay but not approve.
+2. A tool that changes user-owned decisions (`brain_decide`, `brain_rate_source`, `brain_keep_full_copy`, `brain_promote_model`, `brain_export_training`) goes through the vault's approval, not auto-approval; the vault orchestrator of ADR-0021 may relay but not approve.
 3. Answers shown in chat are produced from tool results; the wording of an answer is the model's, the evidence in it is only what the result carries.
 4. Package tools for Stories 7 and 8 (`brain_seed`, `brain_export_package`, `brain_import_package`) are added with those stories and follow rule 2.
