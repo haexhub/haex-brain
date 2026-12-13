@@ -92,10 +92,13 @@ pub(crate) fn with_savepoint<T>(
             Ok(value)
         }
         Err(error) => {
-            conn.execute_batch(
+            // SQLite may already have rolled the whole transaction back (a full database does),
+            // and then there is no savepoint left to undo. The cause of the failure is the error
+            // to report either way.
+            let _ = conn.execute_batch(
                 "ROLLBACK TO SAVEPOINT brain_store_atomic_write;
                  RELEASE SAVEPOINT brain_store_atomic_write",
-            )?;
+            );
             Err(error)
         }
     }
