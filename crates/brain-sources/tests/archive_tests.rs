@@ -8,11 +8,20 @@ use brain_core::error::PortError;
 use brain_core::ids::{BlobId, SourceVersionId};
 use brain_core::ports::{BlobPort, Timestamp};
 use brain_sources::archive::{Archived, SourcesError};
+use brain_sources::git::archive_repository;
 use brain_sources::web::{archive_text_file, archive_web_page};
 use common::{fetched, new_version, source, World, DEVICE};
 
 const PAGE: &str = "https://example.org/wiki/Black_hole";
 const NOTES: &str = "notes/black-hole.txt";
+const REPO: &str = "https://example.org/physics/simulation.git";
+const COMMIT: &str = "3f2a9c1e5b7d4a6f8e0c2b4d6f8a0c2e4b6d8f0a";
+
+fn repository_snapshot(bytes: &[u8], revision: Option<&str>) -> brain_core::ports::Fetched {
+    let mut snapshot = fetched(REPO, bytes, None);
+    snapshot.metadata.revision = revision.map(str::to_owned);
+    snapshot
+}
 
 #[test]
 fn a_web_page_is_archived_as_its_html_bytes_with_retrieval_details() {
@@ -104,9 +113,13 @@ fn a_source_that_is_not_permitted_fails_before_any_port_call() {
     let world = World::new();
     world.fetch.respond(PAGE, fetched(PAGE, b"<p>x</p>", None));
     world.fetch.respond(NOTES, fetched(NOTES, b"x", None));
+    world
+        .fetch
+        .respond(REPO, repository_snapshot(b"tree", Some(COMMIT)));
     for result in [
         archive_web_page(&world.archiver(), &source(PAGE, &[])),
         archive_text_file(&world.archiver(), &source(NOTES, &[])),
+        archive_repository(&world.archiver(), &source(REPO, &[])),
     ] {
         assert!(
             matches!(
@@ -168,4 +181,59 @@ fn version_ids_follow_the_core_derivation() {
         version.id,
         SourceVersionId::derive(&src.id, &BlobId::of(b"<p>id</p>"))
     );
+}
+
+#[test]
+fn a_repository_is_archived_with_its_exact_revision_as_the_version() {
+    let world = World::new();
+    world.permit.allow(REPO);
+    world.fetch.respond(
+        REPO,
+        repository_snapshot(b"files at the commit", Some(COMMIT)),
+    );
+    let version = new_version(archive_repository(&world.archiver(), &source(REPO, &[])).unwrap());
+    assert_eq!(version.revision.as_deref(), Some(COMMIT));
+    assert_eq!(
+        world.blobs.get(&version.archive_hash).unwrap(),
+        b"files at the commit"
+    );
+    assert_eq!(version.retrieved_from, REPO);
+}
+
+#[test]
+fn a_repository_without_an_exact_revision_is_refused_and_nothing_is_stored() {
+    for revision in [
+        None,
+        Some("main"),
+        Some("3f2a9c1"),
+        Some(" "),
+        Some("3F2A9C1E5B7D4A6F8E0C2B4D6F8A0C2E4B6D8F0A"),
+    ] {
+        let world = World::new();
+        world.permit.allow(REPO);
+        world
+            .fetch
+            .respond(REPO, repository_snapshot(b"files", revision));
+        let error = archive_repository(&world.archiver(), &source(REPO, &[])).unwrap_err();
+        assert_eq!(
+            error,
+            SourcesError::NotExactRevision {
+                locator: REPO.into(),
+                found: revision.map(str::to_owned),
+            }
+        );
+        assert!(world.blobs.is_empty(), "{revision:?}");
+    }
+}
+
+#[test]
+fn a_sha256_repository_revision_is_exact_too() {
+    let world = World::new();
+    world.permit.allow(REPO);
+    let sha256 = "a".repeat(64);
+    world
+        .fetch
+        .respond(REPO, repository_snapshot(b"files", Some(&sha256)));
+    let version = new_version(archive_repository(&world.archiver(), &source(REPO, &[])).unwrap());
+    assert_eq!(version.revision, Some(sha256));
 }
