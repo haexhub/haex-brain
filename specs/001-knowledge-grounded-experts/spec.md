@@ -245,7 +245,7 @@ The knowledge base is not tied to the assistant's own language model. Other agen
 **Provenance and sources**
 
 - **FR-005**: Every claim MUST be linked to at least one source; a proposal without a traceable source MUST be rejected with a reason.
-- **FR-006**: For every source the system MUST keep an archived copy of the content as it was when the claim was taken from it, plus where and when it was retrieved, so that the origin can be questioned even when the original is gone or has changed.
+- **FR-006**: For every source the system MUST keep an archived copy of the content as it was when the claim was taken from it, plus where and when it was retrieved and the content type reported at retrieval, so that the origin can be questioned even when the original is gone or has changed.
 - **FR-007**: When a source is retrieved again and its content differs, the system MUST store the new content as a new version of the source and keep all earlier versions.
 - **FR-008**: The system MUST record, where known, the chain from a secondary source to the primary source it relies on, and MUST NOT count sources that merely repeat one another as independent confirmation.
 - **FR-009**: Every source MUST carry a credibility rating with stated reasons; ratings MUST be visible with every claim, MUST be changeable by the user, and MUST keep their history.

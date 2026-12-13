@@ -10,7 +10,12 @@ workspace = true
 
 [dependencies]
 brain-core.workspace = true
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["blocking"] }
 gix.workspace = true
 pdf-extract.workspace = true
 lopdf.workspace = true
+regex.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+uuid.workspace = true
