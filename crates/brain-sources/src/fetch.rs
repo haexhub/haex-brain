@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use brain_core::error::PortError;
 use brain_core::ports::{ClockPort, FetchMetadata, FetchPort, Fetched, PortResult, Timestamp};
-use reqwest::blocking::Client;
-use reqwest::header::{CONTENT_TYPE, LOCATION};
+use reqwest::blocking::{Client, Response};
+use reqwest::header::{HeaderName, CONTENT_TYPE, LOCATION};
 use reqwest::redirect::Policy;
 use reqwest::Url;
 
@@ -170,11 +170,8 @@ impl<C: ClockPort> NativeFetch<C> {
             .map_err(|error| failed(format!("{locator}: {error}")))?;
         let status = response.status();
         if status.is_redirection() {
-            let target = response
-                .headers()
-                .get(LOCATION)
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or("an unnamed location");
+            let target =
+                header(&response, LOCATION).unwrap_or_else(|| "an unnamed location".into());
             return Err(failed(format!(
                 "{locator} redirects ({status}) to {target}; that is another source and needs its own permission"
             )));
@@ -182,11 +179,7 @@ impl<C: ClockPort> NativeFetch<C> {
         if !status.is_success() {
             return Err(failed(format!("{locator}: HTTP {status}")));
         }
-        let content_type = response
-            .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
+        let content_type = header(&response, CONTENT_TYPE);
         let retrieved_from = response.url().to_string();
         let bytes = self.read_limited(response, locator)?;
         Ok(Fetched {
@@ -236,6 +229,15 @@ impl<C: ClockPort> NativeFetch<C> {
             },
         })
     }
+}
+
+/// A header as text; bytes outside UTF-8 become replacement characters rather than dropping a
+/// value the server did send.
+fn header(response: &Response, name: HeaderName) -> Option<String> {
+    response
+        .headers()
+        .get(name)
+        .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
 }
 
 /// A `file://` address or a plain path; any other scheme is not a local file.

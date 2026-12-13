@@ -200,6 +200,26 @@ fn a_page_is_fetched_with_its_content_type_and_address() {
 }
 
 #[test]
+fn a_content_type_that_is_not_plain_ascii_is_still_recorded() {
+    let mut raw = response("200 OK", &[], b"body");
+    let header_end = raw.windows(2).position(|pair| pair == b"\r\n").unwrap() + 2;
+    raw.splice(
+        header_end..header_end,
+        b"Content-Type: text/plain; title=caf\xe9\r\n"
+            .iter()
+            .copied(),
+    );
+    let (base, _) = serve(vec![raw]);
+    let fetched = native(AccessRules::default())
+        .fetch(&format!("{base}/latin1"))
+        .unwrap();
+    assert_eq!(
+        fetched.metadata.content_type.as_deref(),
+        Some("text/plain; title=caf\u{fffd}")
+    );
+}
+
+#[test]
 fn an_error_status_is_a_failed_fetch_naming_the_status() {
     let (base, _) = serve(vec![response("404 Not Found", &[], b"gone")]);
     let error = native(AccessRules::default())
