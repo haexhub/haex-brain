@@ -15,3 +15,7 @@ gix.workspace = true
 pdf-extract.workspace = true
 lopdf.workspace = true
 regex.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+uuid.workspace = true
