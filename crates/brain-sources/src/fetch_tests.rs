@@ -379,3 +379,27 @@ fn revisions_of_a_web_address_are_not_offered() {
         .unwrap_err();
     assert!(matches!(error, PortError::Failed { .. }), "{error:?}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_special_file_is_refused_without_waiting_for_a_writer() {
+    let dir = TempDir::new("fifo");
+    let path = dir.0.join("notes.txt");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&path)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let locator = path.to_str().unwrap().to_owned();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(native(AccessRules::default()).fetch(&locator));
+    });
+    let result = receiver
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("a FIFO without a writer must be refused, not opened and waited on");
+    assert!(
+        matches!(result, Err(PortError::Failed { .. })),
+        "{result:?}"
+    );
+}
