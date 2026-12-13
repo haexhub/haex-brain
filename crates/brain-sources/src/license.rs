@@ -301,7 +301,7 @@ fn creative_commons_findings(words: &[String]) -> Vec<Finding> {
             let explicit_version = rest.get(prefix).filter(|word| is_version(word));
             findings.push(
                 if explicit_version.is_some_and(|version| version != "1.0") {
-                    Some(None)
+                    None
                 } else {
                     Some(license("CC0 1.0", NONE))
                 },
