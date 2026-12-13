@@ -12,7 +12,7 @@ use brain_core::intake::Content;
 use rusqlite::{params, Connection, OptionalExtension};
 use uuid::Uuid;
 
-use crate::codec::{exists, uuid};
+use crate::codec::{require_device, uuid};
 use crate::error::{not_found, StoreResult};
 use crate::wiki_repo::current_revision;
 
@@ -52,18 +52,6 @@ fn structured_text(value: &StructuredValue) -> String {
         atom_words(atom, &mut words);
     }
     words.join(" ")
-}
-
-fn require_device(conn: &Connection, device: &str) -> StoreResult<()> {
-    if exists(
-        conn,
-        "SELECT 1 FROM known_devices WHERE vault_device_uuid = ?1",
-        &[&device],
-    )? {
-        Ok(())
-    } else {
-        Err(not_found("device", device))
-    }
 }
 
 const LIVE: &str = "('integrated', 'disagreeing')";

@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, ToSql};
 use serde::{de::DeserializeOwned, Serialize};
 use uuid::Uuid;
 
-use crate::error::{StoreError, StoreResult};
+use crate::error::{not_found, StoreError, StoreResult};
 use crate::time;
 
 pub(crate) fn enum_text<T: Serialize>(value: &T) -> String {
@@ -63,4 +63,18 @@ pub(crate) fn exists(conn: &Connection, sql: &str, params: &[&dyn ToSql]) -> Sto
         .query_row(sql, params, |_| Ok(()))
         .optional()?
         .is_some())
+}
+
+/// Device-local rows may only name a device the vault knows. Virtual tables cannot carry the
+/// foreign key, and a report of an unknown device is a bug either way.
+pub(crate) fn require_device(conn: &Connection, device: &str) -> StoreResult<()> {
+    if exists(
+        conn,
+        "SELECT 1 FROM known_devices WHERE vault_device_uuid = ?1",
+        &[&device],
+    )? {
+        Ok(())
+    } else {
+        Err(not_found("device", device))
+    }
 }

@@ -3,6 +3,7 @@
 //! The store persists decisions that `brain-core` has already made; it holds no domain logic and
 //! no file or clock access. Files go through `BlobPort`, time comes from `ClockPort`.
 
+pub mod archive_report;
 mod codec;
 pub mod error;
 pub mod fts;
