@@ -116,6 +116,12 @@ impl Archiver<'_> {
         Ok(self.fetch.fetch(locator)?)
     }
 
+    /// The version the source already has with exactly these bytes, if any.
+    pub(crate) fn known_version(source: &SourceRef<'_>, bytes: &[u8]) -> Option<SourceVersionId> {
+        let id = SourceVersionId::derive(&source.id, &BlobId::of(bytes));
+        source.known_versions.contains(&id).then_some(id)
+    }
+
     /// Archives fetched bytes, with the extracted text where there is one. Every value is checked
     /// before the first blob is stored. Should a later put fail, an earlier blob may remain
     /// stored without a version: blobs are content-addressed and shared, so it is not deleted

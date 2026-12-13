@@ -6,15 +6,17 @@ mod common;
 
 use brain_core::error::PortError;
 use brain_core::ids::{BlobId, SourceVersionId};
-use brain_core::ports::{BlobPort, Timestamp};
+use brain_core::ports::{BlobPort, PdfText, PdfTextPort, PortResult, Timestamp};
 use brain_sources::archive::{Archived, SourcesError};
 use brain_sources::git::archive_repository;
+use brain_sources::pdf_port::archive_pdf;
 use brain_sources::web::{archive_text_file, archive_web_page};
 use common::{fetched, new_version, source, World, DEVICE};
 
 const PAGE: &str = "https://example.org/wiki/Black_hole";
 const NOTES: &str = "notes/black-hole.txt";
 const REPO: &str = "https://example.org/physics/simulation.git";
+const PAPER: &str = "https://example.org/papers/schwarzschild.pdf";
 const COMMIT: &str = "3f2a9c1e5b7d4a6f8e0c2b4d6f8a0c2e4b6d8f0a";
 
 fn repository_snapshot(bytes: &[u8], revision: Option<&str>) -> brain_core::ports::Fetched {
@@ -120,6 +122,7 @@ fn a_source_that_is_not_permitted_fails_before_any_port_call() {
         archive_web_page(&world.archiver(), &source(PAGE, &[])),
         archive_text_file(&world.archiver(), &source(NOTES, &[])),
         archive_repository(&world.archiver(), &source(REPO, &[])),
+        archive_pdf(&world.archiver(), &panicking_pdf(), &source(PAPER, &[])),
     ] {
         assert!(
             matches!(
@@ -236,4 +239,110 @@ fn a_sha256_repository_revision_is_exact_too() {
         .respond(REPO, repository_snapshot(b"files", Some(&sha256)));
     let version = new_version(archive_repository(&world.archiver(), &source(REPO, &[])).unwrap());
     assert_eq!(version.revision, Some(sha256));
+}
+
+fn pdf_text(text: &str) -> PdfText {
+    PdfText {
+        text: text.to_owned(),
+        extractor_version: "pdf-extract 0.12 (vault)".to_owned(),
+    }
+}
+
+/// A PDF port that must never be reached.
+struct PanickingPdf;
+
+impl PdfTextPort for PanickingPdf {
+    fn extract(&self, _bytes: &[u8]) -> PortResult<PdfText> {
+        panic!("the PDF port was called");
+    }
+}
+
+fn panicking_pdf() -> PanickingPdf {
+    PanickingPdf
+}
+
+#[test]
+fn a_pdf_keeps_its_original_next_to_the_extracted_text() {
+    let world = World::new();
+    world.permit.allow(PAPER);
+    let original = b"%PDF-1.5 binary original";
+    world
+        .fetch
+        .respond(PAPER, fetched(PAPER, original, Some("application/pdf")));
+    world.pdf.respond(
+        original,
+        pdf_text("Über das Gravitationsfeld eines Massenpunktes"),
+    );
+    let version =
+        new_version(archive_pdf(&world.archiver(), &world.pdf, &source(PAPER, &[])).unwrap());
+    assert_eq!(
+        world.blobs.get(&version.archive_hash).unwrap(),
+        original.to_vec()
+    );
+    let text = version.text.expect("extracted text is kept");
+    assert_eq!(
+        world.blobs.get(&text.hash).unwrap(),
+        "Über das Gravitationsfeld eines Massenpunktes".as_bytes()
+    );
+    assert_eq!(
+        version.extractor_version.as_deref(),
+        Some("pdf-extract 0.12 (vault)")
+    );
+    assert_eq!(version.content_type.as_deref(), Some("application/pdf"));
+}
+
+#[test]
+fn a_pdf_without_usable_text_is_refused_with_the_reason_and_nothing_is_stored() {
+    let world = World::new();
+    world.permit.allow(PAPER);
+    world
+        .fetch
+        .respond(PAPER, fetched(PAPER, b"%PDF scan", None));
+    world
+        .pdf
+        .respond(b"%PDF scan", pdf_text(" \n\u{c}\t -- . "));
+    let error = archive_pdf(&world.archiver(), &world.pdf, &source(PAPER, &[])).unwrap_err();
+    assert_eq!(
+        error,
+        SourcesError::NoUsableText {
+            locator: PAPER.into()
+        }
+    );
+    assert!(error.to_string().contains("no usable text"));
+    assert!(world.blobs.is_empty());
+}
+
+#[test]
+fn a_pdf_the_extractor_cannot_read_is_refused_and_nothing_is_stored() {
+    let world = World::new();
+    world.permit.allow(PAPER);
+    world
+        .fetch
+        .respond(PAPER, fetched(PAPER, b"not a pdf", None));
+    let error = archive_pdf(&world.archiver(), &world.pdf, &source(PAPER, &[])).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            SourcesError::Port(PortError::Failed {
+                port: "PdfTextPort",
+                ..
+            })
+        ),
+        "{error:?}"
+    );
+    assert!(world.blobs.is_empty());
+}
+
+#[test]
+fn an_identical_pdf_refetch_is_no_new_version_and_skips_extraction() {
+    let world = World::new();
+    world.permit.allow(PAPER);
+    world
+        .fetch
+        .respond(PAPER, fetched(PAPER, b"%PDF same", None));
+    world.pdf.respond(b"%PDF same", pdf_text("Some words"));
+    let first = archive_pdf(&world.archiver(), &world.pdf, &source(PAPER, &[])).unwrap();
+    let known = [first.id()];
+    let again = archive_pdf(&world.archiver(), &panicking_pdf(), &source(PAPER, &known)).unwrap();
+    assert_eq!(again, Archived::Unchanged(first.id()));
 }

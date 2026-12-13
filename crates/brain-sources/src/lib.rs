@@ -3,5 +3,6 @@
 pub mod archive;
 pub mod git;
 pub mod license;
+pub mod pdf_port;
 pub mod permit;
 pub mod web;
