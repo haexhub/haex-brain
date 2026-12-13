@@ -13,7 +13,10 @@ use brain_store::wiki_repo::{self, Author, NewRevision};
 use brain_store::StoreError;
 use common::fixtures::*;
 use common::{rows, DEVICE};
-use rusqlite::Connection;
+use rusqlite::{
+    hooks::{AuthAction, Authorization, TransactionOperation},
+    Connection,
+};
 use uuid::Uuid;
 
 fn append(
@@ -39,6 +42,16 @@ fn append(
             at: at(2_000_000),
         },
     )
+}
+
+fn deny_savepoint_rollback(context: rusqlite::hooks::AuthContext<'_>) -> Authorization {
+    match context.action {
+        AuthAction::Savepoint {
+            operation: TransactionOperation::Rollback,
+            ..
+        } => Authorization::Deny,
+        _ => Authorization::Allow,
+    }
 }
 
 // ---- the revision and its structured value commit together ----
@@ -107,6 +120,34 @@ fn a_failing_write_inside_a_caller_transaction_keeps_the_callers_other_work() {
         1,
         "the savepoint undoes only the failed revision, not the caller's transaction"
     );
+}
+
+#[test]
+fn a_failed_savepoint_rollback_falls_back_to_rolling_back_its_own_transaction() {
+    let (mut conn, version) = seeded();
+    add_structured_claim(&mut conn, version, 100, 0.5);
+    let first = wiki_repo::current_revision(&conn, claim_id(100))
+        .unwrap()
+        .unwrap();
+    conn.execute_batch(
+        "CREATE TEMP TRIGGER fail_structured BEFORE INSERT ON structured_value
+         BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+    )
+    .unwrap();
+    conn.authorizer(Some(deny_savepoint_rollback)).unwrap();
+
+    let error = append(&conn, 100, uuid(9_000), first.id, 0.6).unwrap_err();
+
+    assert!(error.to_string().contains("disk full"), "{error}");
+    assert!(
+        conn.is_autocommit(),
+        "the failed write leaves no transaction open"
+    );
+    assert_eq!(rows(&conn, "claim_revision"), 1);
+    let current = wiki_repo::current_revision(&conn, claim_id(100))
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.id, first.id);
 }
 
 // ---- the id of a removed revision can not be written again ----

@@ -7,6 +7,11 @@ use thiserror::Error;
 pub enum StoreError {
     #[error(transparent)]
     Sql(#[from] rusqlite::Error),
+    #[error("{operation}; savepoint rollback also failed: {rollback}")]
+    AtomicWriteRollback {
+        operation: Box<StoreError>,
+        rollback: rusqlite::Error,
+    },
     #[error("{what} {id} not found")]
     NotFound { what: &'static str, id: String },
     /// Content that was permanently removed (FR-061); it is shown as "removed", never as missing.

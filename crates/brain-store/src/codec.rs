@@ -85,6 +85,7 @@ pub(crate) fn with_savepoint<T>(
     conn: &Connection,
     operation: impl FnOnce() -> StoreResult<T>,
 ) -> StoreResult<T> {
+    let caller_transaction = !conn.is_autocommit();
     conn.execute_batch("SAVEPOINT brain_store_atomic_write")?;
     match operation() {
         Ok(value) => {
@@ -95,11 +96,24 @@ pub(crate) fn with_savepoint<T>(
             // SQLite may already have rolled the whole transaction back (a full database does),
             // and then there is no savepoint left to undo. The cause of the failure is the error
             // to report either way.
-            let _ = conn.execute_batch(
+            let rollback = conn.execute_batch(
                 "ROLLBACK TO SAVEPOINT brain_store_atomic_write;
                  RELEASE SAVEPOINT brain_store_atomic_write",
             );
-            Err(error)
+            if rollback.is_ok() || conn.is_autocommit() {
+                return Err(error);
+            }
+
+            // If this savepoint opened the transaction, a full rollback is safe and keeps a
+            // denied or otherwise failed savepoint rollback from leaving partial writes behind.
+            if !caller_transaction && conn.execute_batch("ROLLBACK").is_ok() {
+                return Err(error);
+            }
+
+            Err(StoreError::AtomicWriteRollback {
+                operation: Box::new(error),
+                rollback: rollback.expect_err("checked above"),
+            })
         }
     }
 }
