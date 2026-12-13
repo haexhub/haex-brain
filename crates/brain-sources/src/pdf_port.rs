@@ -23,24 +23,27 @@ fn has_usable_text(text: &str) -> bool {
     text.chars().any(char::is_alphanumeric)
 }
 
-/// Fetches the PDF, extracts its text through the port and archives both. Bytes that a version of
+/// Fetches the PDF, extracts its text through the port and archives both; without a content type
+/// from the fetch, it is recorded as `application/pdf`. Bytes that a version of
 /// the source already holds are no new version and are not extracted again.
 pub fn archive_pdf(
     archiver: &Archiver<'_>,
     pdf: &dyn PdfTextPort,
     source: &SourceRef<'_>,
 ) -> SourcesResult<Archived> {
-    let fetched = archiver.fetch_permitted(source.locator)?;
-    if let Some(id) = Archiver::known_version(source, &fetched.bytes) {
+    let mut retrieved = archiver.fetch_permitted(source.locator)?;
+    if let Some(id) = Archiver::known_version(source, &retrieved.fetched.bytes) {
         return Ok(Archived::Unchanged(id));
     }
-    let extracted = pdf.extract(&fetched.bytes)?;
+    let extracted = pdf.extract(&retrieved.fetched.bytes)?;
     if !has_usable_text(&extracted.text) {
         return Err(SourcesError::NoUsableText {
             locator: source.locator.to_owned(),
         });
     }
-    archiver.store(source, fetched, Some(extracted))
+    let content_type = &mut retrieved.fetched.metadata.content_type;
+    content_type.get_or_insert_with(|| "application/pdf".to_owned());
+    archiver.store(source, retrieved, Some(extracted))
 }
 
 /// `PdfTextPort` over `pdf-extract`, at the version haex-vault uses, for the command-line tool.

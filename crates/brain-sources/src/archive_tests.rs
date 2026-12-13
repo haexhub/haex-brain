@@ -82,6 +82,13 @@ impl World {
     }
 }
 
+fn retrieved(fetched: Fetched) -> Retrieved {
+    Retrieved {
+        fetched,
+        at: Timestamp::from_unix_seconds(1_700_000_000),
+    }
+}
+
 fn fetched(bytes: &[u8]) -> Fetched {
     Fetched {
         bytes: bytes.to_vec(),
@@ -118,7 +125,7 @@ fn new_content_becomes_a_version_with_its_retrieval_details() {
     let version = new_version(
         world
             .archiver(DEVICE)
-            .store(&source(&[]), fetched(b"<p>hello</p>"), None)
+            .store(&source(&[]), retrieved(fetched(b"<p>hello</p>")), None)
             .unwrap(),
     );
     let hash = BlobId::of(b"<p>hello</p>");
@@ -151,13 +158,13 @@ fn an_identical_refetch_is_no_new_version_and_stores_nothing() {
     let first = new_version(
         world
             .archiver(DEVICE)
-            .store(&source(&[]), fetched(b"same"), None)
+            .store(&source(&[]), retrieved(fetched(b"same")), None)
             .unwrap(),
     );
     world.clock.advance_seconds(3600);
     let again = world
         .archiver(DEVICE)
-        .store(&source(&[first.id]), fetched(b"same"), None)
+        .store(&source(&[first.id]), retrieved(fetched(b"same")), None)
         .unwrap();
     assert_eq!(again, Archived::Unchanged(first.id));
     assert_eq!(world.puts(), 1);
@@ -169,14 +176,15 @@ fn a_changed_refetch_is_a_new_version_and_the_old_bytes_stay() {
     let first = new_version(
         world
             .archiver(DEVICE)
-            .store(&source(&[]), fetched(b"first"), None)
+            .store(&source(&[]), retrieved(fetched(b"first")), None)
             .unwrap(),
     );
-    world.clock.advance_seconds(60);
+    let mut later = retrieved(fetched(b"second"));
+    later.at = Timestamp::from_unix_seconds(1_700_000_060);
     let second = new_version(
         world
             .archiver(DEVICE)
-            .store(&source(&[first.id]), fetched(b"second"), None)
+            .store(&source(&[first.id]), later, None)
             .unwrap(),
     );
     assert_ne!(first.id, second.id);
@@ -193,15 +201,15 @@ fn content_that_returns_to_an_earlier_state_is_that_earlier_version() {
     let world = World::new();
     let archiver = world.archiver(DEVICE);
     let a = archiver
-        .store(&source(&[]), fetched(b"a"), None)
+        .store(&source(&[]), retrieved(fetched(b"a")), None)
         .unwrap()
         .id();
     let b = archiver
-        .store(&source(&[a]), fetched(b"b"), None)
+        .store(&source(&[a]), retrieved(fetched(b"b")), None)
         .unwrap()
         .id();
     let back = archiver
-        .store(&source(&[a, b]), fetched(b"a"), None)
+        .store(&source(&[a, b]), retrieved(fetched(b"a")), None)
         .unwrap();
     assert_eq!(back, Archived::Unchanged(a));
 }
@@ -211,14 +219,18 @@ fn the_same_bytes_under_another_source_are_another_version_sharing_the_blob() {
     let world = World::new();
     let archiver = world.archiver(DEVICE);
     let one = archiver
-        .store(&source(&[]), fetched(b"shared"), None)
+        .store(&source(&[]), retrieved(fetched(b"shared")), None)
         .unwrap();
     let other = SourceRef {
         id: SourceId::from_uuid(uuid_of(8)),
         locator: "https://example.org/mirror",
         known_versions: &[],
     };
-    let two = new_version(archiver.store(&other, fetched(b"shared"), None).unwrap());
+    let two = new_version(
+        archiver
+            .store(&other, retrieved(fetched(b"shared")), None)
+            .unwrap(),
+    );
     assert_ne!(one.id(), two.id);
     assert_eq!(two.archive_hash, BlobId::of(b"shared"));
     assert_eq!(world.blobs.inner.len(), 1);
@@ -234,7 +246,11 @@ fn extracted_text_is_kept_next_to_the_original() {
     let version = new_version(
         world
             .archiver(DEVICE)
-            .store(&source(&[]), fetched(b"%PDF-1.5 ..."), Some(text))
+            .store(
+                &source(&[]),
+                retrieved(fetched(b"%PDF-1.5 ...")),
+                Some(text),
+            )
             .unwrap(),
     );
     let text_blob = version.text.expect("text blob");
@@ -256,7 +272,7 @@ fn a_blank_device_label_is_refused_before_anything_is_stored() {
     let world = World::new();
     let error = world
         .archiver("  ")
-        .store(&source(&[]), fetched(b"x"), None)
+        .store(&source(&[]), retrieved(fetched(b"x")), None)
         .unwrap_err();
     assert!(matches!(error, SourcesError::Invalid(_)), "{error:?}");
     assert_eq!(world.puts(), 0);
@@ -269,7 +285,7 @@ fn a_blank_retrieval_origin_is_refused_before_anything_is_stored() {
     blank.metadata.retrieved_from = " ".into();
     let error = world
         .archiver(DEVICE)
-        .store(&source(&[]), blank, None)
+        .store(&source(&[]), retrieved(blank), None)
         .unwrap_err();
     assert!(matches!(error, SourcesError::Invalid(_)), "{error:?}");
     assert_eq!(world.puts(), 0);
@@ -284,7 +300,7 @@ fn a_blank_extractor_version_is_refused_before_anything_is_stored() {
     };
     let error = world
         .archiver(DEVICE)
-        .store(&source(&[]), fetched(b"%PDF"), Some(text))
+        .store(&source(&[]), retrieved(fetched(b"%PDF")), Some(text))
         .unwrap_err();
     assert!(matches!(error, SourcesError::Invalid(_)), "{error:?}");
     assert_eq!(world.puts(), 0);
@@ -298,7 +314,7 @@ fn a_blob_port_that_answers_with_another_hash_yields_no_version() {
     });
     let error = world
         .archiver(DEVICE)
-        .store(&source(&[]), fetched(b"x"), None)
+        .store(&source(&[]), retrieved(fetched(b"x")), None)
         .unwrap_err();
     assert!(
         matches!(
@@ -324,7 +340,7 @@ fn a_failing_text_put_yields_no_version_and_names_the_cause() {
     };
     let error = world
         .archiver(DEVICE)
-        .store(&source(&[]), fetched(b"%PDF"), Some(text))
+        .store(&source(&[]), retrieved(fetched(b"%PDF")), Some(text))
         .unwrap_err();
     assert_eq!(
         error,
@@ -357,6 +373,7 @@ fn fetching_checks_permission_before_the_fetch_port() {
         .archiver(DEVICE)
         .fetch_permitted("https://example.org/page")
         .unwrap();
-    assert_eq!(got.bytes, b"x");
+    assert_eq!(got.fetched.bytes, b"x");
+    assert_eq!(got.at, world.clock.now());
     assert_eq!(world.fetch.calls(), vec!["https://example.org/page"]);
 }

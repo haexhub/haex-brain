@@ -346,3 +346,50 @@ fn an_identical_pdf_refetch_is_no_new_version_and_skips_extraction() {
     let again = archive_pdf(&world.archiver(), &panicking_pdf(), &source(PAPER, &known)).unwrap();
     assert_eq!(again, Archived::Unchanged(first.id()));
 }
+
+/// Extracts like the fake but lets time pass, as a slow extractor would.
+struct SlowPdf<'a> {
+    world: &'a World,
+}
+
+impl PdfTextPort for SlowPdf<'_> {
+    fn extract(&self, bytes: &[u8]) -> PortResult<PdfText> {
+        self.world.clock.advance_seconds(120);
+        self.world.pdf.extract(bytes)
+    }
+}
+
+#[test]
+fn the_retrieval_time_is_when_the_bytes_were_fetched_not_when_they_were_stored() {
+    let world = World::new();
+    world.permit.allow(PAPER);
+    world
+        .fetch
+        .respond(PAPER, fetched(PAPER, b"%PDF slow", None));
+    world.pdf.respond(b"%PDF slow", pdf_text("Words"));
+    let version = new_version(
+        archive_pdf(
+            &world.archiver(),
+            &SlowPdf { world: &world },
+            &source(PAPER, &[]),
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        version.retrieved_at,
+        Timestamp::from_unix_seconds(1_750_000_000)
+    );
+}
+
+#[test]
+fn a_pdf_without_a_reported_content_type_is_recorded_as_a_pdf() {
+    let world = World::new();
+    world.permit.allow(PAPER);
+    world
+        .fetch
+        .respond(PAPER, fetched(PAPER, b"%PDF plain", None));
+    world.pdf.respond(b"%PDF plain", pdf_text("Words"));
+    let version =
+        new_version(archive_pdf(&world.archiver(), &world.pdf, &source(PAPER, &[])).unwrap());
+    assert_eq!(version.content_type.as_deref(), Some("application/pdf"));
+}

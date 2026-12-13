@@ -47,10 +47,11 @@ fn archive(
     source: &SourceRef<'_>,
     default_content_type: Option<&str>,
 ) -> SourcesResult<Archived> {
-    let mut fetched = archiver.fetch_permitted(source.locator)?;
-    if fetched.metadata.content_type.is_none() {
-        fetched.metadata.content_type = default_content_type.map(str::to_owned);
+    let mut retrieved = archiver.fetch_permitted(source.locator)?;
+    let metadata = &mut retrieved.fetched.metadata;
+    if metadata.content_type.is_none() {
+        metadata.content_type = default_content_type.map(str::to_owned);
     }
-    fetched.metadata.revision = None;
-    archiver.store(source, fetched, None)
+    metadata.revision = None;
+    archiver.store(source, retrieved, None)
 }

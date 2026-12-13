@@ -42,9 +42,9 @@ pub fn archive_repository(
     archiver: &Archiver<'_>,
     source: &SourceRef<'_>,
 ) -> SourcesResult<Archived> {
-    let fetched = archiver.fetch_permitted(source.locator)?;
-    match fetched.metadata.revision.as_deref() {
-        Some(revision) if is_exact_revision(revision) => archiver.store(source, fetched, None),
+    let retrieved = archiver.fetch_permitted(source.locator)?;
+    match retrieved.fetched.metadata.revision.as_deref() {
+        Some(revision) if is_exact_revision(revision) => archiver.store(source, retrieved, None),
         found => Err(SourcesError::NotExactRevision {
             locator: source.locator.to_owned(),
             found: found.map(str::to_owned),

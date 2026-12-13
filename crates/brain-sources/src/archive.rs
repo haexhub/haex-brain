@@ -109,11 +109,23 @@ fn require_text(field: &'static str, value: &str) -> SourcesResult<()> {
     Ok(())
 }
 
+/// Fetched bytes and the time they were fetched, read from the clock right after the fetch so
+/// that extraction or storage time does not shift it.
+#[derive(Debug, Clone)]
+pub(crate) struct Retrieved {
+    pub fetched: Fetched,
+    pub at: Timestamp,
+}
+
 impl Archiver<'_> {
     /// Asks the permit port, and only when the source is permitted, the fetch port.
-    pub(crate) fn fetch_permitted(&self, locator: &str) -> SourcesResult<Fetched> {
+    pub(crate) fn fetch_permitted(&self, locator: &str) -> SourcesResult<Retrieved> {
         ensure_permitted(self.permit, locator)?;
-        Ok(self.fetch.fetch(locator)?)
+        let fetched = self.fetch.fetch(locator)?;
+        Ok(Retrieved {
+            fetched,
+            at: self.clock.now(),
+        })
     }
 
     /// The version the source already has with exactly these bytes, if any.
@@ -129,9 +141,10 @@ impl Archiver<'_> {
     pub(crate) fn store(
         &self,
         source: &SourceRef<'_>,
-        fetched: Fetched,
+        retrieved: Retrieved,
         extracted: Option<PdfText>,
     ) -> SourcesResult<Archived> {
+        let Retrieved { fetched, at } = retrieved;
         require_text("acquiring device", self.device)?;
         require_text("retrieved from", &fetched.metadata.retrieved_from)?;
         if let Some(extracted) = &extracted {
@@ -157,7 +170,7 @@ impl Archiver<'_> {
             archive_hash: original.hash.clone(),
             original,
             text,
-            retrieved_at: self.clock.now(),
+            retrieved_at: at,
             retrieved_from: fetched.metadata.retrieved_from,
             content_type: fetched.metadata.content_type,
             acquired_on_device: self.device.to_owned(),
