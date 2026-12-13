@@ -10,15 +10,15 @@ The interface of `brain-kb`. It has no dependency on a language model. The assis
 | `read` | ask, search, where_from, disagreements, viewpoints |
 | `read_propose` | everything in `read`, plus `propose` and listing that agent's own proposals |
 
-The user and the vault's own assistant act with their own rights (the assistant is a normal client with `read_propose`, and the tools of `chat-tools.md` that decide, rate, export or promote stay with the user's approval). No agent can integrate, decide a disagreement, rate a source, export, remove or change a frame.
+The user and the vault's own assistant act with their own rights (the assistant is a normal client with `read_propose`, and the tools of `chat-tools.md` that decide, rate, export or promote stay with the user's approval). No agent can integrate, decide a disagreement, rate a source, request a full copy, export, remove or change a frame.
 
 ## Operations
 
 | Operation | Input | Result |
 |---|---|---|
-| `ask` | question text, optional expert | Claims relevant to the question, ordered deterministically; each with quote, source version, credibility and its explanation, frame, validity, evidence status; for every disagreement or position set, all sides; stated gaps |
+| `ask` | question text, optional expert | Claims relevant to the question, ordered deterministically; each with quote and evidence excerpt, source version, re-check state, credibility and its explanation, frame, validity, evidence status; for every disagreement or position set, all sides; stated gaps |
 | `search` | terms or structured query (subject, property, scope) | Ranked claim ids with the same fields as `ask` |
-| `where_from` | claim id | Quote, last confirmed archive holder when its location report is current or `unknown`, retrieval details, chain to the primary source |
+| `where_from` | claim id | Quote with evidence excerpt and position (page; file path and lines for repositories), source-version fingerprint (original hash, text hash, size, content type, extractor version, commit id or page count where they apply), retrieval details, re-check state (last verification with date, device and version; "verified on <date> against version <hash>, original no longer reachable" when the last re-fetch failed), chain to the primary source; only for a source with a full copy, the last confirmed holder when its location report is current or `unknown` |
 | `disagreements` | optional expert | Open disagreements with claims side by side |
 | `viewpoints` | question | Positions with holders and sources, unranked |
 | `propose` | claim draft (structured or free text), source reference or supplied text, optional expert and frame | `proposal_id`, stage, check results or rejection reason. Attributed to the caller's `Actor`, starts unrated, never integrated directly |
@@ -31,4 +31,4 @@ The user and the vault's own assistant act with their own rights (the assistant 
 3. **No model inside**: when a proposal arrives as free text without structure, `brain-kb` stores it as a free-text proposal and runs the checks that need no model; structuring it is an optional step of `brain-run` that itself calls `propose`.
 4. **Visibility**: every call is recorded with its actor, operation and time; the user can see which agent read or proposed what.
 5. **Stability**: results carry the stable portable identifiers of the data model, so another agent can refer to a claim in a later call.
-6. **Disclosure**: a user's explicit `knowledge` grant to a named agent authorizes its interface responses as exports to that agent. Every quoted source carries its license status: the license where known, otherwise `unknown`; none is ever assumed. A claim or quote is withheld, with a statement of what was withheld, only when the license is known to forbid that disclosure; `unknown` does not withhold. The user and the assistant are not subject to this rule. Granting access does not permit bulk export (packages follow the same license rule and add the export summary of Story 8) or access by other agents.
+6. **Disclosure**: a user's explicit `knowledge` grant to a named agent authorizes its interface responses as exports to that agent. Every quoted source carries its license status: the license where known, otherwise `unknown`; none is ever assumed. A claim, quote or evidence excerpt (a quotation, so it follows the rule for quotes) is withheld, with a statement of what was withheld, only when the license is known to forbid that disclosure; `unknown` does not withhold. The user and the assistant are not subject to this rule. Responses never contain a full copy. Granting access does not permit bulk export (packages follow the same license rule and add the export summary of Story 8) or access by other agents.

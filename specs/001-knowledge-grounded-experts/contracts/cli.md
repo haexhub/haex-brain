@@ -1,6 +1,6 @@
 # Contract: Command-Line Tool
 
-`brain` is the native tool over the same crates, for development, evaluation and seeding. It uses the CLI implementations of the host ports. Every command accepts `--data <dir>` (database, `brain/` blobs) and `--config <file>` (permitted sources, model endpoint, revision limit); no path is baked in.
+`brain` is the native tool over the same crates, for development, evaluation and seeding. It uses the CLI implementations of the host ports. Every command accepts `--data <dir>` (database, `brain/` full copies) and `--config <file>` (permitted sources, model endpoint, revision limit); no path is baked in.
 
 | Command | Purpose |
 |---|---|
@@ -8,8 +8,9 @@
 | `brain wiki search <query>` | Search claims without a model |
 | `brain intake propose <file>` | Offer a claim and source for intake; prints stage and check results |
 | `brain intake replay <proposal>` | Re-run intake using recorded model outputs only |
-| `brain sources add <locator>` | Archive a source (only when permitted) |
-| `brain sources verify <quote-id>` | Re-run the mechanical quote check |
+| `brain sources add <locator> [--keep-full-copy]` | Fetch a source (only when permitted) and record its fingerprint; with `--keep-full-copy` also keep a full copy (FR-096) |
+| `brain sources keep-full-copy <source-id>` | Keep a full copy of an existing source: fetches it again and reports the version the copy belongs to, or why none could be made |
+| `brain sources verify <quote-id>` | Re-run the mechanical quote check by fetching the source again (FR-097); prints the re-check state, including "original no longer reachable" (FR-098) |
 | `brain ask <question>` | Answer from the wiki, same output structure as `brain_ask` |
 | `brain run <task>` | Solve a task; prints the run report |
 | `brain eval run <suite>` | Run evaluation tasks (for example `evals/black-hole`) |
