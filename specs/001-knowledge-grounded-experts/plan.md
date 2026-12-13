@@ -109,6 +109,7 @@ The owner's decision on source storage (spec Clarifications, Session 2026-12-13;
 | Need | Existing artifact | Decision |
 |---|---|---|
 | Fetch, extract, fingerprint | `crates/brain-sources/src/archive.rs` (`Archiver::store`), `web.rs`, `pdf_port.rs` | **Extended**: `store` keeps the fingerprint and returns the extracted text to the caller for the quote check and excerpt; it calls `BlobPort` only for a full copy. |
+| Web page text | none (raw HTML was used as text) | **New**: `crates/brain-sources/src/html.rs`, HTML-to-text with block elements as paragraph boundaries (FR-099); no candidate existed in the workspace |
 | Repositories | `crates/brain-sources/src/git.rs` (`snapshot`, `revisions`) | **Extended**: reads one file at the exact commit through `FetchPort`; the whole-tree snapshot, its serialisation format and its byte limit are removed. `revisions` stays. |
 | Ports | `crates/brain-core/src/ports.rs` (`FetchPort`, `PdfText`, `BlobPort`) | **Extended**: `FetchPort` gains reading a file of a repository at a revision; `PdfText` gains page boundaries where known; `BlobPort` serves full copies only. |
 | Quote check | `crates/brain-core/src/quote/{normalize,verify}.rs` | **Reused as is**; the new `quote/excerpt.rs` uses the normalised text and span they produce. |

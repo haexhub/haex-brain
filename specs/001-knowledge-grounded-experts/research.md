@@ -111,5 +111,5 @@ Decisions that the plan rests on. Confidence tags: **[Certain]** read or verifie
 4. PDF extraction quality on the fixed fixture set; shared crate if the CLI copy grows (R7).
 5. Adapter loading in the vault's llama.cpp binding (later milestone) (R13).
 6. Design of the `knowledge` rights group and its UI in the vault's profile pages (R15); belongs to the vault pull requests.
-7. Paragraph boundaries in web pages: a page's text is its fetched HTML, unchanged (R6), so paragraph markup is not yet read as paragraph breaks and an excerpt from a page falls back to the sentence rule; a later HTML-to-text step would improve this without changing stored excerpts (R16).
+7. Decided 2026-12-13: a web page's text is extracted from its HTML with block elements as paragraph boundaries (FR-099, task T063l); remaining work is choosing the extraction crate and its fixture set (R6, R16).
 8. Whether the vault's PDF extractor can report page boundaries; where it cannot, page and page count stay unknown (R7, R16).
