@@ -3,10 +3,11 @@
 --
 -- History rules enforced here
 --   * Revisions, structured values, renderings, quotes and the link tables are immutable. An
---     UPDATE that changes a column aborts; an UPDATE that writes the same value is a no-op.
---   * Nothing is deleted. The only way out is permanent removal (FR-061): a row of a removable
---     kind may be deleted once its `removed_content` row exists (`kind` names the table:
---     `claim_revision`, `quote`, `source_version`).
+--     UPDATE that changes a column aborts; an UPDATE that writes the same value is a no-op, except
+--     that permanent removal scrubs revision content while preserving its ancestry.
+--   * No history is deleted routinely. Permanent removal (FR-061) deletes quote and source-version
+--     rows after their `removed_content` marker exists; a removed revision remains as a
+--     content-free ancestry row.
 --   * Only the status columns of a claim (`status`, `evidence_status`, `kind`, `fact_release`,
 --     `recheck`) and the stage columns of a proposal change in place.
 --   * References to removable history (`quote.source_version_id`, `claim_quote.quote_id`,
@@ -102,19 +103,24 @@ CREATE INDEX claim_revision_claim ON claim_revision (claim_id);
 CREATE INDEX claim_revision_parent ON claim_revision (parent_revision_id);
 
 CREATE TRIGGER claim_revision_append_only BEFORE UPDATE ON claim_revision
-WHEN NEW.id IS NOT OLD.id OR NEW.claim_id IS NOT OLD.claim_id
+WHEN NOT (
+    EXISTS (SELECT 1 FROM removed_content WHERE id = OLD.id AND kind = 'claim_revision')
+    AND NEW.id IS OLD.id AND NEW.claim_id IS OLD.claim_id
+    AND NEW.parent_revision_id IS OLD.parent_revision_id AND NEW.at IS OLD.at
+    AND NEW.text IS NULL AND NEW.duplicate_key = ''
+    AND NEW.author_kind = 'code' AND NEW.author_ref = 'removed' AND NEW.reason = 'removed'
+)
+AND (NEW.id IS NOT OLD.id OR NEW.claim_id IS NOT OLD.claim_id
   OR NEW.parent_revision_id IS NOT OLD.parent_revision_id OR NEW.text IS NOT OLD.text
   OR NEW.duplicate_key IS NOT OLD.duplicate_key OR NEW.author_kind IS NOT OLD.author_kind
-  OR NEW.author_ref IS NOT OLD.author_ref OR NEW.reason IS NOT OLD.reason OR NEW.at IS NOT OLD.at
+  OR NEW.author_ref IS NOT OLD.author_ref OR NEW.reason IS NOT OLD.reason OR NEW.at IS NOT OLD.at)
 BEGIN
-    SELECT RAISE(ABORT, 'claim_revision: append-only, a change is a new revision');
+    SELECT RAISE(ABORT, 'claim_revision: append-only, except permanent content removal');
 END;
 
 CREATE TRIGGER claim_revision_removal_only BEFORE DELETE ON claim_revision
-WHEN NOT EXISTS (
-    SELECT 1 FROM removed_content WHERE id = OLD.id AND kind = 'claim_revision')
 BEGIN
-    SELECT RAISE(ABORT, 'claim_revision: append-only, only permanent removal deletes');
+    SELECT RAISE(ABORT, 'claim_revision: preserve ancestry, permanently removed content is scrubbed');
 END;
 
 -- Language-neutral content of a structured claim. The JSON columns hold the serialized
@@ -246,6 +252,12 @@ CREATE TABLE claim_frame (
     PRIMARY KEY (claim_id, frame_id)
 );
 
+CREATE TRIGGER claim_frame_targets_frame BEFORE INSERT ON claim_frame
+WHEN NOT EXISTS (SELECT 1 FROM page WHERE id = NEW.frame_id AND kind = 'frame')
+BEGIN
+    SELECT RAISE(ABORT, 'claim_frame: target page is not a frame');
+END;
+
 CREATE TRIGGER claim_frame_append_only BEFORE UPDATE ON claim_frame
 BEGIN
     SELECT RAISE(ABORT, 'claim_frame: append-only');
@@ -296,10 +308,29 @@ CREATE TABLE proposal (
     )
 );
 
+CREATE TABLE proposal_payload_removal (
+    proposal_id       TEXT NOT NULL REFERENCES proposal (id),
+    removed_content_id TEXT NOT NULL REFERENCES removed_content (id),
+    PRIMARY KEY (proposal_id, removed_content_id)
+);
+
+CREATE TRIGGER proposal_payload_removal_append_only BEFORE UPDATE ON proposal_payload_removal
+BEGIN
+    SELECT RAISE(ABORT, 'proposal_payload_removal: append-only');
+END;
+
+CREATE TRIGGER proposal_payload_removal_never_deleted BEFORE DELETE ON proposal_payload_removal
+BEGIN
+    SELECT RAISE(ABORT, 'proposal_payload_removal: append-only');
+END;
+
 CREATE TRIGGER proposal_immutable_columns BEFORE UPDATE ON proposal
 WHEN NEW.id IS NOT OLD.id OR NEW.actor_kind IS NOT OLD.actor_kind
   OR NEW.actor_ref IS NOT OLD.actor_ref OR NEW.actor_level IS NOT OLD.actor_level
-  OR NEW.claim_draft IS NOT OLD.claim_draft OR NEW.source_ref IS NOT OLD.source_ref
+  OR (NEW.claim_draft IS NOT OLD.claim_draft AND NOT (
+      NEW.claim_draft = '{}' AND EXISTS (
+          SELECT 1 FROM proposal_payload_removal r WHERE r.proposal_id = OLD.id)))
+  OR NEW.source_ref IS NOT OLD.source_ref
   OR NEW.proposed_at IS NOT OLD.proposed_at
 BEGIN
     SELECT RAISE(ABORT, 'proposal: only the stage columns change in place');

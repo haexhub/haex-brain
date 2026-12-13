@@ -10,7 +10,10 @@ use brain_core::ports::Timestamp;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use uuid::Uuid;
 
-use crate::codec::{enum_text, exists, from_json, parse_enum, timestamp, to_json, uuid};
+use crate::codec::{
+    enum_text, exists, from_json, parse_enum, timestamp, to_json, uuid, validate_structured,
+    with_savepoint,
+};
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::time;
 
@@ -193,40 +196,52 @@ pub fn append_revision(
     units: &UnitTable,
     revision: &NewRevision<'_>,
 ) -> StoreResult<()> {
-    let (class, ty) = super::claim_class(conn, revision.claim_id)?;
-    if revision.content.class() != class {
-        return Err(invalid("content", format!("the claim is {class:?}")));
-    }
-    check_parent(conn, revision)?;
-    let key = match revision.content {
-        Content::Structured(value) => duplicate_key(units, ty, value),
-        Content::FreeText(text) => free_text_key(ty, text),
-    };
-    let text = match revision.content {
-        Content::FreeText(text) => Some(text.as_str()),
-        Content::Structured(_) => None,
-    };
-    let (author_kind, author_ref) = revision.author.columns();
-    conn.execute(
-        "INSERT INTO claim_revision (id, claim_id, parent_revision_id, text, duplicate_key,
-                                     author_kind, author_ref, reason, at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![
-            revision.id.to_string(),
-            revision.claim_id.to_string(),
-            revision.parent.map(|p| p.to_string()),
-            text,
-            key,
-            author_kind,
-            author_ref,
-            revision.reason,
-            time::to_text(revision.at),
-        ],
-    )?;
-    if let Content::Structured(value) = revision.content {
-        insert_structured(conn, revision.id, value)?;
-    }
-    Ok(())
+    with_savepoint(conn, || {
+        if let Content::Structured(value) = revision.content {
+            validate_structured(value)?;
+        }
+        let id = revision.id.to_string();
+        if exists(conn, "SELECT 1 FROM removed_content WHERE id = ?1", &[&id])? {
+            return Err(StoreError::Removed {
+                what: "claim revision",
+                id,
+            });
+        }
+        let (class, ty) = super::claim_class(conn, revision.claim_id)?;
+        if revision.content.class() != class {
+            return Err(invalid("content", format!("the claim is {class:?}")));
+        }
+        check_parent(conn, revision)?;
+        let key = match revision.content {
+            Content::Structured(value) => duplicate_key(units, ty, value),
+            Content::FreeText(text) => free_text_key(ty, text),
+        };
+        let text = match revision.content {
+            Content::FreeText(text) => Some(text.as_str()),
+            Content::Structured(_) => None,
+        };
+        let (author_kind, author_ref) = revision.author.columns();
+        conn.execute(
+            "INSERT INTO claim_revision (id, claim_id, parent_revision_id, text, duplicate_key,
+                                         author_kind, author_ref, reason, at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                revision.id.to_string(),
+                revision.claim_id.to_string(),
+                revision.parent.map(|p| p.to_string()),
+                text,
+                key,
+                author_kind,
+                author_ref,
+                revision.reason,
+                time::to_text(revision.at),
+            ],
+        )?;
+        if let Content::Structured(value) = revision.content {
+            insert_structured(conn, revision.id, value)?;
+        }
+        Ok(())
+    })
 }
 
 fn check_parent(conn: &Connection, revision: &NewRevision<'_>) -> StoreResult<()> {
@@ -303,7 +318,11 @@ fn revision_from(
 /// Every revision of a claim, oldest first (by time, then id).
 pub fn revisions(conn: &Connection, claim: ClaimId) -> StoreResult<Vec<StoredRevision>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT {REVISION_COLUMNS} FROM claim_revision WHERE claim_id = ?1 ORDER BY at, id"
+        "SELECT {REVISION_COLUMNS} FROM claim_revision
+         WHERE claim_id = ?1
+           AND NOT EXISTS (SELECT 1 FROM removed_content WHERE id = claim_revision.id
+                           AND kind = 'claim_revision')
+         ORDER BY at, id"
     ))?;
     let rows = stmt.query_map([claim.to_string()], |row| revision_from(conn, row))?;
     rows.map(|row| row?).collect()

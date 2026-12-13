@@ -12,7 +12,7 @@ use brain_core::intake::Content;
 use rusqlite::{params, Connection, OptionalExtension};
 use uuid::Uuid;
 
-use crate::codec::{require_device, uuid};
+use crate::codec::{require_device, uuid, with_savepoint};
 use crate::error::{not_found, StoreResult};
 use crate::wiki_repo::current_revision;
 
@@ -117,15 +117,17 @@ pub fn rebuild(conn: &mut Connection, device: &str) -> StoreResult<usize> {
 /// otherwise.
 pub fn reindex_claim(conn: &Connection, device: &str, claim: ClaimId) -> StoreResult<()> {
     require_device(conn, device)?;
-    let text = index_text(conn, claim)?;
-    conn.execute(
-        "DELETE FROM claim_fts_no_sync WHERE claim_id = ?1 AND vault_device_uuid = ?2",
-        params![claim.to_string(), device],
-    )?;
-    if let Some(text) = text {
-        insert_entry(conn, device, claim, &text)?;
-    }
-    Ok(())
+    with_savepoint(conn, || {
+        let text = index_text(conn, claim)?;
+        conn.execute(
+            "DELETE FROM claim_fts_no_sync WHERE claim_id = ?1 AND vault_device_uuid = ?2",
+            params![claim.to_string(), device],
+        )?;
+        if let Some(text) = text {
+            insert_entry(conn, device, claim, &text)?;
+        }
+        Ok(())
+    })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -191,13 +193,19 @@ pub fn lookup_structured(
     property: Option<&Atom>,
 ) -> StoreResult<Vec<StructuredHit>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT r.claim_id, r.id
-         FROM structured_value s
-         JOIN claim_revision r ON r.id = s.claim_revision_id
+        "WITH ranked_leaves AS (
+             SELECT r.claim_id, r.id,
+                    ROW_NUMBER() OVER (PARTITION BY r.claim_id ORDER BY r.at DESC, r.id DESC) AS rank
+             FROM claim_revision r
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM claim_revision child WHERE child.parent_revision_id = r.id)
+         )
+         SELECT r.claim_id, r.id
+         FROM ranked_leaves r
+         JOIN structured_value s ON s.claim_revision_id = r.id
          JOIN claim c ON c.id = r.claim_id
-         WHERE s.subject_key = ?1 AND (?2 IS NULL OR s.property_key = ?2)
+         WHERE r.rank = 1 AND s.subject_key = ?1 AND (?2 IS NULL OR s.property_key = ?2)
            AND c.status IN {LIVE}
-           AND NOT EXISTS (SELECT 1 FROM claim_revision child WHERE child.parent_revision_id = r.id)
          ORDER BY r.claim_id, r.id"
     ))?;
     let rows = stmt.query_map(

@@ -61,26 +61,23 @@ fn number(text: &str, from: usize, to: usize) -> Option<i64> {
 
 /// Reads exactly the form [`to_text`] writes; anything else is `None`.
 pub fn from_text(text: &str) -> Option<Timestamp> {
-    let shape = [
-        (4, b'-'),
-        (7, b'-'),
-        (10, b'T'),
-        (13, b':'),
-        (16, b':'),
-        (19, b'Z'),
-    ];
-    if text.len() != 20 || shape.iter().any(|(at, sep)| text.as_bytes()[*at] != *sep) {
+    let (date, time) = text.split_once('T')?;
+    if time.len() != 9
+        || time.as_bytes()[2] != b':'
+        || time.as_bytes()[5] != b':'
+        || time.as_bytes()[8] != b'Z'
+    {
         return None;
     }
-    let (year, month, day) = (
-        number(text, 0, 4)?,
-        number(text, 5, 7)?,
-        number(text, 8, 10)?,
-    );
+    let (year_month, day) = date.rsplit_once('-')?;
+    let (year, month) = year_month.rsplit_once('-')?;
+    let year: i64 = year.parse().ok()?;
+    let month: i64 = month.parse().ok()?;
+    let day: i64 = day.parse().ok()?;
     let (hour, minute, second) = (
-        number(text, 11, 13)?,
-        number(text, 14, 16)?,
-        number(text, 17, 19)?,
+        number(time, 0, 2)?,
+        number(time, 3, 5)?,
+        number(time, 6, 8)?,
     );
     let valid_date = (1..=12).contains(&month)
         && (1..=31).contains(&day)
@@ -90,5 +87,6 @@ pub fn from_text(text: &str) -> Option<Timestamp> {
     }
     let seconds =
         days_from_civil(year, month, day) * SECONDS_PER_DAY + hour * 3_600 + minute * 60 + second;
-    Some(Timestamp::from_unix_seconds(seconds))
+    let timestamp = Timestamp::from_unix_seconds(seconds);
+    (to_text(timestamp) == text).then_some(timestamp)
 }

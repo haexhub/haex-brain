@@ -17,7 +17,7 @@ use brain_core::ports::{BlobPort, Timestamp};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use uuid::Uuid;
 
-use crate::codec::{exists, require_device, timestamp};
+use crate::codec::{exists, from_json, require_device, timestamp};
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::time;
 use brain_core::actor::Actor;
@@ -93,13 +93,16 @@ pub enum Reference {
 }
 
 pub fn resolve(conn: &Connection, kind: RemovedKind, id: &str) -> StoreResult<Reference> {
-    let sql = format!("SELECT 1 FROM {} WHERE id = ?1", kind.table());
-    if exists(conn, &sql, &[&id])? {
-        return Ok(Reference::Present);
+    if let Some(marker) = removal_marker(conn, id)? {
+        if marker.kind == kind.as_str() {
+            return Ok(Reference::Removed(marker));
+        }
     }
-    Ok(match removal_marker(conn, id)? {
-        Some(marker) if marker.kind == kind.as_str() => Reference::Removed(marker),
-        _ => Reference::Missing,
+    let sql = format!("SELECT 1 FROM {} WHERE id = ?1", kind.table());
+    Ok(if exists(conn, &sql, &[&id])? {
+        Reference::Present
+    } else {
+        Reference::Missing
     })
 }
 
@@ -183,6 +186,43 @@ fn insert_marker(
     })
 }
 
+fn scrub_proposal_payload(
+    tx: &Transaction<'_>,
+    proposal_id: &str,
+    removed_id: &str,
+) -> StoreResult<()> {
+    tx.execute(
+        "INSERT INTO proposal_payload_removal (proposal_id, removed_content_id) VALUES (?1, ?2)",
+        params![proposal_id, removed_id],
+    )?;
+    tx.execute(
+        "UPDATE proposal SET claim_draft = '{}' WHERE id = ?1",
+        [proposal_id],
+    )?;
+    Ok(())
+}
+
+fn scrub_proposals_for_source(
+    tx: &Transaction<'_>,
+    removed_id: &str,
+    source_id: &str,
+) -> StoreResult<()> {
+    let proposals = {
+        let mut stmt = tx.prepare("SELECT id, source_ref FROM proposal ORDER BY id")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    for (proposal_id, source_ref) in proposals {
+        let sources: Vec<String> = from_json("proposal source references", &source_ref)?;
+        if sources.iter().any(|source| source == source_id) {
+            scrub_proposal_payload(tx, &proposal_id, removed_id)?;
+        }
+    }
+    Ok(())
+}
+
 /// Removes content permanently. The database changes happen in one transaction, in the order the
 /// schema demands: removal records, then the hashes of the archived bytes, then the rows. Only
 /// afterwards are the files of this device deleted through `blobs`, so a failed database change
@@ -240,6 +280,7 @@ fn remove_source_version(
     for quote in &quotes {
         removed.push(insert_marker(tx, request, quote, RemovedKind::Quote)?);
     }
+    scrub_proposals_for_source(tx, &id_text, &id_text)?;
 
     let mut hashes = vec![version.archive_hash, version.original_blob];
     hashes.extend(version.text_blob);
@@ -283,6 +324,11 @@ fn remove_revision(
     )? {
         return Err(not_found("claim revision", id));
     }
+    let (claim_id, parent): (String, Option<String>) = tx.query_row(
+        "SELECT claim_id, parent_revision_id FROM claim_revision WHERE id = ?1",
+        [&id_text],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
     if !exists(
         tx,
         "SELECT 1 FROM claim_revision WHERE parent_revision_id = ?1",
@@ -294,6 +340,16 @@ fn remove_revision(
         ));
     }
     let marker = insert_marker(tx, request, &id_text, RemovedKind::ClaimRevision)?;
+    if parent.is_none() {
+        let proposal_ids = {
+            let mut stmt = tx.prepare("SELECT id FROM proposal WHERE claim_id = ?1 ORDER BY id")?;
+            let rows = stmt.query_map([&claim_id], |row| row.get::<_, String>(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        for proposal_id in proposal_ids {
+            scrub_proposal_payload(tx, &proposal_id, &id_text)?;
+        }
+    }
     tx.execute(
         "DELETE FROM structured_value WHERE claim_revision_id = ?1",
         [&id_text],
@@ -302,6 +358,11 @@ fn remove_revision(
         "DELETE FROM rendering WHERE claim_revision_id = ?1",
         [&id_text],
     )?;
-    tx.execute("DELETE FROM claim_revision WHERE id = ?1", [&id_text])?;
+    tx.execute(
+        "UPDATE claim_revision SET text = NULL, duplicate_key = '', author_kind = 'code',
+                                   author_ref = 'removed', reason = 'removed'
+         WHERE id = ?1",
+        [&id_text],
+    )?;
     Ok(vec![marker])
 }

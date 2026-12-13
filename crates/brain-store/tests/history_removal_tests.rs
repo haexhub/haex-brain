@@ -312,7 +312,11 @@ fn an_earlier_revision_can_be_removed_and_its_child_then_points_at_a_removed_rev
     .unwrap();
     assert_eq!(outcome.removed.len(), 1);
 
-    assert_eq!(rows(&w.conn, "claim_revision"), 1);
+    assert_eq!(
+        rows(&w.conn, "claim_revision"),
+        2,
+        "the removed revision keeps only content-free ancestry"
+    );
     assert_eq!(
         rows(&w.conn, "structured_value"),
         1,

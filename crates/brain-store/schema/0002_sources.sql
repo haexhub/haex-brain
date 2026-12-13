@@ -93,6 +93,21 @@ CREATE TABLE source_version (
     extractor_version  TEXT,
     UNIQUE (source_id, archive_hash)
 );
+
+CREATE TRIGGER source_version_not_removed BEFORE INSERT ON source_version
+WHEN EXISTS (
+    SELECT 1 FROM removed_content WHERE id = NEW.id AND kind = 'source_version')
+BEGIN
+    SELECT RAISE(ABORT, 'source_version: permanently removed');
+END;
+
+CREATE TRIGGER repository_version_requires_revision BEFORE INSERT ON source_version
+WHEN EXISTS (SELECT 1 FROM source WHERE id = NEW.source_id AND type = 'repository')
+  AND length(trim(coalesce(NEW.revision, ''))) = 0
+BEGIN
+    SELECT RAISE(ABORT, 'source_version: repository revision is required');
+END;
+
 CREATE INDEX source_version_source ON source_version (source_id);
 CREATE INDEX source_version_archive_hash ON source_version (archive_hash);
 

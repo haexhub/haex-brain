@@ -2,12 +2,13 @@
 //! their serde names, so the strings of the schema's CHECK constraints are the names the types
 //! already have.
 
+use brain_core::claim::{Atom, Measure, StructuredValue, Value};
 use brain_core::ports::Timestamp;
 use rusqlite::{Connection, OptionalExtension, ToSql};
 use serde::{de::DeserializeOwned, Serialize};
 use uuid::Uuid;
 
-use crate::error::{not_found, StoreError, StoreResult};
+use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::time;
 
 pub(crate) fn enum_text<T: Serialize>(value: &T) -> String {
@@ -77,4 +78,62 @@ pub(crate) fn require_device(conn: &Connection, device: &str) -> StoreResult<()>
     } else {
         Err(not_found("device", device))
     }
+}
+
+/// Runs related writes inside a savepoint, preserving any transaction owned by the caller.
+pub(crate) fn with_savepoint<T>(
+    conn: &Connection,
+    operation: impl FnOnce() -> StoreResult<T>,
+) -> StoreResult<T> {
+    conn.execute_batch("SAVEPOINT brain_store_atomic_write")?;
+    match operation() {
+        Ok(value) => {
+            conn.execute_batch("RELEASE SAVEPOINT brain_store_atomic_write")?;
+            Ok(value)
+        }
+        Err(error) => {
+            conn.execute_batch(
+                "ROLLBACK TO SAVEPOINT brain_store_atomic_write;
+                 RELEASE SAVEPOINT brain_store_atomic_write",
+            )?;
+            Err(error)
+        }
+    }
+}
+
+pub(crate) fn validate_measure(measure: &Measure) -> StoreResult<()> {
+    if !measure.value.is_finite()
+        || measure
+            .uncertainty
+            .is_some_and(|uncertainty| !uncertainty.is_finite())
+    {
+        return Err(invalid(
+            "measurement",
+            "value and uncertainty must be finite",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_atom(atom: &Atom) -> StoreResult<()> {
+    if let Atom::Measure(measure) = atom {
+        validate_measure(measure)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_structured(value: &StructuredValue) -> StoreResult<()> {
+    validate_atom(&value.subject)?;
+    if let Some(property) = &value.property {
+        validate_atom(property)?;
+    }
+    match &value.value {
+        Value::Measure(measure) => validate_measure(measure)?,
+        Value::Order { other, .. } => validate_atom(other)?,
+        _ => {}
+    }
+    for atom in value.scope.iter().chain(&value.qualifiers) {
+        validate_atom(atom)?;
+    }
+    Ok(())
 }

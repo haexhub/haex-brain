@@ -297,10 +297,35 @@ pub fn add_source_version(
     version: &NewSourceVersion<'_>,
 ) -> StoreResult<AddedVersion> {
     let source = version.source_id.to_string();
-    if !exists(conn, "SELECT 1 FROM source WHERE id = ?1", &[&source])? {
+    let source_type: Option<String> = conn
+        .query_row("SELECT type FROM source WHERE id = ?1", [&source], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    let Some(source_type) = source_type else {
         return Err(not_found("source", source));
+    };
+    if source_type == "repository"
+        && version
+            .revision
+            .is_none_or(|revision| revision.trim().is_empty())
+    {
+        return Err(invalid(
+            "revision",
+            "a repository source version needs its exact revision",
+        ));
     }
     let id = SourceVersionId::derive(&version.source_id, &version.original.hash);
+    if exists(
+        conn,
+        "SELECT 1 FROM removed_content WHERE id = ?1 AND kind = 'source_version'",
+        &[&id.to_string()],
+    )? {
+        return Err(StoreError::Removed {
+            what: "source version",
+            id: id.to_string(),
+        });
+    }
     if exists(
         conn,
         "SELECT 1 FROM source_version WHERE id = ?1",

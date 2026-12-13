@@ -3,19 +3,20 @@
 //! (FR-005, FR-091). The store records what the checks decided; it decides nothing itself.
 
 use brain_core::actor::Actor;
+use brain_core::claim::{duplicate_key, free_text_key};
 use brain_core::ids::ClaimId;
 use brain_core::intake::{Check, Checked, Content, Disposition, FrameBasis, Proposal, Stage};
 use brain_core::lang::UnitTable;
 use brain_core::ports::Timestamp;
-use rusqlite::{params, Connection, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::quotes::{insert_accepted, link_quote};
-use super::revisions::{append_revision, Author, NewRevision};
+use super::revisions::{append_revision, current_key, Author, NewRevision};
 use super::{claim, insert_claim, release_as_fact};
 use crate::codec::{enum_text, to_json};
-use crate::error::{StoreError, StoreResult};
+use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::time;
 
 /// One decision to persist. The ids are chosen by the caller, like the ids of the draft, so that
@@ -87,6 +88,7 @@ fn integrate(
     })?;
     let recorded = match &checked.disposition {
         Disposition::NewClaim(new) => {
+            validate_frame_links(tx, &proposal.draft().frames)?;
             insert_claim(tx, new)?;
             let draft = proposal.draft();
             append_revision(
@@ -127,6 +129,18 @@ fn integrate(
             Recorded::AttachedSupport { to: *to }
         }
         Disposition::ReleaseExisting { to } => {
+            let target = claim(tx, *to)?;
+            let draft = proposal.draft();
+            let checked_key = match &draft.content {
+                Content::Structured(value) => duplicate_key(units, target.ty, value),
+                Content::FreeText(text) => free_text_key(target.ty, text),
+            };
+            if current_key(tx, *to)? != checked_key {
+                return Err(invalid(
+                    "decision",
+                    "the existing claim changed after the duplicate check",
+                ));
+            }
             release_as_fact(tx, *to)?;
             attach_quotes(tx, *to, checked)?;
             Recorded::ReleasedExisting { to: *to }
@@ -145,6 +159,26 @@ fn attach_quotes(tx: &Transaction<'_>, claim: ClaimId, checked: &Checked) -> Sto
     for quote in &checked.quotes {
         insert_accepted(tx, quote)?;
         link_quote(tx, claim, quote.id)?;
+    }
+    Ok(())
+}
+
+fn validate_frame_links(
+    tx: &Transaction<'_>,
+    frames: &[brain_core::intake::FrameLink],
+) -> StoreResult<()> {
+    for frame in frames {
+        let id = frame.frame.to_string();
+        let kind: Option<String> = tx
+            .query_row("SELECT kind FROM page WHERE id = ?1", [&id], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        match kind.as_deref() {
+            None => return Err(not_found("frame page", &id)),
+            Some("frame") => {}
+            Some(_) => return Err(invalid("frame", format!("page {id} is not a frame"))),
+        }
     }
     Ok(())
 }
@@ -239,6 +273,8 @@ fn check_results_json(proposal: &Proposal) -> String {
 
 /// Inserts the proposal, or moves an existing one to its new stage. Only the stage columns
 /// change; the schema refuses a change of the draft, the actor or a backward stage.
+type ProposalIdentity = (String, Option<String>, Option<String>, String, String);
+
 fn upsert_proposal(
     tx: &Transaction<'_>,
     record: &IntakeRecord<'_>,
@@ -254,26 +290,75 @@ fn upsert_proposal(
             sources.push(id);
         }
     }
-    tx.execute(
-        "INSERT INTO proposal (id, actor_kind, actor_ref, actor_level, claim_draft, source_ref,
-                               stage, check_results, rejection_reason, claim_id, proposed_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-         ON CONFLICT (id) DO UPDATE SET stage = excluded.stage,
-             check_results = excluded.check_results,
-             rejection_reason = excluded.rejection_reason, claim_id = excluded.claim_id",
-        params![
-            record.proposal_id.to_string(),
-            kind,
-            reference,
-            level,
-            draft_json(proposal),
-            to_json(&sources),
-            proposal.stage().as_str(),
-            check_results_json(proposal),
-            proposal.rejection().map(|rejection| rejection.describe()),
-            claim_id.map(|id| id.to_string()),
-            time::to_text(record.at),
-        ],
-    )?;
+    let id = record.proposal_id.to_string();
+    let draft = draft_json(proposal);
+    let source_ref = to_json(&sources);
+    let identity: Option<ProposalIdentity> = tx
+        .query_row(
+            "SELECT actor_kind, actor_ref, actor_level, claim_draft, source_ref
+             FROM proposal WHERE id = ?1",
+            [&id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .optional()?;
+    match identity {
+        Some(identity)
+            if identity
+                == (
+                    kind.to_owned(),
+                    reference.clone(),
+                    level.clone(),
+                    draft.clone(),
+                    source_ref.clone(),
+                ) =>
+        {
+            tx.execute(
+                "UPDATE proposal SET stage = ?2, check_results = ?3,
+                                      rejection_reason = ?4, claim_id = ?5
+                 WHERE id = ?1",
+                params![
+                    id,
+                    proposal.stage().as_str(),
+                    check_results_json(proposal),
+                    proposal.rejection().map(|rejection| rejection.describe()),
+                    claim_id.map(|claim| claim.to_string()),
+                ],
+            )?;
+        }
+        Some(_) => {
+            return Err(invalid(
+                "proposal_id",
+                "the id already belongs to a different proposal",
+            ));
+        }
+        None => {
+            tx.execute(
+                "INSERT INTO proposal (id, actor_kind, actor_ref, actor_level, claim_draft, source_ref,
+                                       stage, check_results, rejection_reason, claim_id, proposed_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![
+                    id,
+                    kind,
+                    reference,
+                    level,
+                    draft,
+                    source_ref,
+                    proposal.stage().as_str(),
+                    check_results_json(proposal),
+                    proposal.rejection().map(|rejection| rejection.describe()),
+                    claim_id.map(|claim| claim.to_string()),
+                    time::to_text(record.at),
+                ],
+            )?;
+        }
+    }
     Ok(())
 }
