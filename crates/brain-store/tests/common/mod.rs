@@ -42,3 +42,5 @@ pub fn failure(conn: &Connection, sql: &str, params: &[&dyn ToSql]) -> String {
         .expect_err("the statement must fail")
         .to_string()
 }
+
+pub mod fixtures;

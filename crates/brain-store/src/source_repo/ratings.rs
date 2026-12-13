@@ -1,0 +1,88 @@
+//! Rating history of a source and the chains of sources that repeat each other.
+
+use brain_core::credibility::{RatedBy, Rating};
+use brain_core::ids::SourceId;
+use rusqlite::{params, Connection};
+use uuid::Uuid;
+
+use crate::codec::{enum_text, from_json, parse_enum, timestamp, to_json, uuid};
+use crate::error::StoreResult;
+use crate::time;
+
+/// Appends one rating to the history of a source (FR-009). Nothing is replaced.
+pub fn add_rating(
+    conn: &Connection,
+    id: Uuid,
+    source: SourceId,
+    rating: &Rating,
+) -> StoreResult<()> {
+    let (set_by, rule_id) = match &rating.set_by {
+        RatedBy::Rule(rule) => ("rule", Some(rule.as_str())),
+        RatedBy::User => ("user", None),
+    };
+    conn.execute(
+        "INSERT INTO credibility_rating (id, source_id, level, reasons, set_by, rule_id, at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            id.to_string(),
+            source.to_string(),
+            enum_text(&rating.level),
+            to_json(&rating.reasons),
+            set_by,
+            rule_id,
+            time::to_text(rating.at),
+        ],
+    )?;
+    Ok(())
+}
+
+/// The ratings of a source, oldest first.
+pub fn ratings(conn: &Connection, source: SourceId) -> StoreResult<Vec<Rating>> {
+    let mut stmt = conn.prepare(
+        "SELECT level, reasons, set_by, rule_id, at FROM credibility_rating
+         WHERE source_id = ?1 ORDER BY at, id",
+    )?;
+    let rows = stmt.query_map([source.to_string()], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, Option<String>>(3)?,
+            row.get::<_, String>(4)?,
+        ))
+    })?;
+    rows.map(|row| {
+        let (level, reasons, set_by, rule_id, at) = row?;
+        let set_by = match (set_by.as_str(), rule_id) {
+            ("rule", Some(rule)) => RatedBy::Rule(rule),
+            _ => RatedBy::User,
+        };
+        Ok(Rating {
+            level: parse_enum("rating level", &level)?,
+            at: timestamp("rating time", &at)?,
+            set_by,
+            reasons: from_json("rating reasons", &reasons)?,
+        })
+    })
+    .collect()
+}
+
+/// Records that `source` relies on `primary`; recording it again changes nothing.
+pub fn add_relies_on(conn: &Connection, source: SourceId, primary: SourceId) -> StoreResult<()> {
+    conn.execute(
+        "INSERT INTO relies_on (source_id, primary_source_id) VALUES (?1, ?2)
+         ON CONFLICT (source_id, primary_source_id) DO NOTHING",
+        [source.to_string(), primary.to_string()],
+    )?;
+    Ok(())
+}
+
+/// The sources `source` relies on, by id.
+pub fn relies_on(conn: &Connection, source: SourceId) -> StoreResult<Vec<SourceId>> {
+    let mut stmt = conn.prepare(
+        "SELECT primary_source_id FROM relies_on WHERE source_id = ?1 ORDER BY primary_source_id",
+    )?;
+    let rows = stmt.query_map([source.to_string()], |row| row.get::<_, String>(0))?;
+    rows.map(|row| Ok(SourceId::from_uuid(uuid("source id", &row?)?)))
+        .collect()
+}
