@@ -174,6 +174,19 @@ fn a_page_must_be_a_web_address_and_a_text_file_must_not_be() {
 }
 
 #[test]
+fn a_repository_directory_is_not_archived_as_a_text_file() {
+    let directory = "projects/simulation";
+    let world = World::new();
+    world.permit.allow(directory);
+    let mut snapshot = fetched(directory, b"files at the commit", None);
+    snapshot.metadata.revision = Some(COMMIT.to_owned());
+    world.fetch.respond(directory, snapshot);
+    let error = archive_text_file(&world.archiver(), &source(directory, &[])).unwrap_err();
+    assert!(matches!(error, SourcesError::Invalid(_)), "{error:?}");
+    assert!(world.blobs.is_empty());
+}
+
+#[test]
 fn version_ids_follow_the_core_derivation() {
     let world = World::new();
     world.permit.allow(PAGE);
