@@ -95,24 +95,21 @@ fn check_hedges(
         if !inside(&span, &anchors.region) {
             continue;
         }
-        if cue.kind == HedgeKind::Reported
-            && view.text[span.clone()].eq_ignore_ascii_case("claims")
-            && words(&view.text)
-                .iter()
-                .rfind(|word| word.end <= span.start)
-                .is_some_and(|word| word.folded == "of")
-        {
-            continue;
-        }
         let relevant = match cue.kind {
             HedgeKind::Approximation => anchors
                 .numeric_value
                 .as_ref()
                 .is_some_and(|number| near_number(view, &span, number)),
-            HedgeKind::Bound => anchors
-                .numeric_value
-                .as_ref()
-                .is_some_and(|number| span.end <= number.start && near_number(view, &span, number)),
+            HedgeKind::Bound => anchors.numeric_value.as_ref().is_some_and(|number| {
+                (span.end <= number.start
+                    || (cue.trailing
+                        && number.end <= span.start
+                        && !view.quantities.iter().any(|quantity| {
+                            quantity.start >= span.end
+                                && quantity.start - span.end < span.start - number.end
+                        })))
+                    && near_number(view, &span, number)
+            }),
             _ => true,
         };
         if !relevant {

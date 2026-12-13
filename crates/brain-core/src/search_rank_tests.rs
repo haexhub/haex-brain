@@ -135,3 +135,28 @@ fn two_disagreements_do_not_interleave() {
 fn nothing_ranks_to_nothing() {
     assert!(rank(&[]).is_empty());
 }
+
+#[test]
+fn duplicate_entries_with_equal_keys_give_the_same_order_whatever_their_arrival() {
+    let dispute = DisagreementId::from_uuid(Uuid::from_u128(900));
+    let plain = hit(1, 90, Level::High, false);
+    let disputed = Candidate {
+        disagreement: Some(dispute),
+        ..plain
+    };
+    let second = hit(2, 80, Level::High, false);
+    let third = Candidate {
+        disagreement: Some(dispute),
+        ..hit(3, 10, Level::High, false)
+    };
+    let forward = order(&[plain, disputed, second, third]);
+    let backward = order(&[disputed, plain, third, second]);
+    let mixed = order(&[third, plain, second, disputed]);
+    assert_eq!(forward, backward);
+    assert_eq!(forward, mixed);
+    assert_eq!(
+        forward,
+        vec![1, 3, 2],
+        "a known disagreement is kept together"
+    );
+}

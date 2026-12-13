@@ -159,6 +159,18 @@ fn an_order_stated_with_the_cue_first_is_read_the_other_way_round() {
 }
 
 #[test]
+fn a_colon_after_following_marks_an_enumeration() {
+    let claim = order("launch", OrderRelation::After, "shutdown");
+    assert!(run(
+        &claim,
+        "The launch report lists everything following: shutdown details.",
+        "en"
+    )
+    .is_err());
+    run(&claim, "The launch occurred following shutdown.", "en").unwrap();
+}
+
+#[test]
 fn a_denied_order_cannot_be_stored_as_the_order() {
     let quote = "The compiler was not released before the runtime.";
     let found = run(
@@ -171,4 +183,131 @@ fn a_denied_order_cannot_be_stored_as_the_order() {
         matches!(&found[..], [ValidationFailure::NegationDropped { .. }]),
         "{found:?}"
     );
+}
+
+#[test]
+fn a_german_attribution_with_nach_is_not_a_temporal_order() {
+    let quote =
+        "Die Eröffnung beginnt nach Angaben von Beteiligten gleichzeitig mit dem Abschluss.";
+    let mut claim = order("Eröffnung", OrderRelation::After, "Abschluss");
+    claim.qualification.insert(crate::lang::HedgeKind::Reported);
+    assert!(run(&claim, quote, "de").is_err());
+    claim.qualification.clear();
+    assert!(run(&claim, quote, "de").is_err());
+    run(
+        &order("Eröffnung", OrderRelation::After, "Abschluss"),
+        "Die Eröffnung erfolgte nach dem Abschluss.",
+        "de",
+    )
+    .unwrap();
+    run(
+        &order("Eröffnung", OrderRelation::After, "Abschluss"),
+        "Nach dem Abschluss erfolgte die Eröffnung.",
+        "de",
+    )
+    .unwrap();
+    run(
+        &order("Abschluss", OrderRelation::After, "Eröffnung"),
+        "Nach der Eröffnung erfolgte der Abschluss.",
+        "de",
+    )
+    .unwrap();
+}
+
+#[test]
+fn an_enumerating_following_is_not_a_temporal_order() {
+    let quote = "The launch report lists the following: shutdown details.";
+    assert!(run(
+        &order("launch", OrderRelation::After, "shutdown"),
+        quote,
+        "en"
+    )
+    .is_err());
+    run(
+        &order("launch", OrderRelation::After, "shutdown"),
+        "The launch occurred following the shutdown.",
+        "en",
+    )
+    .unwrap();
+    assert!(run(
+        &order("Bericht", OrderRelation::After, "Abschluss"),
+        "Der Bericht nennt Folgendes: Details zum Abschluss.",
+        "de"
+    )
+    .is_err());
+}
+
+#[test]
+fn a_leading_cue_binds_only_the_events_it_relates() {
+    let quote =
+        "The compiler was released before the runtime, and the documentation was published.";
+    assert!(run(
+        &order("documentation", OrderRelation::Before, "runtime"),
+        quote,
+        "en"
+    )
+    .is_err());
+    run(
+        &order("compiler", OrderRelation::Before, "runtime"),
+        quote,
+        "en",
+    )
+    .unwrap();
+    let de = "Der Compiler erschien vor der Laufzeit, und die Dokumentation wurde veröffentlicht.";
+    assert!(run(
+        &order("Dokumentation", OrderRelation::Before, "Laufzeit"),
+        de,
+        "de"
+    )
+    .is_err());
+    run(
+        &order("Laufzeit", OrderRelation::After, "Compiler"),
+        "Nach dem Compiler wurde die Laufzeit veröffentlicht.",
+        "de",
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_cue_in_an_unrelated_sentence_does_not_hide_the_valid_one() {
+    run(
+        &order("runtime", OrderRelation::After, "compiler"),
+        "After lunch. After the compiler, the runtime was released.",
+        "en",
+    )
+    .unwrap();
+    run(
+        &order("Laufzeit", OrderRelation::After, "Compiler"),
+        "Nach dem Mittagessen. Nach dem Compiler wurde die Laufzeit veröffentlicht.",
+        "de",
+    )
+    .unwrap();
+    assert!(run(
+        &order("runtime", OrderRelation::After, "compiler"),
+        "After lunch. The runtime was released. The compiler was tested.",
+        "en"
+    )
+    .is_err());
+}
+
+#[test]
+fn a_quantity_is_not_the_date_of_an_event() {
+    let claim = on("shipment", 1500, None, None);
+    assert!(run(&claim, "The shipment carried 1500 kg of cargo.", "en").is_err());
+    let claim = on("Lieferung", 1500, None, None);
+    assert!(run(&claim, "Die Lieferung wog 1500 kg.", "de").is_err());
+    run(
+        &on("shipment", 1969, None, None),
+        "The shipment arrived in 1969.",
+        "en",
+    )
+    .unwrap();
+}
+
+#[test]
+fn the_second_of_two_adjacent_iso_dates_is_supported() {
+    let quote = "2020-01 2021-02 marked the migration.";
+    run(&on("migration", 2021, Some(2), None), quote, "en").unwrap();
+    let quote = "Die Migration begann 2020-01 2021-02 wurde sie abgeschlossen.";
+    run(&on("Migration", 2020, Some(1), None), quote, "de").unwrap();
 }

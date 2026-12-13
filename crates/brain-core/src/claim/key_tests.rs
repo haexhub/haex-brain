@@ -175,3 +175,82 @@ fn free_text_is_compared_by_its_normal_form() {
         free_text_key(ClaimType::Assessment, "wasser kocht bei 100 °c.")
     );
 }
+
+fn expression_key(text: &str) -> String {
+    key(&StructuredValue::new(
+        Atom::Surface("x".into()),
+        None,
+        Value::Expression(text.into()),
+    ))
+}
+
+#[test]
+fn expressions_the_validator_tells_apart_have_different_keys() {
+    assert_ne!(expression_key("E=m*c^2"), expression_key("e=m*c^2"));
+    assert_ne!(expression_key("x\u{b2}"), expression_key("x2"));
+    assert_ne!(expression_key("E = m c"), expression_key("E = mc"));
+    assert_ne!(expression_key("x = 1 0"), expression_key("x = 10"));
+    assert_ne!(expression_key("\u{3a9} = 1"), expression_key("\u{3c9} = 1"));
+}
+
+#[test]
+fn expressions_the_validator_treats_as_equal_have_equal_keys() {
+    assert_eq!(expression_key("E = m c^2"), expression_key("E=m c^2"));
+    assert_eq!(expression_key("E = m c^2"), expression_key("E  =  m\tc^2"));
+    assert_eq!(expression_key("x\u{b2}"), expression_key("x^2"));
+}
+
+#[test]
+fn scope_items_with_separators_cannot_collide_with_two_items() {
+    let mut one = measured(1.0, "m");
+    one.scope = vec![Atom::Surface("a;surface:b".into())];
+    let mut two = measured(1.0, "m");
+    two.scope = vec![Atom::Surface("a".into()), Atom::Surface("b".into())];
+    assert_ne!(key(&one), key(&two));
+    one.scope = vec![Atom::Surface("a,b".into())];
+    two.scope = vec![Atom::Surface("a".into()), Atom::Surface("b".into())];
+    assert_ne!(key(&one), key(&two));
+    let steps = |list: &[&str]| {
+        key(&StructuredValue::new(
+            Atom::Surface("x".into()),
+            None,
+            Value::Steps(list.iter().map(|s| (*s).to_owned()).collect()),
+        ))
+    };
+    assert_ne!(steps(&["a", "b"]), steps(&["a:1:b"]));
+    assert_ne!(steps(&["1:a"]), steps(&["1", "a"]));
+    let mut first = measured(1.0, "m");
+    first.subject = Atom::Surface("a".into());
+    first.property = Some(Atom::Surface("b".into()));
+    let mut second = measured(1.0, "m");
+    second.subject = Atom::Surface("a".into());
+    second.property = None;
+    second.qualifiers = vec![Atom::Surface("b".into())];
+    assert_ne!(key(&first), key(&second));
+}
+
+#[test]
+fn opposing_or_inclusive_bounds_on_one_value_are_different_claims() {
+    use crate::lang::BoundRelation;
+    let bounded = |relation: BoundRelation| {
+        let mut claim = measured(5.0, "kg");
+        claim.qualification.insert(HedgeKind::Bound);
+        claim.bound_qualifiers.insert(relation);
+        claim
+    };
+    let below = key(&bounded(BoundRelation::LessThan));
+    let above = key(&bounded(BoundRelation::GreaterThan));
+    assert_ne!(below, above);
+    assert_ne!(below, key(&bounded(BoundRelation::AtMost)));
+    assert_ne!(above, key(&bounded(BoundRelation::AtLeast)));
+    assert_eq!(below, key(&bounded(BoundRelation::LessThan)));
+}
+
+#[test]
+fn an_unrepresentable_unit_scale_keeps_different_values_apart() {
+    // `km^-200` underflows to a zero scale: it must stay an unknown unit, not collapse values.
+    assert_ne!(
+        key(&measured(5.0, "km^-200")),
+        key(&measured(7.0, "km^-200"))
+    );
+}

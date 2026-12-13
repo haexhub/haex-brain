@@ -110,8 +110,11 @@ pub fn find_forms<T: Copy>(text: &str, forms: &[(String, T)]) -> Vec<FormMatch<T
     hits
 }
 
+/// Quotation marks and brackets that close a sentence together with its final punctuation.
+const CLOSERS: [char; 10] = ['"', '\'', '”', '’', '“', '‘', '»', ')', ']', '}'];
+
 fn ends_sentence(rest: &str) -> bool {
-    let rest = rest.trim_start_matches(['"', '\'', '”', '’', '»', ')', ']', '}']);
+    let rest = rest.trim_start_matches(CLOSERS);
     match rest.chars().next() {
         None => true,
         Some(c) if c.is_whitespace() => rest
@@ -137,7 +140,8 @@ fn split(text: &str, break_on_comma: bool, protected: &[Range<usize>]) -> Vec<Ra
         let rest = &text[i + c.len_utf8()..];
         let boundary = match c {
             '.' => ends_sentence(rest),
-            '!' | '?' | ';' => followed_by_space_or_end(rest),
+            '!' | '?' => followed_by_space_or_end(rest.trim_start_matches(CLOSERS)),
+            ';' => followed_by_space_or_end(rest),
             ',' => break_on_comma && followed_by_space_or_end(rest),
             '\n' => rest.trim_start_matches([' ', '\t', '\r']).starts_with('\n'),
             _ => false,

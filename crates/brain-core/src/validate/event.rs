@@ -27,7 +27,9 @@ fn cues(view: &QuoteView<'_>, relation: OrderRelation) -> Vec<Range<usize>> {
         .terms
         .find_in(&view.text)
         .into_iter()
-        .filter(|hit| hit.id == id)
+        .filter(|hit| {
+            hit.id == id && !(id == "order_after" && view.text[hit.end..].starts_with(':'))
+        })
         .map(|hit| hit.start..hit.end)
         .collect()
 }
@@ -116,26 +118,13 @@ impl Validator for Event {
                             let sentence = view.sentence_of(cue.start);
                             view.text[sentence.start..cue.start].trim().is_empty()
                         };
-                        let temporal_cue = |cue: &Range<usize>| {
-                            let after = view.text[cue.end..].trim_start();
-                            let attribution = view.text[cue.clone()].eq_ignore_ascii_case("nach")
-                                && after.to_lowercase().starts_with("angaben von");
-                            let enumeration = view.text[cue.clone()]
-                                .eq_ignore_ascii_case("following")
-                                && after.starts_with(':');
-                            !attribution && !enumeration
-                        };
                         let cue = direct
                             .iter()
-                            .find(|c| {
-                                temporal_cue(c) && same_sentence(c) && states(s, c, o, leading(c))
-                            })
+                            .find(|c| same_sentence(c) && states(s, c, o, leading(c)))
                             .or_else(|| {
-                                flipped.iter().find(|c| {
-                                    temporal_cue(c)
-                                        && same_sentence(c)
-                                        && states(o, c, s, leading(c))
-                                })
+                                flipped
+                                    .iter()
+                                    .find(|c| same_sentence(c) && states(o, c, s, leading(c)))
                             })?;
                         Some((s.clone(), o.clone(), cue.clone()))
                     })

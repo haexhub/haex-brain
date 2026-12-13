@@ -72,3 +72,73 @@ fn a_longer_phrase_wins_over_a_shorter_cue_inside_it() {
         vec![("Berichten zufolge".into(), HedgeKind::Reported)]
     );
 }
+
+fn bound_cues(
+    language: &str,
+    text: &str,
+) -> Vec<(String, Option<crate::lang::BoundRelation>, bool)> {
+    let vocabulary = Vocabulary::builtin().unwrap();
+    vocabulary
+        .language(language)
+        .unwrap()
+        .hedges
+        .find(text)
+        .into_iter()
+        .filter(|m| m.kind == HedgeKind::Bound)
+        .map(|m| (text[m.start..m.end].to_owned(), m.bound, m.trailing))
+        .collect()
+}
+
+#[test]
+fn a_bound_cue_keeps_its_comparator_and_whether_it_may_trail_the_number() {
+    use crate::lang::BoundRelation::*;
+    assert_eq!(
+        bound_cues("en", "below 5 kg, above 5 kg, at most 5 kg, at least 5 kg"),
+        vec![
+            ("below".into(), Some(LessThan), false),
+            ("above".into(), Some(GreaterThan), false),
+            ("at most".into(), Some(AtMost), true),
+            ("at least".into(), Some(AtLeast), true),
+        ]
+    );
+    assert_eq!(
+        bound_cues(
+            "de",
+            "unter 5 kg, über 5 kg, höchstens 5 kg, mindestens 5 kg"
+        ),
+        vec![
+            ("unter".into(), Some(LessThan), false),
+            ("über".into(), Some(GreaterThan), false),
+            ("höchstens".into(), Some(AtMost), true),
+            ("mindestens".into(), Some(AtLeast), true),
+        ]
+    );
+}
+
+#[test]
+fn the_noun_claims_is_not_a_reporting_cue_but_the_verb_is() {
+    assert!(hedges("en", "The number of claims is 5.").is_empty());
+    assert_eq!(
+        hedges("en", "The author claims that it works."),
+        vec![("claims".into(), HedgeKind::Reported)]
+    );
+}
+
+#[test]
+fn only_a_bound_cue_can_trail_the_number_and_neutral_phrases_must_not_be_blank() {
+    let units = include_str!("../../../../data/vocab/units.toml");
+    let sources = |hedge: &'static str| crate::lang::LanguageSources {
+        code: "en",
+        terms: Some(include_str!("../../../../data/vocab/en/terms.toml")),
+        hedge: Some(hedge),
+        negation: Some(include_str!("../../../../data/vocab/en/negation.toml")),
+        numbers: Some(include_str!("../../../../data/vocab/en/numbers.toml")),
+    };
+    let broken = "[[cue]]\nform = \"maybe\"\nkind = \"epistemic\"\ntrailing = true\n";
+    assert!(Vocabulary::from_sources(units, &[sources(broken)]).is_err());
+    let blank = "[[cue]]\nform = \"maybe\"\nkind = \"epistemic\"\n[[neutral]]\nform = \" \"\n";
+    assert!(Vocabulary::from_sources(units, &[sources(blank)]).is_err());
+    let fine =
+        "[[cue]]\nform = \"maybe\"\nkind = \"epistemic\"\n[[neutral]]\nform = \"of maybe\"\n";
+    assert!(Vocabulary::from_sources(units, &[sources(fine)]).is_ok());
+}

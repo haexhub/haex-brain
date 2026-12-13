@@ -1,5 +1,6 @@
 //! A number with the unit and the uncertainty written next to it, as found in a quote.
 
+use super::terms::TermTable;
 use super::units::UnitTable;
 use super::{NumberFormat, Vocabulary};
 use crate::error::LangError;
@@ -28,7 +29,8 @@ const UNCERTAINTY_MARKS: [&str; 4] = ["±", "+/-", "+/\u{2212}", "+-"];
 impl Vocabulary {
     /// Every number of `text` in the notation of `language`, with unit and uncertainty.
     pub fn scan_quantities(&self, language: &str, text: &str) -> Result<Vec<Quantity>, LangError> {
-        let numbers = &self.language(language)?.numbers;
+        let data = self.language(language)?;
+        let numbers = &data.numbers;
         let mut found = Vec::new();
         let mut resume = 0;
         for token in numbers.scan(text) {
@@ -37,7 +39,8 @@ impl Vocabulary {
             }
             let mut end = token.end;
             let uncertainty = read_uncertainty(numbers, text, &mut end);
-            let (unit_text, unknown_unit_text) = read_unit(self.units(), language, text, &mut end);
+            let (unit_text, unknown_unit_text) =
+                read_unit(self.units(), &data.terms, text, &mut end);
             resume = end;
             found.push(Quantity {
                 value: token.value,
@@ -73,7 +76,7 @@ fn read_uncertainty(numbers: &NumberFormat, text: &str, end: &mut usize) -> Opti
 /// The unit expression after the number, including spaced compounds and excluding prose.
 fn read_unit(
     units: &UnitTable,
-    language: &str,
+    terms: &TermTable,
     text: &str,
     end: &mut usize,
 ) -> (Option<String>, Option<String>) {
@@ -110,7 +113,12 @@ fn read_unit(
         .unwrap_or_default();
     // Counts such as “1,000 steps” are bare numbers, not unknown physical units. Keep the
     // number available to dimensionless claims and out of the competition for measured units.
-    if is_count_noun(language, first) {
+    if terms.find("count_noun").is_some_and(|count_noun| {
+        count_noun
+            .forms
+            .iter()
+            .any(|form| first.eq_ignore_ascii_case(form))
+    }) {
         return (None, None);
     }
     if first
@@ -122,16 +130,6 @@ fn read_unit(
         (None, Some(first.to_owned()))
     } else {
         (None, None)
-    }
-}
-
-fn is_count_noun(language: &str, word: &str) -> bool {
-    let language = language.split('-').next().unwrap_or(language);
-    let word = word.to_lowercase();
-    match language {
-        "de" => matches!(word.as_str(), "schritt" | "schritte" | "schritten"),
-        "en" => matches!(word.as_str(), "step" | "steps"),
-        _ => false,
     }
 }
 

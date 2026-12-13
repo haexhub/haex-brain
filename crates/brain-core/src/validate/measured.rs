@@ -12,6 +12,9 @@ use super::{Checked, Validator};
 use crate::claim::{ClaimType, Measure, StructuredValue, Value};
 
 #[cfg(test)]
+#[path = "measured_binding_tests.rs"]
+mod measured_binding_tests;
+#[cfg(test)]
 #[path = "measured_tests.rs"]
 mod measured_tests;
 

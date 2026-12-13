@@ -142,11 +142,12 @@ impl NumberFormat {
             literal.push('-');
             cursor.bump();
         } else {
-            let glued = text[..start]
-                .chars()
-                .next_back()
-                .is_some_and(char::is_alphanumeric);
-            if !first.is_ascii_digit() || glued {
+            let before = text[..start].chars().next_back();
+            let glued = before.is_some_and(char::is_alphanumeric);
+            let fraction = first == self.decimal_separator
+                && before != Some(self.decimal_separator)
+                && cursor.peek_at(1).is_some_and(|c| c.is_ascii_digit());
+            if !(first.is_ascii_digit() || fraction) || glued {
                 return None;
             }
         }

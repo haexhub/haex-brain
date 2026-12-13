@@ -23,6 +23,7 @@ use crate::claim::{ClaimKind, ClaimType, StructuredValue};
 use crate::lang::Vocabulary;
 use crate::quote::HyphenMode;
 
+pub(crate) use expr::canonical as canonical_expression;
 pub use failure::{Part, Validated, ValidationFailure, ValidationFlag};
 pub use support::Anchors;
 pub use view::QuoteView;

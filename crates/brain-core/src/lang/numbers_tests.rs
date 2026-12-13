@@ -106,3 +106,32 @@ fn parse_needs_the_whole_text_to_be_one_number() {
     assert_eq!(en.parse(""), None);
     assert_eq!(en.parse("  7 "), Some(7.0));
 }
+
+#[test]
+fn a_mantissa_may_start_with_the_decimal_separator() {
+    let en = format("en");
+    assert_eq!(en.parse(".5"), Some(0.5));
+    assert_eq!(en.parse("-.5"), Some(-0.5));
+    let de = format("de");
+    assert_eq!(de.parse(",5"), Some(0.5));
+    assert_eq!(de.parse("-,5"), Some(-0.5));
+    let found = en.scan("length = -.5 m");
+    assert_eq!(found.len(), 1, "the fraction is not a second number");
+    assert_eq!(found[0].value, -0.5);
+    assert_eq!(&"length = -.5 m"[found[0].start..found[0].end], "-.5");
+    assert_eq!(values("de", "Länge = -,5 m"), vec![-0.5]);
+}
+
+#[test]
+fn a_range_hyphen_is_not_a_sign() {
+    assert_eq!(values("en", "3-5 steps"), vec![3.0, 5.0]);
+    assert_eq!(values("en", "3-.5"), vec![3.0, 0.5]);
+}
+
+#[test]
+fn a_number_beyond_the_float_range_is_no_number() {
+    assert!(values("en", "The mass is 1e400 kg.").is_empty());
+    assert_eq!(format("en").parse("1e400"), None);
+    assert!(values("de", "Die Masse ist 1e400 kg.").is_empty());
+    assert_eq!(values("en", "1e300"), vec![1e300]);
+}
