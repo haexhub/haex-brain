@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use brain_core::error::PortError;
 use brain_core::ports::{FetchPort, Fetched, PortResult};
+use brain_sources::fetch::DEFAULT_MAX_BYTES;
 use brain_sources::git::{archive_repository, revisions, snapshot};
 use common::{new_version, source, World};
 use gix::objs::tree::{Entry, EntryKind};
@@ -104,7 +105,7 @@ fn the_snapshot_carries_the_exact_commit_id_as_its_revision() {
     let dir = TempDir::new("revision");
     let repo = init(&dir);
     let id = commit(&repo, &[("README.md", b"# Demo\n")], &[], 1_700_000_000);
-    let fetched = snapshot(&dir.0, &dir.locator()).unwrap();
+    let fetched = snapshot(&dir.0, &dir.locator(), DEFAULT_MAX_BYTES).unwrap();
     assert_eq!(fetched.metadata.revision, Some(id.to_string()));
     assert_eq!(id.to_string().len(), 40);
     assert_eq!(fetched.metadata.retrieved_from, dir.locator());
@@ -126,8 +127,8 @@ fn the_snapshot_holds_every_file_in_path_order_and_is_deterministic() {
         &[],
         1_700_000_000,
     );
-    let first = snapshot(&dir.0, &dir.locator()).unwrap();
-    let second = snapshot(&dir.0, &dir.locator()).unwrap();
+    let first = snapshot(&dir.0, &dir.locator(), DEFAULT_MAX_BYTES).unwrap();
+    let second = snapshot(&dir.0, &dir.locator(), DEFAULT_MAX_BYTES).unwrap();
     assert_eq!(first, second);
     let text = String::from_utf8(first.bytes).unwrap();
     let order: Vec<usize> = ["README.md", "docs/guide/intro.md", "run.sh", "src/lib.rs"]
@@ -144,9 +145,9 @@ fn a_new_commit_gives_a_new_revision_and_other_bytes() {
     let dir = TempDir::new("two-commits");
     let repo = init(&dir);
     let one = commit(&repo, &[("a.txt", b"one\n")], &[], 1_700_000_000);
-    let first = snapshot(&dir.0, &dir.locator()).unwrap();
+    let first = snapshot(&dir.0, &dir.locator(), DEFAULT_MAX_BYTES).unwrap();
     let two = commit(&repo, &[("a.txt", b"two\n")], &[one], 1_700_000_100);
-    let second = snapshot(&dir.0, &dir.locator()).unwrap();
+    let second = snapshot(&dir.0, &dir.locator(), DEFAULT_MAX_BYTES).unwrap();
     assert_eq!(second.metadata.revision, Some(two.to_string()));
     assert_ne!(first.bytes, second.bytes);
     assert_eq!(
@@ -160,9 +161,9 @@ fn a_commit_with_the_same_files_is_still_its_own_revision() {
     let dir = TempDir::new("same-tree");
     let repo = init(&dir);
     let one = commit(&repo, &[("a.txt", b"same\n")], &[], 1_700_000_000);
-    let first = snapshot(&dir.0, &dir.locator()).unwrap();
+    let first = snapshot(&dir.0, &dir.locator(), DEFAULT_MAX_BYTES).unwrap();
     commit(&repo, &[("a.txt", b"same\n")], &[one], 1_700_000_100);
-    let second = snapshot(&dir.0, &dir.locator()).unwrap();
+    let second = snapshot(&dir.0, &dir.locator(), DEFAULT_MAX_BYTES).unwrap();
     assert_ne!(first.bytes, second.bytes);
 }
 
@@ -171,13 +172,13 @@ fn a_repository_without_a_commit_or_a_plain_directory_fails_clearly() {
     let empty = TempDir::new("empty");
     init(&empty);
     assert!(matches!(
-        snapshot(&empty.0, &empty.locator()),
+        snapshot(&empty.0, &empty.locator(), DEFAULT_MAX_BYTES),
         Err(PortError::Failed { .. })
     ));
     let plain = TempDir::new("plain");
     std::fs::write(plain.0.join("file.txt"), b"x").unwrap();
     assert!(matches!(
-        snapshot(&plain.0, &plain.locator()),
+        snapshot(&plain.0, &plain.locator(), DEFAULT_MAX_BYTES),
         Err(PortError::Failed { .. })
     ));
     assert!(matches!(revisions(&plain.0), Err(PortError::Failed { .. })));
@@ -188,7 +189,7 @@ struct LocalRepositories;
 
 impl FetchPort for LocalRepositories {
     fn fetch(&self, locator: &str) -> PortResult<Fetched> {
-        snapshot(Path::new(locator), locator)
+        snapshot(Path::new(locator), locator, DEFAULT_MAX_BYTES)
     }
 
     fn list_revisions(&self, locator: &str) -> PortResult<Vec<String>> {

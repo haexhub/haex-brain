@@ -65,7 +65,7 @@ fn open(repository: &Path) -> PortResult<gix::Repository> {
 
 /// The files of the `HEAD` commit of a local repository as one archived byte string, with the
 /// full commit id as revision. `locator` is recorded as where the bytes were retrieved from.
-pub fn snapshot(repository: &Path, locator: &str) -> PortResult<Fetched> {
+pub fn snapshot(repository: &Path, locator: &str, max_bytes: u64) -> PortResult<Fetched> {
     let repo = open(repository)?;
     let commit = repo.head_commit().map_err(failed)?;
     let revision = commit.id().to_string();
@@ -78,15 +78,45 @@ pub fn snapshot(repository: &Path, locator: &str) -> PortResult<Fetched> {
     records.sort_by(|a, b| a.filepath.cmp(&b.filepath));
 
     let mut bytes = format!("haex-brain repository snapshot 1\nrevision {revision}\n").into_bytes();
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > max_bytes {
+        return Err(failed(format!(
+            "snapshot exceeds the limit of {max_bytes} bytes"
+        )));
+    }
     for record in records {
-        let (kind, data) = match record.mode.kind() {
+        let (kind, data_len) = match record.mode.kind() {
             EntryKind::Tree => continue,
-            EntryKind::Blob => ("file", blob(&repo, record.oid)?),
-            EntryKind::BlobExecutable => ("exec", blob(&repo, record.oid)?),
-            EntryKind::Link => ("link", blob(&repo, record.oid)?),
-            EntryKind::Commit => ("submodule", record.oid.to_string().into_bytes()),
+            EntryKind::Blob => ("file", repo.find_header(record.oid).map_err(failed)?.size()),
+            EntryKind::BlobExecutable => {
+                ("exec", repo.find_header(record.oid).map_err(failed)?.size())
+            }
+            EntryKind::Link => ("link", repo.find_header(record.oid).map_err(failed)?.size()),
+            EntryKind::Commit => (
+                "submodule",
+                u64::try_from(record.oid.to_string().len()).unwrap_or(u64::MAX),
+            ),
         };
-        let header = format!("{kind} {} {}\n", record.filepath.len(), data.len());
+        let header = format!("{kind} {} {data_len}\n", record.filepath.len());
+        let current_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        let path_len = u64::try_from(record.filepath.len()).unwrap_or(u64::MAX);
+        let added_len = u64::try_from(header.len())
+            .unwrap_or(u64::MAX)
+            .saturating_add(path_len)
+            .saturating_add(1)
+            .saturating_add(data_len)
+            .saturating_add(1);
+        if current_len.saturating_add(added_len) > max_bytes {
+            return Err(failed(format!(
+                "snapshot exceeds the limit of {max_bytes} bytes"
+            )));
+        }
+        let data = match record.mode.kind() {
+            EntryKind::Tree => continue,
+            EntryKind::Blob | EntryKind::BlobExecutable | EntryKind::Link => {
+                blob(&repo, record.oid)?
+            }
+            EntryKind::Commit => record.oid.to_string().into_bytes(),
+        };
         bytes.extend_from_slice(header.as_bytes());
         bytes.extend_from_slice(&record.filepath);
         bytes.push(b'\n');

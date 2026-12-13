@@ -210,7 +210,17 @@ impl<C: ClockPort> NativeFetch<C> {
     fn fetch_local(&self, locator: &str) -> PortResult<Fetched> {
         let path = local_path(locator)?;
         if path.is_dir() {
-            return git::snapshot(&path, locator);
+            return git::snapshot(&path, locator, self.max_bytes);
+        }
+        let metadata = path.metadata().map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => PortError::NotFound {
+                port: "FetchPort",
+                what: locator.to_owned(),
+            },
+            _ => failed(format!("{locator}: {error}")),
+        })?;
+        if !metadata.is_file() {
+            return Err(failed(format!("{locator} is not a regular file")));
         }
         let file = File::open(&path).map_err(|error| match error.kind() {
             std::io::ErrorKind::NotFound => PortError::NotFound {

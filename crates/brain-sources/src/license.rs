@@ -158,6 +158,27 @@ fn is_creative_commons_id(id: &str) -> bool {
 }
 
 fn single_creative_commons(id: &str) -> Finding {
+    let parts: Vec<&str> = id.split('-').collect();
+    let valid = match parts.as_slice() {
+        [cc0] if cc0.eq_ignore_ascii_case("CC0") => true,
+        [cc0, version] if cc0.eq_ignore_ascii_case("CC0") && *version == "1.0" => true,
+        [cc, by, rest @ ..] if cc.eq_ignore_ascii_case("CC") && by.eq_ignore_ascii_case("BY") => {
+            let mut terms = rest.iter().copied().peekable();
+            let mut valid = true;
+            while matches!(terms.peek(), Some(term) if ["NC", "SA", "ND"].iter().any(|allowed| term.eq_ignore_ascii_case(allowed)))
+            {
+                terms.next();
+            }
+            if let Some(version) = terms.next() {
+                valid &= is_version(version) && terms.next().is_none();
+            }
+            valid && terms.next().is_none()
+        }
+        _ => false,
+    };
+    if !valid {
+        return None;
+    }
     match creative_commons_findings(&words(id)).as_slice() {
         [finding] => finding.clone(),
         _ => None,
@@ -183,11 +204,20 @@ static NAMES: LazyLock<[(Regex, KnownLicense); 3]> = LazyLock::new(|| {
 });
 
 fn name_findings(statement: &str) -> Vec<Finding> {
-    NAMES
+    let findings: Vec<Finding> = NAMES
         .iter()
         .filter(|(pattern, _)| pattern.is_match(statement))
         .map(|(_, license)| Some(license.clone()))
-        .collect()
+        .collect();
+    if !findings.is_empty()
+        && words(statement)
+            .iter()
+            .any(|word| matches!(word.as_str(), "or" | "and"))
+    {
+        vec![None]
+    } else {
+        findings
+    }
 }
 
 /// Lowercase words; everything but letters, digits and inner dots separates them.
@@ -261,8 +291,23 @@ fn creative_commons_findings(words: &[String]) -> Vec<Finding> {
             || starts_with(rest, &["cc", "zero"])
             || starts_with(rest, &["creative", "commons", "zero"])
         {
-            findings.push(Some(license("CC0 1.0", NONE)));
-            index += 1;
+            let prefix = if starts_with(rest, &["creative", "commons", "zero"]) {
+                3
+            } else if starts_with(rest, &["cc", "zero"]) {
+                2
+            } else {
+                1
+            };
+            let explicit_version = rest.get(prefix).filter(|word| is_version(word));
+            findings.push(
+                if explicit_version.is_some_and(|version| version != "1.0") {
+                    Some(None)
+                } else {
+                    Some(license("CC0 1.0", NONE))
+                },
+            );
+            let version_count = if explicit_version.is_some() { 1 } else { 0 };
+            index += prefix + version_count;
             continue;
         }
         let prefix = if starts_with(rest, &["creative", "commons"]) {
@@ -273,6 +318,17 @@ fn creative_commons_findings(words: &[String]) -> Vec<Finding> {
             index += 1;
             continue;
         };
+        if prefix == 1 && index > 0 {
+            let licensing_context = words[..index]
+                .iter()
+                .rev()
+                .take(5)
+                .any(|word| matches!(word.as_str(), "license" | "licensed" | "under"));
+            if !licensing_context {
+                index += 1;
+                continue;
+            }
+        }
         let (finding, consumed) = creative_commons_terms(&rest[prefix..]);
         findings.extend(finding);
         index += prefix + consumed;

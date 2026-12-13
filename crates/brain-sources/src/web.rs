@@ -22,7 +22,7 @@ pub fn archive_web_page(
     if !is_web_address(source.locator) {
         return Err(not_a("web page", "an http or https address").into());
     }
-    archive(archiver, source, None)
+    archive(archiver, source, None, false)
 }
 
 pub fn archive_text_file(
@@ -32,7 +32,7 @@ pub fn archive_text_file(
     if is_web_address(source.locator) {
         return Err(not_a("text file", "a local path, not a web address").into());
     }
-    archive(archiver, source, Some("text/plain"))
+    archive(archiver, source, Some("text/plain"), true)
 }
 
 fn not_a(what: &str, expected: &str) -> ValidationError {
@@ -46,9 +46,13 @@ fn archive(
     archiver: &Archiver<'_>,
     source: &SourceRef<'_>,
     default_content_type: Option<&str>,
+    reject_repository: bool,
 ) -> SourcesResult<Archived> {
     let mut retrieved = archiver.fetch_permitted(source.locator)?;
     let metadata = &mut retrieved.fetched.metadata;
+    if reject_repository && metadata.revision.is_some() {
+        return Err(not_a("text file", "a local file, not a repository directory").into());
+    }
     if metadata.content_type.is_none() {
         metadata.content_type = default_content_type.map(str::to_owned);
     }
