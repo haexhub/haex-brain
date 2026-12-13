@@ -1,0 +1,368 @@
+//! Permanent removal of history (FR-061, SC-006).
+//!
+//! Archived source versions and earlier wiki states are kept by default and nothing here is a
+//! routine deletion: [`remove_permanently`] is an explicit owner action and
+//! [`apply_pending_removals`] carries a removal that was already decided out on this device.
+//!
+//! A removal writes its `removed_content` row first and, for a source version, the hashes of its
+//! archived bytes in `removed_content_blob` before the version row goes; the schema refuses the
+//! delete otherwise. Those hashes let every device delete its own file even after a snapshot
+//! resync removed the version rows. References to removed content (a claim's quote, a revision's
+//! parent) are logical, not foreign keys, and resolve to "removed" through the marker.
+
+mod apply;
+
+use brain_core::ids::SourceVersionId;
+use brain_core::ports::{BlobPort, Timestamp};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use uuid::Uuid;
+
+use crate::codec::{exists, from_json, require_device, timestamp};
+use crate::error::{invalid, not_found, StoreError, StoreResult};
+use crate::time;
+use brain_core::actor::Actor;
+
+pub use apply::{apply_pending_removals, ApplyReport};
+
+/// The record that content was permanently removed. References to the content read as "removed".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemovedMarker {
+    pub id: String,
+    /// What was removed: `source_version`, `quote` or `claim_revision`.
+    pub kind: String,
+    pub removed_at: Timestamp,
+    pub reason: String,
+}
+
+/// The removal record of `id`, if the content was removed.
+pub fn removal_marker(conn: &Connection, id: &str) -> StoreResult<Option<RemovedMarker>> {
+    let row = conn
+        .query_row(
+            "SELECT kind, removed_at, reason FROM removed_content WHERE id = ?1",
+            [id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    row.map(|(kind, removed_at, reason)| {
+        Ok(RemovedMarker {
+            id: id.to_owned(),
+            kind,
+            removed_at: timestamp("removed_at", &removed_at)?,
+            reason,
+        })
+    })
+    .transpose()
+}
+
+/// The kinds of content that can be removed permanently.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemovedKind {
+    SourceVersion,
+    Quote,
+    ClaimRevision,
+}
+
+impl RemovedKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SourceVersion => "source_version",
+            Self::Quote => "quote",
+            Self::ClaimRevision => "claim_revision",
+        }
+    }
+
+    fn table(self) -> &'static str {
+        self.as_str()
+    }
+}
+
+/// What a reference to some content resolves to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reference {
+    Present,
+    /// Permanently removed; show it as "removed" with the marker's reason and date.
+    Removed(RemovedMarker),
+    /// Neither stored nor recorded as removed: a broken reference.
+    Missing,
+}
+
+pub fn resolve(conn: &Connection, kind: RemovedKind, id: &str) -> StoreResult<Reference> {
+    if let Some(marker) = removal_marker(conn, id)? {
+        if marker.kind == kind.as_str() {
+            return Ok(Reference::Removed(marker));
+        }
+    }
+    let sql = format!("SELECT 1 FROM {} WHERE id = ?1", kind.table());
+    Ok(if exists(conn, &sql, &[&id])? {
+        Reference::Present
+    } else {
+        Reference::Missing
+    })
+}
+
+/// A logical reference whose target is neither stored nor recorded as removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DanglingReference {
+    pub table: &'static str,
+    pub column: &'static str,
+    pub id: String,
+}
+
+const REFERENCES: [(&str, &str, &str); 3] = [
+    ("quote", "source_version_id", "source_version"),
+    ("claim_quote", "quote_id", "quote"),
+    ("claim_revision", "parent_revision_id", "claim_revision"),
+];
+
+/// Every logical reference (the ones the schema leaves without a foreign key) that points at
+/// content that is neither there nor recorded as removed. Empty on a sound database.
+pub fn dangling_references(conn: &Connection) -> StoreResult<Vec<DanglingReference>> {
+    let mut found = Vec::new();
+    for (table, column, target) in REFERENCES {
+        let mut stmt = conn.prepare(&format!(
+            "SELECT DISTINCT {column} FROM {table}
+             WHERE {column} IS NOT NULL
+               AND {column} NOT IN (SELECT id FROM {target})
+               AND {column} NOT IN (SELECT id FROM removed_content)
+             ORDER BY {column}"
+        ))?;
+        let ids = stmt
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        found.extend(
+            ids.into_iter()
+                .map(|id| DanglingReference { table, column, id }),
+        );
+    }
+    Ok(found)
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum RemovalTarget {
+    /// An archived source version with its quotes and, once no other version holds them, its
+    /// archived bytes.
+    SourceVersion(SourceVersionId),
+    /// An earlier revision of a claim. The current revision cannot be removed.
+    ClaimRevision(Uuid),
+}
+
+/// The explicit owner action. Only the user may remove content permanently (FR-061).
+#[derive(Debug, Clone)]
+pub struct OwnerRemoval<'a> {
+    pub actor: &'a Actor,
+    pub reason: &'a str,
+    pub at: Timestamp,
+}
+
+#[derive(Debug)]
+pub struct RemovalOutcome {
+    /// Every removal record this action wrote.
+    pub removed: Vec<RemovedMarker>,
+    /// What happened to the files of this device.
+    pub files: ApplyReport,
+}
+
+fn insert_marker(
+    tx: &Transaction<'_>,
+    request: &OwnerRemoval<'_>,
+    id: &str,
+    kind: RemovedKind,
+) -> StoreResult<RemovedMarker> {
+    tx.execute(
+        "INSERT INTO removed_content (id, kind, removed_at, reason) VALUES (?1, ?2, ?3, ?4)",
+        params![id, kind.as_str(), time::to_text(request.at), request.reason],
+    )?;
+    Ok(RemovedMarker {
+        id: id.to_owned(),
+        kind: kind.as_str().to_owned(),
+        removed_at: request.at,
+        reason: request.reason.to_owned(),
+    })
+}
+
+fn scrub_proposal_payload(
+    tx: &Transaction<'_>,
+    proposal_id: &str,
+    removed_id: &str,
+) -> StoreResult<()> {
+    tx.execute(
+        "INSERT INTO proposal_payload_removal (proposal_id, removed_content_id) VALUES (?1, ?2)",
+        params![proposal_id, removed_id],
+    )?;
+    tx.execute(
+        "UPDATE proposal SET claim_draft = '{}' WHERE id = ?1",
+        [proposal_id],
+    )?;
+    Ok(())
+}
+
+fn scrub_proposals_for_source(
+    tx: &Transaction<'_>,
+    removed_id: &str,
+    source_id: &str,
+) -> StoreResult<()> {
+    let proposals = {
+        let mut stmt = tx.prepare("SELECT id, source_ref FROM proposal ORDER BY id")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    for (proposal_id, source_ref) in proposals {
+        let sources: Vec<String> = from_json("proposal source references", &source_ref)?;
+        if sources.iter().any(|source| source == source_id) {
+            scrub_proposal_payload(tx, &proposal_id, removed_id)?;
+        }
+    }
+    Ok(())
+}
+
+/// Removes content permanently. The database changes happen in one transaction, in the order the
+/// schema demands: removal records, then the hashes of the archived bytes, then the rows. Only
+/// afterwards are the files of this device deleted through `blobs`, so a failed database change
+/// never costs a file; a file that cannot be deleted is listed in the outcome and retried by
+/// [`apply_pending_removals`].
+pub fn remove_permanently(
+    conn: &mut Connection,
+    blobs: &dyn BlobPort,
+    device: &str,
+    request: &OwnerRemoval<'_>,
+    target: RemovalTarget,
+) -> StoreResult<RemovalOutcome> {
+    if !request.actor.may_decide() {
+        return Err(StoreError::NotOwner);
+    }
+    if request.reason.trim().is_empty() {
+        return Err(invalid("reason", "a removal needs a reason"));
+    }
+    require_device(conn, device)?;
+    let tx = conn.transaction()?;
+    let (removed, hashes) = match target {
+        RemovalTarget::SourceVersion(id) => remove_source_version(&tx, request, id)?,
+        RemovalTarget::ClaimRevision(id) => (remove_revision(&tx, request, id)?, Vec::new()),
+    };
+    tx.commit()?;
+    let files = apply::apply_hashes(conn, blobs, device, request.at, &hashes)?;
+    Ok(RemovalOutcome { removed, files })
+}
+
+fn remove_source_version(
+    tx: &Transaction<'_>,
+    request: &OwnerRemoval<'_>,
+    id: SourceVersionId,
+) -> StoreResult<(Vec<RemovedMarker>, Vec<brain_core::ids::BlobId>)> {
+    let id_text = id.to_string();
+    if removal_marker(tx, &id_text)?.is_some() {
+        return Err(StoreError::Removed {
+            what: "source version",
+            id: id_text,
+        });
+    }
+    let version = crate::source_repo::source_version(tx, id)?;
+    let mut removed = vec![insert_marker(
+        tx,
+        request,
+        &id_text,
+        RemovedKind::SourceVersion,
+    )?];
+
+    let mut stmt = tx.prepare("SELECT id FROM quote WHERE source_version_id = ?1 ORDER BY id")?;
+    let quotes = stmt
+        .query_map([&id_text], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(stmt);
+    for quote in &quotes {
+        removed.push(insert_marker(tx, request, quote, RemovedKind::Quote)?);
+    }
+    scrub_proposals_for_source(tx, &id_text, &id_text)?;
+
+    let mut hashes = vec![version.archive_hash, version.original_blob];
+    hashes.extend(version.text_blob);
+    hashes.sort();
+    hashes.dedup();
+    for hash in &hashes {
+        let held_elsewhere = exists(
+            tx,
+            "SELECT 1 FROM source_version WHERE id <> ?1
+               AND (archive_hash = ?2 OR original_blob = ?2 OR text_blob = ?2)",
+            &[&id_text, &hash.as_str()],
+        )?;
+        if !held_elsewhere {
+            tx.execute(
+                "INSERT INTO removed_content_blob (removed_content_id, sha256) VALUES (?1, ?2)",
+                params![id_text, hash.as_str()],
+            )?;
+        }
+    }
+    tx.execute("DELETE FROM quote WHERE source_version_id = ?1", [&id_text])?;
+    tx.execute("DELETE FROM source_version WHERE id = ?1", [&id_text])?;
+    Ok((removed, hashes))
+}
+
+fn remove_revision(
+    tx: &Transaction<'_>,
+    request: &OwnerRemoval<'_>,
+    id: Uuid,
+) -> StoreResult<Vec<RemovedMarker>> {
+    let id_text = id.to_string();
+    if removal_marker(tx, &id_text)?.is_some() {
+        return Err(StoreError::Removed {
+            what: "claim revision",
+            id: id_text,
+        });
+    }
+    if !exists(
+        tx,
+        "SELECT 1 FROM claim_revision WHERE id = ?1",
+        &[&id_text],
+    )? {
+        return Err(not_found("claim revision", id));
+    }
+    let (claim_id, parent): (String, Option<String>) = tx.query_row(
+        "SELECT claim_id, parent_revision_id FROM claim_revision WHERE id = ?1",
+        [&id_text],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if !exists(
+        tx,
+        "SELECT 1 FROM claim_revision WHERE parent_revision_id = ?1",
+        &[&id_text],
+    )? {
+        return Err(invalid(
+            "target",
+            "the current revision of a claim cannot be removed; remove an earlier one",
+        ));
+    }
+    let marker = insert_marker(tx, request, &id_text, RemovedKind::ClaimRevision)?;
+    if parent.is_none() {
+        let proposal_ids = {
+            let mut stmt = tx.prepare("SELECT id FROM proposal WHERE claim_id = ?1 ORDER BY id")?;
+            let rows = stmt.query_map([&claim_id], |row| row.get::<_, String>(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        for proposal_id in proposal_ids {
+            scrub_proposal_payload(tx, &proposal_id, &id_text)?;
+        }
+    }
+    tx.execute(
+        "DELETE FROM structured_value WHERE claim_revision_id = ?1",
+        [&id_text],
+    )?;
+    tx.execute(
+        "DELETE FROM rendering WHERE claim_revision_id = ?1",
+        [&id_text],
+    )?;
+    tx.execute(
+        "UPDATE claim_revision SET text = NULL, duplicate_key = '', author_kind = 'code',
+                                   author_ref = 'removed', reason = 'removed'
+         WHERE id = ?1",
+        [&id_text],
+    )?;
+    Ok(vec![marker])
+}

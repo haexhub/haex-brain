@@ -1,0 +1,324 @@
+//! The wiki repository: experts and pages, append-only revisions, renderings and the status
+//! columns of a claim (T030, T048, FR-001, R4).
+
+mod common;
+
+use brain_core::claim::{Atom, ClaimKind, ClaimStatus, EvidenceStatus};
+use brain_core::intake::Content;
+use brain_store::wiki_repo::{
+    self, Author, NewExpert, NewPage, NewRendering, NewRevision, PageKind,
+};
+use brain_store::StoreError;
+use common::fixtures::*;
+use common::{db, rows};
+
+// ---- experts, wikis, pages ----
+
+#[test]
+fn an_expert_gets_exactly_one_wiki_and_adding_another_changes_nothing_else() {
+    let mut conn = db();
+    let new = |n: u128, name: &'static str| NewExpert {
+        expert_id: uuid(n),
+        wiki_id: uuid(n + 1),
+        name,
+        domain_description: "Gebiet",
+    };
+    wiki_repo::create_expert_with_wiki(&mut conn, &new(1, "Physik")).unwrap();
+    wiki_repo::create_expert_with_wiki(&mut conn, &new(10, "Mathematik")).unwrap();
+    assert_eq!(rows(&conn, "expert"), 2);
+    assert_eq!(rows(&conn, "wiki"), 2);
+    assert_eq!(wiki_repo::wiki_of_expert(&conn, uuid(1)).unwrap(), uuid(2));
+    assert_eq!(
+        wiki_repo::wiki_of_expert(&conn, uuid(10)).unwrap(),
+        uuid(11)
+    );
+
+    let again = NewExpert {
+        expert_id: uuid(1),
+        wiki_id: uuid(99),
+        name: "Physik",
+        domain_description: "Gebiet",
+    };
+    assert!(wiki_repo::create_expert_with_wiki(&mut conn, &again).is_err());
+    assert_eq!((rows(&conn, "expert"), rows(&conn, "wiki")), (2, 2));
+}
+
+#[test]
+fn an_expert_without_a_wiki_is_not_left_behind_when_the_wiki_fails() {
+    let mut conn = db();
+    let expert = |n: u128, wiki: u128| NewExpert {
+        expert_id: uuid(n),
+        wiki_id: uuid(wiki),
+        name: "Physik",
+        domain_description: "Gebiet",
+    };
+    wiki_repo::create_expert_with_wiki(&mut conn, &expert(1, 2)).unwrap();
+    // The second expert reuses the first wiki id, so the wiki insert fails after the expert row.
+    assert!(wiki_repo::create_expert_with_wiki(&mut conn, &expert(5, 2)).is_err());
+    assert_eq!(rows(&conn, "expert"), 1);
+}
+
+#[test]
+fn pages_are_found_by_title_and_link_to_each_other() {
+    let (conn, _) = seeded();
+    let pendulum = wiki_repo::find_page(&conn, uuid(2), "Pendel").unwrap();
+    assert_eq!(pendulum, Some(page_id(PAGE)));
+    assert_eq!(
+        wiki_repo::find_page(&conn, uuid(2), "Unbekannt").unwrap(),
+        None
+    );
+
+    wiki_repo::add_page_link(&conn, page_id(PAGE), page_id(FRAME)).unwrap();
+    wiki_repo::add_page_link(&conn, page_id(PAGE), page_id(FRAME)).unwrap();
+    assert_eq!(
+        wiki_repo::links_from(&conn, page_id(PAGE)).unwrap(),
+        vec![page_id(FRAME)]
+    );
+    let duplicate_title = NewPage {
+        id: page_id(300),
+        wiki_id: uuid(2),
+        title: "Pendel",
+        kind: PageKind::Concept,
+    };
+    assert!(wiki_repo::add_page(&conn, &duplicate_title).is_err());
+}
+
+// ---- append-only revisions ----
+
+fn revision<'a>(
+    id: u128,
+    claim: u128,
+    parent: Option<u128>,
+    content: &'a Content,
+    at_seconds: i64,
+) -> NewRevision<'a> {
+    NewRevision {
+        id: uuid(id),
+        claim_id: claim_id(claim),
+        parent: parent.map(uuid),
+        content,
+        author: Author::Code {
+            rule: "freshness".into(),
+        },
+        reason: "unit normalised",
+        at: at(at_seconds),
+    }
+}
+
+fn with_claim() -> (rusqlite::Connection, brain_core::ids::SourceVersionId) {
+    let (mut conn, version) = seeded();
+    let proposal = integrated(
+        version,
+        draft(version, 100, Content::Structured(pendulum(0.5))),
+        &[],
+    );
+    record(&mut conn, 1, &proposal).unwrap();
+    (conn, version)
+}
+
+#[test]
+fn a_change_is_a_new_revision_pointing_at_its_parent() {
+    let (conn, _) = with_claim();
+    let first = wiki_repo::current_revision(&conn, claim_id(100))
+        .unwrap()
+        .unwrap();
+    let changed = Content::Structured(pendulum(0.6));
+    wiki_repo::append_revision(
+        &conn,
+        units(),
+        &revision(2_000, 100, Some(1_001), &changed, 2_000_000),
+    )
+    .unwrap();
+
+    let all = wiki_repo::revisions(&conn, claim_id(100)).unwrap();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0], first, "the first revision is untouched");
+    assert_eq!(all[1].parent, Some(first.id));
+    let current = wiki_repo::current_revision(&conn, claim_id(100))
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.content, changed);
+    assert_eq!(
+        current.author,
+        Author::Code {
+            rule: "freshness".into()
+        }
+    );
+    assert_eq!(current.reason, "unit normalised");
+    assert_ne!(current.duplicate_key, first.duplicate_key);
+}
+
+#[test]
+fn a_revision_must_name_an_existing_parent_of_the_same_claim() {
+    let (mut conn, version) = with_claim();
+    let proposal = integrated(
+        version,
+        draft(version, 101, Content::Structured(pendulum_length())),
+        &[],
+    );
+    record(&mut conn, 2, &proposal).unwrap();
+    let content = Content::Structured(pendulum(0.6));
+
+    let missing = wiki_repo::append_revision(
+        &conn,
+        units(),
+        &revision(2_000, 100, Some(9_999), &content, 2_000_000),
+    );
+    assert!(
+        matches!(
+            missing,
+            Err(StoreError::NotFound {
+                what: "parent revision",
+                ..
+            })
+        ),
+        "{missing:?}"
+    );
+    let foreign = wiki_repo::append_revision(
+        &conn,
+        units(),
+        &revision(2_001, 100, Some(1_002), &content, 2_000_000),
+    );
+    assert!(
+        matches!(foreign, Err(StoreError::Invalid { .. })),
+        "{foreign:?}"
+    );
+    let orphan = wiki_repo::append_revision(
+        &conn,
+        units(),
+        &revision(2_002, 100, None, &content, 2_000_000),
+    );
+    assert!(
+        matches!(orphan, Err(StoreError::Invalid { .. })),
+        "a claim with history needs a parent"
+    );
+    assert_eq!(rows(&conn, "claim_revision"), 2);
+}
+
+#[test]
+fn a_revision_keeps_the_class_of_its_claim() {
+    let (conn, _) = with_claim();
+    let prose = Content::FreeText("anders".into());
+    let result = wiki_repo::append_revision(
+        &conn,
+        units(),
+        &revision(2_000, 100, Some(1_001), &prose, 2_000_000),
+    );
+    assert!(
+        matches!(
+            result,
+            Err(StoreError::Invalid {
+                field: "content",
+                ..
+            })
+        ),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn history_cannot_be_rewritten_through_sql() {
+    let (conn, _) = with_claim();
+    assert!(conn
+        .execute("UPDATE claim_revision SET reason = 'x'", [])
+        .is_err());
+    assert!(conn
+        .execute("UPDATE structured_value SET subject = '{}'", [])
+        .is_err());
+    assert!(conn.execute("DELETE FROM claim_revision", []).is_err());
+}
+
+#[test]
+fn renderings_are_machine_made_wordings_of_a_revision() {
+    let (conn, _) = with_claim();
+    wiki_repo::add_rendering(
+        &conn,
+        &NewRendering {
+            id: uuid(5_000),
+            revision_id: uuid(1_001),
+            text: "Die Masse beträgt 0,5 kg.",
+            language: "de",
+            model_record_id: Some("record-1"),
+        },
+    )
+    .unwrap();
+    let found = wiki_repo::renderings(&conn, uuid(1_001)).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].text, "Die Masse beträgt 0,5 kg.");
+    assert!(found[0].machine_made);
+    assert_eq!(found[0].model_record_id.as_deref(), Some("record-1"));
+}
+
+// ---- status columns ----
+
+#[test]
+fn only_status_columns_change_and_the_history_stays() {
+    let (conn, _) = with_claim();
+    wiki_repo::set_claim_status(&conn, claim_id(100), ClaimStatus::Disagreeing).unwrap();
+    wiki_repo::set_evidence_status(&conn, claim_id(100), EvidenceStatus::Contested).unwrap();
+    wiki_repo::set_recheck(&conn, claim_id(100), true).unwrap();
+    wiki_repo::set_claim_status(&conn, claim_id(100), ClaimStatus::Retired).unwrap();
+
+    let claim = wiki_repo::claim(&conn, claim_id(100)).unwrap();
+    assert_eq!(claim.status, ClaimStatus::Retired);
+    assert_eq!(claim.evidence_status, Some(EvidenceStatus::Contested));
+    assert!(claim.recheck);
+    assert_eq!(wiki_repo::revisions(&conn, claim_id(100)).unwrap().len(), 1);
+    assert_eq!(
+        wiki_repo::quotes_of_claim(&conn, claim_id(100))
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn a_position_has_no_evidence_status() {
+    let (mut conn, version) = seeded();
+    let proposal = integrated(version, free_text_position(version, 100), &[]);
+    record(&mut conn, 1, &proposal).unwrap();
+    let claim = wiki_repo::claim(&conn, claim_id(100)).unwrap();
+    assert_eq!(
+        (claim.kind, claim.evidence_status),
+        (ClaimKind::Position, None)
+    );
+    let result = wiki_repo::set_evidence_status(&conn, claim_id(100), EvidenceStatus::Corroborated);
+    assert!(
+        matches!(result, Err(StoreError::Validation(_))),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn an_unknown_claim_is_not_found() {
+    let (conn, _) = seeded();
+    let result = wiki_repo::claim(&conn, claim_id(999));
+    assert!(
+        matches!(result, Err(StoreError::NotFound { what: "claim", .. })),
+        "{result:?}"
+    );
+    assert!(wiki_repo::set_claim_status(&conn, claim_id(999), ClaimStatus::Retired).is_err());
+}
+
+#[test]
+fn structured_content_with_scope_and_qualifiers_reads_back_unchanged() {
+    let (conn, _) = with_claim();
+    let mut rich = pendulum(0.6);
+    rich.scope = vec![Atom::Surface("im Vakuum".into())];
+    rich.qualifiers = vec![Atom::Version("2.0".into())];
+    rich.position = Some(brain_core::claim::Position {
+        holder: "Institut".into(),
+        given_on: None,
+    });
+    let content = Content::Structured(rich);
+    wiki_repo::append_revision(
+        &conn,
+        units(),
+        &revision(2_000, 100, Some(1_001), &content, 2_000_000),
+    )
+    .unwrap();
+    let read = wiki_repo::current_revision(&conn, claim_id(100))
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.content, content);
+}
