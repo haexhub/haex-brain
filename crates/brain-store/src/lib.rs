@@ -5,6 +5,7 @@
 
 mod codec;
 pub mod error;
+pub mod fts;
 pub mod history_removal;
 pub mod migrate;
 pub mod source_repo;
