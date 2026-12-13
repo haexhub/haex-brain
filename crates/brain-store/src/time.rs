@@ -8,6 +8,9 @@ use brain_core::ports::Timestamp;
 mod time_tests;
 
 const SECONDS_PER_DAY: i64 = 86_400;
+/// The year of `i64::MAX` seconds after the epoch; a date beyond it is no timestamp, and the date
+/// arithmetic below cannot overflow within it.
+const MAX_YEAR: i64 = 292_277_026_596;
 
 /// Days since 1970-01-01 of a civil date (proleptic Gregorian calendar).
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
@@ -79,14 +82,16 @@ pub fn from_text(text: &str) -> Option<Timestamp> {
         number(time, 3, 5)?,
         number(time, 6, 8)?,
     );
-    let valid_date = (1..=12).contains(&month)
+    let valid_date = (-MAX_YEAR..=MAX_YEAR).contains(&year)
+        && (1..=12).contains(&month)
         && (1..=31).contains(&day)
         && civil_from_days(days_from_civil(year, month, day)) == (year, month, day);
     if !valid_date || hour > 23 || minute > 59 || second > 59 {
         return None;
     }
-    let seconds =
-        days_from_civil(year, month, day) * SECONDS_PER_DAY + hour * 3_600 + minute * 60 + second;
+    let seconds = i128::from(days_from_civil(year, month, day)) * i128::from(SECONDS_PER_DAY)
+        + i128::from(hour * 3_600 + minute * 60 + second);
+    let seconds = i64::try_from(seconds).ok()?;
     let timestamp = Timestamp::from_unix_seconds(seconds);
     (to_text(timestamp) == text).then_some(timestamp)
 }

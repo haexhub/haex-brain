@@ -334,3 +334,88 @@ fn free_text_claims_have_no_structured_lookup() {
             .is_empty()
     );
 }
+
+#[test]
+fn the_lookup_picks_the_current_leaf_before_it_filters_by_subject() {
+    let (mut conn, version) = seeded();
+    let claim = add_structured_claim(&mut conn, version, 100, 0.5);
+    let first = wiki_repo::current_revision(&conn, claim).unwrap().unwrap();
+    // Two concurrent edits of the first revision: sibling leaves about different subjects.
+    for (id, subject, seconds) in [
+        (uuid(9_001), "Federpendel", 2_000_000),
+        (uuid(9_002), "Kugelpendel", 3_000_000),
+    ] {
+        let mut value = pendulum(0.5);
+        value.subject = Atom::Surface(subject.into());
+        let content = Content::Structured(value);
+        wiki_repo::append_revision(
+            &conn,
+            units(),
+            &NewRevision {
+                id,
+                claim_id: claim,
+                parent: Some(first.id),
+                content: &content,
+                author: Author::Code {
+                    rule: "edit".into(),
+                },
+                reason: "concurrent edit",
+                at: at(seconds),
+            },
+        )
+        .unwrap();
+    }
+    let current = wiki_repo::current_revision(&conn, claim).unwrap().unwrap();
+    assert_eq!(current.id, uuid(9_002), "the later leaf wins");
+
+    let lookup = |subject: &str| {
+        fts::lookup_structured(&conn, &Atom::Surface(subject.into()), None).unwrap()
+    };
+    assert!(
+        lookup("Federpendel").is_empty(),
+        "the older sibling leaf is not current"
+    );
+    assert!(lookup("Pendel").is_empty(), "nor is the superseded root");
+    let hits = lookup("Kugelpendel");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].revision_id, uuid(9_002));
+}
+
+#[test]
+fn the_lookup_filters_the_current_leaf_by_property() {
+    let (mut conn, version) = seeded();
+    let claim = add_structured_claim(&mut conn, version, 100, 0.5);
+    let first = wiki_repo::current_revision(&conn, claim).unwrap().unwrap();
+    let mut length = pendulum(0.5);
+    length.property = Some(Atom::Term("length".into()));
+    let content = Content::Structured(length);
+    wiki_repo::append_revision(
+        &conn,
+        units(),
+        &NewRevision {
+            id: uuid(9_001),
+            claim_id: claim,
+            parent: Some(first.id),
+            content: &content,
+            author: Author::Code {
+                rule: "edit".into(),
+            },
+            reason: "property corrected",
+            at: at(2_000_000),
+        },
+    )
+    .unwrap();
+
+    let subject = Atom::Surface("Pendel".into());
+    assert!(
+        fts::lookup_structured(&conn, &subject, Some(&Atom::Term("mass".into())))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        fts::lookup_structured(&conn, &subject, Some(&Atom::Term("length".into())))
+            .unwrap()
+            .len(),
+        1
+    );
+}
