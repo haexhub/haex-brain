@@ -178,6 +178,7 @@ fn a_tagged_creative_commons_identifier_is_read_only_when_complete() {
         "CC BY-NC-SA 4.0"
     );
     assert_eq!(known("SPDX-License-Identifier: CC0-1.0").name, "CC0 1.0");
+    assert!(is_unknown("SPDX-License-Identifier: CC-BY-٤.٠"));
     for statement in [
         "SPDX-License-Identifier: CC-BY-4.0-garbage",
         "SPDX-License-Identifier: CC-BY-SA-4.0-extra",
