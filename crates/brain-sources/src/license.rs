@@ -160,7 +160,7 @@ fn is_creative_commons_id(id: &str) -> bool {
 /// A whole Creative Commons identifier as SPDX spells it: its elements in their fixed order, each
 /// at most once, and an optional version.
 static CREATIVE_COMMONS_ID: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(?:CC0(?:-1\.0)?|CC-BY(?:-NC)?(?:-SA|-ND)?(?:-\d\.\d)?)$")
+    Regex::new(r"(?i)^(?:CC0(?:-1\.0)?|CC-BY(?:-NC)?(?:-SA|-ND)?(?:-[0-9]\.[0-9])?)$")
         .expect("valid Creative Commons identifier pattern")
 });
 
