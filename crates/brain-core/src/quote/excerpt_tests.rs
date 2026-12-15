@@ -43,6 +43,12 @@ fn checked(text: &str, excerpt: &Excerpt) {
         &normalized.as_str()[span.start() as usize..span.end() as usize]
     );
     assert!(span.start() <= quote.start() && quote.end() <= span.end());
+    // The original slice reads as the normalized excerpt under the quote check's normal form.
+    assert!(text.contains(excerpt.original_text()));
+    assert_eq!(
+        normalize(excerpt.original_text(), HyphenMode::Keep).as_str(),
+        excerpt.text()
+    );
     if excerpt.cut() == ExcerptCut::QuoteOnly {
         assert_eq!(span, quote);
         assert!(chars(excerpt.text()) > EXCERPT_MAX_CHARS);
@@ -389,6 +395,7 @@ fn a_repository_quote_ending_in_a_line_end_hyphen_stays_on_its_line() {
     checked(file, &found);
     assert_eq!(found.lines(), Some(LineSpan { first: 1, last: 1 }));
     assert_eq!(found.text(), "let x = alpha-");
+    assert_eq!(found.original_text(), "let x = alpha-");
 }
 
 #[test]
@@ -429,5 +436,31 @@ fn one_prepared_text_serves_the_quote_check_the_fingerprint_and_the_excerpt() {
     assert_eq!(
         evidence_excerpt(&fresh(), verified.normalized_span(), &rules("de")).unwrap(),
         excerpt
+    );
+}
+
+#[test]
+fn a_repository_excerpt_keeps_the_original_indentation_and_line_breaks() {
+    let file = "fn main() {\n    if ready {\n        launch();\n    }\n}\n";
+    let found = repository_excerpt(
+        &ExtractedText::new(file),
+        span_of(file, "en", "ready { launch();"),
+    )
+    .unwrap();
+    checked(file, &found);
+    assert_eq!(found.text(), "if ready { launch();");
+    assert_eq!(found.original_text(), "if ready {\n        launch();");
+    assert_eq!(found.lines(), Some(LineSpan { first: 2, last: 3 }));
+}
+
+#[test]
+fn the_original_excerpt_keeps_ligatures_paragraph_breaks_and_windows_line_ends() {
+    let text = "Vorher.\r\n\r\nWir \u{fb01}nden das.\r\n\r\nUnd mehr.\r\n\r\nNachher.";
+    let found = excerpt(text, "de", "finden das. Und");
+    assert_eq!(found.cut(), ExcerptCut::Paragraphs);
+    assert_eq!(found.text(), "Wir finden das. Und mehr.");
+    assert_eq!(
+        found.original_text(),
+        "Wir \u{fb01}nden das.\r\n\r\nUnd mehr."
     );
 }

@@ -6,7 +6,9 @@
 //! visible, and reported in the normalized text of that extraction (the text a quote's
 //! normalized span refers to): its text is that normalized text between its offsets. Offsets are
 //! byte offsets of the normalized text; lengths and the bound count Unicode scalar values
-//! (`char`s) of the excerpt text.
+//! (`char`s) of the excerpt text. The excerpt also carries the slice of the extracted text it
+//! came from, which keeps indentation, line breaks and the source's own characters for display
+//! and storage; normalizing that slice gives the excerpt text again (data-model rule 2a).
 
 use std::ops::Range;
 
@@ -64,6 +66,7 @@ pub struct LineSpan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Excerpt {
     text: String,
+    original: String,
     span: NormalizedSpan,
     quote: NormalizedSpan,
     cut: ExcerptCut,
@@ -74,6 +77,13 @@ impl Excerpt {
     /// The excerpt as normalized text; the quote's normalized text lies inside it.
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// The slice of the extracted text the excerpt came from: the source's own characters,
+    /// indentation and line breaks. Normalized like the quote check does, it equals
+    /// [`Self::text`].
+    pub fn original_text(&self) -> &str {
+        &self.original
     }
 
     /// Where the excerpt lies in the normalized text of the extraction.
@@ -176,6 +186,7 @@ pub fn repository_excerpt(
 /// A quote located in its text: the normalized text, the quote's normalized range and the
 /// original byte range it came from.
 struct Located<'a> {
+    extracted: &'a str,
     text: &'a NormalizedText,
     quote: Range<usize>,
     original: Range<usize>,
@@ -201,6 +212,7 @@ impl<'a> Located<'a> {
             .original_range(start..end)
             .ok_or(QuoteError::InvalidSpan)?;
         Ok(Self {
+            extracted: extracted.original(),
             text,
             quote: start..end,
             original,
@@ -336,8 +348,15 @@ impl<'a> Located<'a> {
             NormalizedSpan::new(r.start as u64, r.end as u64)
                 .expect("an excerpt holds a non-empty quote")
         };
+        // The last character's origin can reach over the line break after a line-end hyphen;
+        // that whitespace lies outside the normalized excerpt.
+        let original = self
+            .text
+            .original_range(range.clone())
+            .map_or("", |original| self.extracted[original].trim_end());
         Excerpt {
             text: self.n()[range.clone()].to_owned(),
+            original: original.to_owned(),
             span: span(&range),
             quote: span(&self.quote),
             cut,
