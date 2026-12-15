@@ -70,11 +70,25 @@ pub fn file_at_revision(
     path: &RepositoryPath,
     max_bytes: u64,
 ) -> PortResult<Fetched> {
+    let id = exact_commit(revision)?;
+    read_file(&open(repository)?, id, locator, path, max_bytes)
+}
+
+fn exact_commit(revision: &str) -> PortResult<gix::ObjectId> {
     if !is_exact_commit_id(revision) {
         return Err(failed(format!("{revision} is not an exact commit id")));
     }
-    let repo = open(repository)?;
-    let id = gix::ObjectId::from_hex(revision.as_bytes()).map_err(failed)?;
+    gix::ObjectId::from_hex(revision.as_bytes()).map_err(failed)
+}
+
+fn read_file(
+    repo: &gix::Repository,
+    id: gix::ObjectId,
+    locator: &str,
+    path: &RepositoryPath,
+    max_bytes: u64,
+) -> PortResult<Fetched> {
+    let revision = id.to_string();
     let commit = repo.find_commit(id).map_err(failed)?;
     let tree = commit.tree().map_err(failed)?;
     let what = || format!("{locator} at {revision}: {}", path.as_str());
