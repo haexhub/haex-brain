@@ -50,14 +50,24 @@ impl CheckOutcome {
 }
 
 /// What a recorded check found. A verification or a missing quote names the extraction it
-/// looked in, always one of the quote's own source version; a changed source names the hash of
-/// the new version.
+/// looked in, always one of the quote's own source version; a changed source names its new
+/// version, archive hash and extraction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckResult {
-    Verified { extraction: SourceExtractionId },
-    VerifiedAgainstFullCopy { extraction: SourceExtractionId },
-    QuoteMissing { extraction: SourceExtractionId },
-    SourceChanged { archive_hash: ArchiveHash },
+    Verified {
+        extraction: SourceExtractionId,
+    },
+    VerifiedAgainstFullCopy {
+        extraction: SourceExtractionId,
+    },
+    QuoteMissing {
+        extraction: SourceExtractionId,
+    },
+    SourceChanged {
+        version: SourceVersionId,
+        archive_hash: ArchiveHash,
+        extraction: SourceExtractionId,
+    },
     Unreachable,
 }
 
@@ -80,7 +90,11 @@ impl CheckResult {
             CheckResult::VerifiedAgainstFullCopy { extraction } => (1, extraction.to_string()),
             CheckResult::Unreachable => (2, String::new()),
             CheckResult::QuoteMissing { extraction } => (3, extraction.to_string()),
-            CheckResult::SourceChanged { archive_hash } => (4, archive_hash.to_string()),
+            CheckResult::SourceChanged {
+                version,
+                archive_hash,
+                extraction,
+            } => (4, format!("{version}:{archive_hash}:{extraction}")),
         }
     }
 }
@@ -166,11 +180,12 @@ pub enum RecheckDecision {
         new_extraction: bool,
         against_full_copy: bool,
     },
-    /// Different bytes: a new source version; claims on the old one are to be rechecked and keep
-    /// their excerpts.
+    /// Different bytes: a new source version and extraction; claims on the old one are to be
+    /// rechecked and keep their excerpts.
     SourceChanged {
         version: SourceVersionId,
         archive_hash: ArchiveHash,
+        extraction: SourceExtractionId,
     },
     /// Not fetched and no matching full copy at hand: not re-verifiable for now; shown with the
     /// last success.
@@ -212,8 +227,14 @@ impl RecheckDecision {
             RecheckDecision::QuoteMissing { extraction, .. } => CheckResult::QuoteMissing {
                 extraction: *extraction,
             },
-            RecheckDecision::SourceChanged { archive_hash, .. } => CheckResult::SourceChanged {
+            RecheckDecision::SourceChanged {
+                version,
+                archive_hash,
+                extraction,
+            } => CheckResult::SourceChanged {
+                version: *version,
                 archive_hash: archive_hash.clone(),
+                extraction: *extraction,
             },
             RecheckDecision::Unreachable { .. } => CheckResult::Unreachable,
         };
@@ -232,12 +253,15 @@ pub fn decide(
     observation: &Observation,
 ) -> RecheckDecision {
     match observation {
-        Observation::Fetched { archive_hash, .. } if *archive_hash != quote.archive_hash => {
-            RecheckDecision::SourceChanged {
-                version: SourceVersionId::derive(&quote.source, archive_hash),
-                archive_hash: archive_hash.clone(),
-            }
-        }
+        Observation::Fetched {
+            archive_hash,
+            extraction,
+            ..
+        } if *archive_hash != quote.archive_hash => RecheckDecision::SourceChanged {
+            version: SourceVersionId::derive(&quote.source, archive_hash),
+            archive_hash: archive_hash.clone(),
+            extraction: *extraction,
+        },
         Observation::Fetched {
             extraction,
             quote_found,
@@ -345,7 +369,7 @@ pub fn recheck_state(quote: &QuoteRecord, checks: &[RecordedCheck]) -> RecheckSt
             at: latest.checked_at,
             last_success,
         },
-        CheckResult::SourceChanged { archive_hash } => RecheckState::ToBeRechecked {
+        CheckResult::SourceChanged { archive_hash, .. } => RecheckState::ToBeRechecked {
             reason: RecheckReason::SourceChanged {
                 archive_hash: archive_hash.clone(),
             },
@@ -364,26 +388,26 @@ pub fn recheck_state(quote: &QuoteRecord, checks: &[RecordedCheck]) -> RecheckSt
 fn last_success(quote: &QuoteRecord, checks: &[RecordedCheck]) -> LastVerification {
     let intake = (
         quote.verified_at,
-        VerifiedBy::Intake,
+        (0, quote.extraction.to_string()),
         quote.verified_on_device.as_str(),
-        quote.extraction,
+        VerifiedBy::Intake,
     );
     let successes = checks.iter().filter_map(|check| match check.result {
         CheckResult::Verified { extraction } => Some((
             check.checked_at,
-            VerifiedBy::Refetch,
+            CheckResult::Verified { extraction }.tie_key(),
             check.checked_on_device.as_str(),
-            extraction,
+            VerifiedBy::Refetch,
         )),
         CheckResult::VerifiedAgainstFullCopy { extraction } => Some((
             check.checked_at,
-            VerifiedBy::FullCopy,
+            CheckResult::VerifiedAgainstFullCopy { extraction }.tie_key(),
             check.checked_on_device.as_str(),
-            extraction,
+            VerifiedBy::FullCopy,
         )),
         _ => None,
     });
-    let (at, by, device, _) = successes
+    let (at, _, device, by) = successes
         .chain([intake])
         .max()
         .expect("the intake verification is always a success");

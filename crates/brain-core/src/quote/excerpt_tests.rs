@@ -85,6 +85,33 @@ fn a_short_paragraph_is_the_excerpt() {
     );
 }
 
+#[test]
+fn verifier_spans_with_a_shared_origin_edge_space_work_for_both_excerpt_apis() {
+    let text = "¨";
+    let span = span_of(text, "de", "¨");
+
+    let found = evidence_excerpt(text, span, &rules("de")).unwrap();
+    checked(text, &found);
+    assert_eq!(found.quote_span(), span);
+
+    let found = repository_excerpt(text, span).unwrap();
+    checked(text, &found);
+    assert_eq!(found.quote_span(), span);
+}
+
+#[test]
+fn sentence_selection_prefers_the_longest_fitting_side() {
+    let first = format!("L{}.", "l".repeat(748));
+    let middle = format!("MIDDLE{}.", "m".repeat(693));
+    let last = format!("R{}.", "r".repeat(698));
+    let text = [first.as_str(), middle.as_str(), last.as_str()].join(" ");
+    let found = excerpt(&text, "en", "MIDDLE");
+
+    assert_eq!(found.cut(), ExcerptCut::Sentences);
+    assert_eq!(found.text(), format!("{first} {middle}"));
+    assert_eq!(chars(found.text()), 1451);
+}
+
 /// Whole sentences: the excerpt starts at the start of a generated sentence and ends at the end
 /// of one, and one more sentence on either side would break the bound.
 fn assert_longest_whole_run(found: &Excerpt, all: &[String], first_word: &str, last: &str) {

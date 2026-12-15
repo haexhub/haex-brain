@@ -146,6 +146,16 @@ fn a_multiword_form_does_not_match_across_a_sentence_boundary() {
 }
 
 #[test]
+fn a_form_does_not_match_when_a_sentence_boundary_is_inside_its_word_span() {
+    let mut rules = rules("en");
+    rules.marks_need_space = false;
+    rules.terminators = vec!['-'];
+
+    assert!(find_forms("foo-bar", &[("foo-bar".to_owned(), ())], &rules).is_empty());
+    assert!(find_forms("foo bar-baz", &[("foo bar-baz".to_owned(), ())], &rules).is_empty());
+}
+
+#[test]
 fn a_question_or_exclamation_mark_before_a_closing_quotation_mark_ends_the_sentence() {
     let text = "\"Is the mass 5 kg?\" The length is 2 m.";
     let first = text.find("mass").unwrap();

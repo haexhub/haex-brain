@@ -119,10 +119,19 @@ fn changed_bytes_are_a_new_version_whatever_the_quote_and_the_excerpt_stays() {
     let expected = RecheckDecision::SourceChanged {
         version: SourceVersionId::derive(&quote.source, &BlobId::of(changed)),
         archive_hash: BlobId::of(changed),
+        extraction: other,
     };
     for found in [true, false] {
         let (decision, state) = run(&[], &fetched(changed, other, found));
         assert_eq!(decision, expected);
+        assert_eq!(
+            decision.check(at(30), "phone").result,
+            CheckResult::SourceChanged {
+                version: SourceVersionId::derive(&quote.source, &BlobId::of(changed)),
+                archive_hash: BlobId::of(changed),
+                extraction: other,
+            }
+        );
         assert_eq!(decision.outcome(), CheckOutcome::SourceChanged);
         assert!(decision.marks_claims_for_recheck());
         assert_eq!(
@@ -136,6 +145,32 @@ fn changed_bytes_are_a_new_version_whatever_the_quote_and_the_excerpt_stays() {
             }
         );
     }
+}
+
+#[test]
+fn tied_successes_use_the_same_order_for_the_state_and_last_success() {
+    let quote = stored();
+    let checks = [
+        RecordedCheck {
+            checked_at: at(5),
+            checked_on_device: "A".into(),
+            result: CheckResult::Verified {
+                extraction: quote.extraction,
+            },
+        },
+        RecordedCheck {
+            checked_at: at(5),
+            checked_on_device: "B".into(),
+            result: CheckResult::VerifiedAgainstFullCopy {
+                extraction: quote.extraction,
+            },
+        },
+    ];
+
+    let RecheckState::Verified(last) = recheck_state(&quote, &checks) else {
+        panic!("both checks succeeded");
+    };
+    assert_eq!((last.by, last.device.as_str()), (VerifiedBy::FullCopy, "B"));
 }
 
 #[test]

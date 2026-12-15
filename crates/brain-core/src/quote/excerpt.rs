@@ -183,8 +183,14 @@ impl Located {
         let start = usize::try_from(quote.start()).map_err(|_| QuoteError::InvalidSpan)?;
         let end = usize::try_from(quote.end()).map_err(|_| QuoteError::InvalidSpan)?;
         let on_text = end <= n.len() && n.is_char_boundary(start) && n.is_char_boundary(end);
-        // A verified quote is trimmed, so a span that starts or ends on a space is not one.
-        if !on_text || n[start..end].starts_with(' ') || n[start..end].ends_with(' ') {
+        // A verified quote is trimmed. Unicode compatibility normalization can, however,
+        // expand one source character into an edge space and a mark; that space belongs to the
+        // quote when both normalized characters share the same source origin.
+        if !on_text
+            || (n[start..end].starts_with(' ')
+                && !edge_space_shares_origin(&text, start, end, true))
+            || (n[start..end].ends_with(' ') && !edge_space_shares_origin(&text, start, end, false))
+        {
             return Err(QuoteError::InvalidSpan);
         }
         let original = text
@@ -334,6 +340,35 @@ impl Located {
             lines,
         }
     }
+}
+
+fn edge_space_shares_origin(
+    text: &NormalizedText,
+    start: usize,
+    end: usize,
+    leading: bool,
+) -> bool {
+    let normalized = text.as_str();
+    let (space, content) = if leading {
+        let content_start = start + 1;
+        let Some(c) = normalized[content_start..end].chars().next() else {
+            return false;
+        };
+        (
+            start..content_start,
+            content_start..content_start + c.len_utf8(),
+        )
+    } else {
+        let content_end = end - 1;
+        let Some((offset, c)) = normalized[start..content_end].char_indices().next_back() else {
+            return false;
+        };
+        (end - 1..end, start + offset..start + offset + c.len_utf8())
+    };
+    matches!(
+        (text.original_range(space), text.original_range(content)),
+        (Some(space), Some(content)) if space == content
+    )
 }
 
 /// Character counts between chosen offsets of the normalized text, found in one pass.
