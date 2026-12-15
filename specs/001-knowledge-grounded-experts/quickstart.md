@@ -13,7 +13,7 @@ How to see each story work once the matching tasks are done. All commands use th
 1. Add a small text file as a source and propose a structured, frame-independent claim with a quote from it.
 2. Expect: stage `integrated`, quote verified against the source's extracted text, an evidence excerpt stored (the paragraph around the quote, at most 1500 characters, quote inside), credibility shown with the source marked `unrated`, and no file written under `brain/`.
 3. Alter the quote by one word and propose again. Expect: rejection with the reason "quote not found".
-4. Run `brain wiki show` on the claim. Expect: quote, evidence excerpt with its offsets, source-version fingerprint (original hash, text hash, size, content type), retrieval time.
+4. Run `brain wiki show` on the claim. Expect: quote, evidence excerpt with its offsets, source-version fingerprint (original hash, size, content type), source-extraction fingerprint (text hash, extractor version), retrieval time.
 5. Change the file and run `brain sources verify <quote-id>`. Expect: a second source version; the first keeps its fingerprint and the claim keeps its excerpt and is marked to be rechecked.
 6. Remove the file and run `brain sources verify <quote-id>` again. Expect: "verified on <date> against version <hash>, original no longer reachable", the excerpt still shown, no fresh verification.
 7. Add another text file with `brain sources add <locator> --keep-full-copy`. Expect: a full copy under `brain/` and an archive location report for this device; a source added without the option has neither.
@@ -50,7 +50,7 @@ How to see each story work once the matching tasks are done. All commands use th
 
 ## Story 9: other agents and models
 
-1. Switch the assistant's own model off (CLI: no model endpoint configured). Run `brain ask`, `brain wiki search`, `brain sources verify` and `brain history list`. Expect all to work.
+1. Switch the assistant's own model off (CLI: no model endpoint configured). Run `brain ask`, `brain wiki search`, `brain sources verify` and `brain history list` (the last arrives with T118 in Story 5). Expect all to work.
 2. Propose a structured claim without a model. Expect the same pass or fail as with the model.
 3. Connect a second agent through the vault's MCP server with the `knowledge` group set to read: it gets answers with provenance, disagreements and the "quoted data" marking; with the group off it gets nothing and the attempt is logged; with read and propose its proposal appears unrated, attributed to it, and is not integrated before the checks.
 

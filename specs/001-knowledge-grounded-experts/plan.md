@@ -1,6 +1,6 @@
 # Implementation Plan: Knowledge-Grounded Multi-Expert Assistant
 
-**Branch**: `001-plan` | **Date**: 2026-12-12 | **Spec**: [spec.md](spec.md)
+**Branch**: topic branches of feature `001-knowledge-grounded-experts`, one per pull request | **Date**: 2026-12-12 | **Spec**: [spec.md](spec.md)
 
 **Input**: Feature specification from `specs/001-knowledge-grounded-experts/spec.md`
 
@@ -40,7 +40,7 @@ Two constitutions exist. The Spec Kit file `.specify/memory/constitution.md` is 
 
 | Rule (source) | Result | How the plan meets it |
 |---|---|---|
-| Changes only in a repository-local worktree, reaching main through a pull request, merge commit, no squash (git-workflow, general coding) | Pass | This plan lives on branch `001-plan` in `.worktrees/001-plan`; the plan is delivered by pull request. Work on haex-vault is a separate series of pull requests in that repository. |
+| Changes only in a repository-local worktree, reaching main through a pull request, merge commit, no squash (git-workflow, general coding) | Pass | Every change to this plan is made on a topic branch in a repository-local worktree under `.worktrees/` and delivered by pull request. Work on haex-vault is a separate series of pull requests in that repository. |
 | 500 LoC as the upper boundary of hand-maintained files (general coding) | Pass | Structure below names one responsibility per file; the Reuse section lists the planned files. Generated artifacts (SQL migrations from schema, fixtures) are excluded from the assessment. |
 | Tests in separate files from production code (general coding) | Pass | Every module has a `*_tests.rs` sibling registered by a `#[cfg(test)] mod` line, or lives under `tests/`. |
 | Side effects at visible boundaries, pure decisions testable without database, network, filesystem or clock (general coding) | Pass | `brain-core` has no I/O dependencies; ports are traits; the clock is a port. A purity check in CI forbids I/O crates in `brain-core`. |
@@ -98,7 +98,7 @@ The reuse step above searched this repository only. haex-vault was read afterwar
 | Vault folder, encrypted subfolders | `instances::vault_paths::VaultPaths`, `files`, `file_sync` | **Extended**: one new subfolder `brain/` for full copies the user asks for, built only through `VaultPaths`. |
 | Shared notes of agents | `agent_memory` (Markdown pages, `[[links]]`) | **Candidate, not the same thing** (owner approved keeping them separate): notes of agents versus claims with verified quotes. Only the `[[Title]]` link convention is adopted; no code is shared. |
 | Network access | extension web bridge, `providers` | A core module may fetch directly (owner decision: only extensions need separate permissions). The per-source permission of FR-028 is our own rule and is enforced in `brain-sources`. |
-| PDF text | `files/extract/pdf.rs` (`pdf-extract` 0.12 on `lopdf` 0.42, spec 044) | **Reused** through a `PdfTextPort` implemented by the vault with this function. **Extended**: it also returns an extractor version string so that `SourceVersion.extractor_version` is recorded, and page boundaries where the extractor can report them (page of a quote and page count, FR-052). The CLI uses the same two crates. |
+| PDF text | `files/extract/pdf.rs` (`pdf-extract` 0.12 on `lopdf` 0.42, spec 044) | **Reused** through a `PdfTextPort` implemented by the vault with this function. **Extended**: it also returns an extractor version string so that `SourceExtraction.extractor_version` is recorded, and page boundaries where the extractor can report them (page of a quote and page count, FR-052). The CLI uses the same two crates. |
 | Use by other agents and models | `mcp_server` (external agents, per-profile grants, ADR-0005), rights groups such as `memory` (ADR-0029) | **Extended**: a new rights group `knowledge` (read, propose; off by default) in `agent_profiles` and the tools of `contracts/knowledge-access.md` offered over the MCP server and to the vault's own agents. `agent_memory` stays closed to external agents; the brain's group is a separate decision. |
 | Device-local data, files across devices | ADR-0018 (`*_no_sync` tables with `vault_device_uuid`), `file_sync` rules, ADR-0015 file access between devices | **Reused**: the location of full-copy files and the full-text index live in `_no_sync` tables; keeping full copies on several devices is the user's own sync rule. |
 
@@ -165,7 +165,6 @@ crates/
 │       ├── intake.rs              # proposed → checked → integrated state machine
 │       ├── frame.rs               # frames, definitions, dependencies, convention comparison
 │       ├── search_rank.rs         # deterministic order; both sides of a disagreement
-│       ├── removal.rs             # "removed" references (FR-061)
 │       └── package/{manifest,license}.rs  # portable ids, license status (P7/P8 constraints)
 ├── brain-store/                   # SQLite repositories over a given connection
 │   ├── schema/                    # shipped to the vault; numbers follow build order and are final once merged
@@ -176,7 +175,7 @@ crates/
 ├── brain-sources/                 # I/O edge for sources
 │   └── src/{lib,fetch,archive,web,git,pdf_port,permit,license}.rs   # archive: fetch, transient text, fingerprint, full copy on request; git: file at exact commit
 ├── brain-kb/                      # model-free facade: the knowledge base's own interface
-│   └── src/{lib,read,propose,actor,access,upkeep,recheck,full_copy}.rs   # ask, search, origin, disagreements, propose; access checks; upkeep; re-check by re-fetch; full copy on request
+│   └── src/{lib,env,error,read,view,pages,propose,sources,access,upkeep,recheck,full_copy}.rs   # host environment; ask, search, origin and their views; pages; propose; fetch and fingerprint; access checks; upkeep; re-check by re-fetch; full copy on request (actor.rs is planned by T129)
 ├── brain-run/                     # orchestration, verification, evaluation
 │   └── src/
 │       ├── lib.rs  ports.rs  ports_fakes.rs   # ModelPort and its scripted fake; shared ports are in brain-core
@@ -190,8 +189,7 @@ crates/
 │       ├── report.rs              # run report: experts, claims, frames, unverified parts
 │       ├── eval/{store,replay,compare,promotion}.rs   # evaluation tasks, replay across model versions, promotion
 │       ├── export_training.rs     # verified runs as training examples (FR-084)
-│       ├── research.rs            # permitted-source research (Story 6)
-│       └── seeding/mod.rs         # Story 7 skeleton; adapters added in P7
+│       └── research.rs            # permitted-source research (Story 6); no seeding code in this milestone (design in research R14)
 └── brain-cli/
     └── src/{main,config,model,wiki,intake,run,eval,sources,history,export}.rs
 data/

@@ -82,7 +82,7 @@ Not built in this milestone; the above already provides what they need:
 
 - stable `id` and `origin_id` on pages, claims, frames, sources, definitions;
 - per-source `license_status` and a per-claim derived "may share excerpt" that is false only when a quote's source has a known license forbidding it (it governs the quote and its evidence excerpt alike), plus a count of items with unknown license for the export summary;
-- `SourceVersion` fingerprints, `extractor_version` and the evidence excerpts so an importer can fetch the source and re-verify quotes instead of trusting the package;
+- `SourceVersion` and `SourceExtraction` fingerprints (with `extractor_version` and `normalizer_version`) and the evidence excerpts so an importer can fetch the source and re-verify quotes instead of trusting the package;
 - a `Package` manifest (`id`, `version`, `publisher_id`, `contents[]`, `created_at`) and `Publisher` with a rating like any source, kept in `brain-core::package`.
 
 ## Validation rules carried by the model
