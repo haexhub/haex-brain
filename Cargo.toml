@@ -50,11 +50,12 @@ rusqlite = { version = "0.40", features = [
     "preupdate_hook",
 ] }
 
-# Source edge; versions of reqwest, pdf-extract and lopdf follow haex-vault
+# Source edge; versions of reqwest, pdf-extract, lopdf and html5ever follow haex-vault
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
 gix = { version = "0.91", default-features = false, features = ["sha1"] }
 pdf-extract = "0.12"
 lopdf = "0.42"
+html5ever = "0.39"
 
 # Headless JavaScript sandbox for checks
 rquickjs = "0.15"
