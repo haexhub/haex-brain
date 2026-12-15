@@ -16,6 +16,7 @@ use brain_core::intake::{
     intake, AcceptedQuote, Checks, Content, Context, Draft, FrameLink, QuoteDraft, SourceMaterial,
     SourceOrigin, Stage,
 };
+use brain_core::ports::PdfText;
 use brain_core::quote::{evidence_excerpt, repository_excerpt};
 use brain_store::fts;
 use brain_store::wiki_repo::{self, IntakeRecord, QuoteEvidence, Recorded};
@@ -234,16 +235,15 @@ fn quote_evidence(
             evidence_excerpt(&extraction.text, span, rules)?
         }
     };
-    let start = quote.verified.archived_span().start;
-    let page = extraction
-        .page_starts
-        .as_ref()
-        .filter(|starts| !starts.is_empty())
-        .map(|starts| {
-            starts
-                .partition_point(|page_start| *page_start <= start)
-                .max(1)
-        });
+    // Only a PDF reports page starts, so only its text is copied to ask `PdfText` for the page.
+    let page = extraction.page_starts.as_ref().and_then(|starts| {
+        PdfText {
+            text: extraction.text.original().to_owned(),
+            extractor_version: extraction.fingerprint.extractor_version().to_owned(),
+            page_starts: Some(starts.clone()),
+        }
+        .page_of(quote.verified.archived_span().start)
+    });
     Ok(QuoteEvidence {
         quote: quote.id,
         extraction: extraction.id,
