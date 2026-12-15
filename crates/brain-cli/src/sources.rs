@@ -22,10 +22,10 @@ pub fn request(locator: &str, file: Option<RepositoryFile>) -> SourceRequest {
     let lower = locator.trim().to_lowercase();
     let ty = if file.is_some() {
         SourceType::Repository
-    } else if lower.starts_with("http://") || lower.starts_with("https://") {
-        SourceType::Web
     } else if lower.ends_with(".pdf") {
         SourceType::Pdf
+    } else if lower.starts_with("http://") || lower.starts_with("https://") {
+        SourceType::Web
     } else {
         SourceType::TextFile
     };

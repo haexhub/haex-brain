@@ -2,7 +2,7 @@
 //! warnings and, for each quote, the evidence excerpt, the source-version fingerprint, the
 //! retrieval details and the re-check state (FR-011, FR-093).
 
-use brain_core::claim::{Atom, Measure, StructuredValue, Value as ClaimValue};
+use brain_core::claim::{Atom, Measure, Polarity, StructuredValue, Value as ClaimValue};
 use brain_core::freshness::Freshness;
 use brain_core::intake::Content;
 use brain_core::ports::Timestamp;
@@ -63,13 +63,49 @@ fn structured(value: &StructuredValue) -> String {
         ClaimValue::Order { relation, other } => format!("{} {}", name(relation), atom(other)),
         ClaimValue::Steps(steps) => steps.join("; "),
     };
+    let bounded = value
+        .bound_qualifiers
+        .iter()
+        .map(|bound| match bound {
+            brain_core::lang::BoundRelation::LessThan => "<",
+            brain_core::lang::BoundRelation::AtMost => "≤",
+            brain_core::lang::BoundRelation::GreaterThan => ">",
+            brain_core::lang::BoundRelation::AtLeast => "≥",
+        })
+        .collect::<Vec<_>>();
+    let shown = if bounded.is_empty() {
+        shown
+    } else {
+        format!("{} {shown}", bounded.join(" and "))
+    };
     let mut text = match &value.property {
         Some(property) => format!("{} / {}: {shown}", atom(&value.subject), atom(property)),
         None => format!("{}: {shown}", atom(&value.subject)),
     };
+    if value.polarity == Polarity::Negated {
+        text = format!("not {text}");
+    }
     if !value.scope.is_empty() {
         let scope: Vec<String> = value.scope.iter().map(atom).collect();
         text = format!("{text} (scope: {})", scope.join(", "));
+    }
+    if !value.qualifiers.is_empty() {
+        let qualifiers: Vec<String> = value.qualifiers.iter().map(atom).collect();
+        text = format!("{text} (qualifiers: {})", qualifiers.join(", "));
+    }
+    if !value.qualification.is_empty() {
+        let qualification: Vec<&str> = value
+            .qualification
+            .iter()
+            .map(|kind| match kind {
+                brain_core::lang::HedgeKind::Epistemic => "epistemic",
+                brain_core::lang::HedgeKind::Reported => "reported",
+                brain_core::lang::HedgeKind::Approximation => "approximation",
+                brain_core::lang::HedgeKind::Generality => "generality",
+                brain_core::lang::HedgeKind::Bound => "bound",
+            })
+            .collect();
+        text = format!("{text} (qualification: {})", qualification.join(", "));
     }
     text
 }
@@ -223,6 +259,7 @@ pub fn origin_json(origin: &QuoteOrigin) -> Value {
         "recheck": recheck_text(&origin.recheck),
         "verified": origin.recheck.is_verified(),
         "verified_here": origin.verified_here,
+        "removed_observations": origin.removed_observations.iter().map(removed_json).collect::<Vec<_>>(),
         "full_copy": origin.full_copy.as_ref().map(|copy| json!({
             "hash": copy.hash.to_string(),
             "held_here": copy.held_here,
@@ -274,6 +311,12 @@ pub fn origin_text(origin: &QuoteOrigin) -> String {
     if origin.verified_here {
         lines.push("  verified on this device".into());
     }
+    lines.extend(
+        origin
+            .removed_observations
+            .iter()
+            .map(|marker| format!("  observed version: {}", removed_text(marker))),
+    );
     if let Some(copy) = &origin.full_copy {
         let place = if copy.held_here {
             "held here".to_owned()

@@ -57,6 +57,21 @@ fn a_structured_value_is_shown_with_subject_property_and_unit() {
         }),
     );
     assert_eq!(structured(&value), "Pendel / mass: 0.5 kg ± 0.01");
+
+    value.polarity = brain_core::claim::Polarity::Negated;
+    value
+        .qualifiers
+        .push(Atom::Surface("unter üblichen Bedingungen".into()));
+    value
+        .bound_qualifiers
+        .insert(brain_core::lang::BoundRelation::AtLeast);
+    value
+        .qualification
+        .insert(brain_core::lang::HedgeKind::Reported);
+    assert_eq!(
+        structured(&value),
+        "not Pendel / mass: ≥ 0.5 kg ± 0.01 (qualifiers: unter üblichen Bedingungen) (qualification: reported)"
+    );
 }
 
 #[test]

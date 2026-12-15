@@ -65,6 +65,10 @@ fn an_unknown_key_in_the_file_is_refused() {
 fn the_source_type_follows_the_locator() {
     assert_eq!(request("https://example.org/a", None).ty, SourceType::Web);
     assert_eq!(request("HTTP://example.org/a", None).ty, SourceType::Web);
+    assert_eq!(
+        request("https://example.org/report.pdf", None).ty,
+        SourceType::Pdf
+    );
     assert_eq!(request("papers/Paper.PDF", None).ty, SourceType::Pdf);
     assert_eq!(request("notes/a.txt", None).ty, SourceType::TextFile);
 }

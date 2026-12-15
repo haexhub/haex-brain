@@ -210,12 +210,37 @@ fn a_proposal_keeps_the_extractions_it_was_checked_against_and_its_verified_quot
     let recorded = &results["quotes"][0];
     assert_eq!(recorded["quote_id"], serde_json::json!(quote.id));
     assert_eq!(recorded["source_version"], serde_json::json!(version));
+    assert_eq!(recorded["extraction_id"], serde_json::json!(extraction));
+    assert_eq!(recorded["outcome"], "verified");
     let span = quote.verified.normalized_span();
     assert_eq!(recorded["normalized_start"], span.start());
     assert_eq!(recorded["normalized_end"], span.end());
     assert_eq!(
         recorded["verifier_version"],
         quote.verified.verifier_version()
+    );
+    let mut rejected_draft = draft(version, 2, Content::Structured(pendulum(0.6)));
+    rejected_draft.actor = Actor::agent("helfer", AccessLevel::ReadPropose).unwrap();
+    let rejected = check(version, rejected_draft, &[]);
+    assert_eq!(rejected.stage(), brain_core::intake::Stage::Rejected);
+    record_with_extractions(&mut conn, 7_005, &rejected, &[extraction]);
+    let results = check_results(&conn, 7_005);
+    let rejected_quote = &rejected.checks().verified_quotes[0];
+    assert_eq!(
+        results["quotes"][0]["quote_id"],
+        serde_json::json!(rejected_quote.id)
+    );
+    assert_eq!(
+        results["quotes"][0]["source_version"],
+        serde_json::json!(version)
+    );
+    assert_eq!(
+        results["quotes"][0]["extraction_id"],
+        serde_json::json!(extraction)
+    );
+    assert_eq!(
+        results["quotes"][0]["verifier_version"],
+        serde_json::json!(rejected_quote.verified.verifier_version())
     );
 }
 
