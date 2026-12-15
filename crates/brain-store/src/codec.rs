@@ -2,7 +2,9 @@
 //! their serde names, so the strings of the schema's CHECK constraints are the names the types
 //! already have.
 
+use brain_core::actor::Actor;
 use brain_core::claim::{Atom, Measure, StructuredValue, Value};
+use brain_core::ids::ModelIdentityId;
 use brain_core::ports::Timestamp;
 use rusqlite::{Connection, OptionalExtension, ToSql};
 use serde::{de::DeserializeOwned, Serialize};
@@ -157,4 +159,39 @@ pub(crate) fn validate_structured(value: &StructuredValue) -> StoreResult<()> {
         validate_atom(atom)?;
     }
     Ok(())
+}
+
+/// An actor as the `actor_kind`, `actor_ref` and `actor_level` columns of a proposal.
+pub(crate) fn actor_columns(actor: &Actor) -> (&'static str, Option<String>, Option<String>) {
+    match actor {
+        Actor::User => ("user", None, None),
+        Actor::Assistant { model_identity_id } => {
+            ("assistant", Some(model_identity_id.to_string()), None)
+        }
+        Actor::Agent { name, level } => ("agent", Some(name.clone()), Some(enum_text(level))),
+    }
+}
+
+/// The actor of [`actor_columns`] back from its columns.
+pub(crate) fn actor_from(
+    kind: &str,
+    reference: Option<String>,
+    level: Option<String>,
+) -> StoreResult<Actor> {
+    Ok(match (kind, reference, level) {
+        ("user", None, None) => Actor::User,
+        ("assistant", Some(id), None) => Actor::Assistant {
+            model_identity_id: ModelIdentityId::from_uuid(uuid("model identity id", &id)?),
+        },
+        ("agent", Some(name), Some(level)) => Actor::Agent {
+            name,
+            level: parse_enum("actor level", &level)?,
+        },
+        (kind, ..) => {
+            return Err(StoreError::Corrupt {
+                field: "proposal actor",
+                reason: kind.to_owned(),
+            })
+        }
+    })
 }
