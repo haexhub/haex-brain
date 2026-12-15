@@ -50,7 +50,9 @@ impl BlobPort for DirBlobs {
         let id = BlobId::of(bytes);
         let path = self.path(&id);
         if path.is_file() {
-            return Ok(id);
+            if std::fs::read(&path).map_err(failed)? == bytes {
+                return Ok(id);
+            }
         }
         std::fs::create_dir_all(&self.dir).map_err(failed)?;
         // Written beside the target and renamed, so a file under its hash is always complete.

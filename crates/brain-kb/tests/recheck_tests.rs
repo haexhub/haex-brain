@@ -131,6 +131,113 @@ fn a_changed_source_gives_a_new_version_marks_the_claim_and_keeps_excerpt_and_fi
 }
 
 #[test]
+fn rechecking_one_quote_marks_claims_citing_other_quotes_from_the_same_old_version() {
+    let (mut conn, world) = (db(), World::new());
+    let (first_claim, first_quote) = claim_and_quote(&mut conn, &world);
+    let mut second_input = pendulum(seed_page(&conn));
+    second_input.content = brain_core::intake::Content::Structured(length());
+    second_input.quotes[0].text = "Ein mathematisches Pendel mit der Länge l = 1,00 m".into();
+    let second_claim = integrate(&mut conn, &world, second_input);
+    let second_quote = origin(&conn, &world, second_claim).quote.id;
+    assert_ne!(first_quote, second_quote);
+
+    world.serve(LOCATOR, CHANGED);
+    let decision = decision(&mut conn, &world.env(), first_quote);
+
+    assert!(matches!(decision, RecheckDecision::SourceChanged { .. }));
+    assert!(wiki_repo::claim(&conn, first_claim).unwrap().recheck);
+    assert!(wiki_repo::claim(&conn, second_claim).unwrap().recheck);
+}
+
+#[test]
+fn an_empty_pdf_refetch_records_a_changed_version_and_marks_its_claim() {
+    use brain_core::ports::PdfText;
+    use brain_kb::sources::SourceRequest;
+    use brain_store::source_repo::SourceType;
+
+    const PDF: &str = "https://example.org/pendel.pdf";
+    let (mut conn, world) = (db(), World::new());
+    world.permit.allow(PDF);
+    let original = b"%PDF original";
+    world.serve(PDF, std::str::from_utf8(original).unwrap());
+    world.pdf.respond(
+        original,
+        PdfText {
+            text: SOURCE_TEXT.into(),
+            extractor_version: "test-pdf".into(),
+            page_starts: None,
+        },
+    );
+    let mut input = pendulum(seed(&mut conn));
+    input.quotes[0].source = SourceRequest {
+        locator: PDF.into(),
+        ty: SourceType::Pdf,
+        file: None,
+    };
+    let claim = integrate(&mut conn, &world, input);
+    let quote = origin(&conn, &world, claim).quote.id;
+
+    let changed = b"%PDF changed";
+    world.serve(PDF, std::str::from_utf8(changed).unwrap());
+    world.pdf.respond(
+        changed,
+        PdfText {
+            text: " \n -- ".into(),
+            extractor_version: "test-pdf".into(),
+            page_starts: None,
+        },
+    );
+    let decision = decision(&mut conn, &world.env(), quote);
+
+    assert!(matches!(decision, RecheckDecision::SourceChanged { .. }));
+    assert!(wiki_repo::claim(&conn, claim).unwrap().recheck);
+    assert_eq!(count(&conn, "SELECT count(*) FROM source_version"), 2);
+}
+
+#[test]
+fn an_empty_pdf_refetch_of_unchanged_bytes_records_the_quote_as_missing() {
+    use brain_core::ports::PdfText;
+    use brain_kb::sources::SourceRequest;
+    use brain_store::source_repo::SourceType;
+
+    const PDF: &str = "https://example.org/unchanged-pendel.pdf";
+    let (mut conn, world) = (db(), World::new());
+    world.permit.allow(PDF);
+    let original = b"%PDF original";
+    world.serve(PDF, std::str::from_utf8(original).unwrap());
+    world.pdf.respond(
+        original,
+        PdfText {
+            text: SOURCE_TEXT.into(),
+            extractor_version: "test-pdf".into(),
+            page_starts: None,
+        },
+    );
+    let mut input = pendulum(seed(&mut conn));
+    input.quotes[0].source = SourceRequest {
+        locator: PDF.into(),
+        ty: SourceType::Pdf,
+        file: None,
+    };
+    let claim = integrate(&mut conn, &world, input);
+    let quote = origin(&conn, &world, claim).quote.id;
+
+    world.pdf.respond(
+        original,
+        PdfText {
+            text: " \n -- ".into(),
+            extractor_version: "test-pdf".into(),
+            page_starts: None,
+        },
+    );
+    let decision = decision(&mut conn, &world.env(), quote);
+
+    assert!(matches!(decision, RecheckDecision::QuoteMissing { .. }));
+    assert!(wiki_repo::claim(&conn, claim).unwrap().recheck);
+    assert_eq!(count(&conn, "SELECT count(*) FROM source_version"), 1);
+}
+
+#[test]
 fn an_unreachable_source_shows_its_last_success_and_is_not_verified() {
     let (mut conn, world) = (db(), World::new());
     let (claim, quote) = claim_and_quote(&mut conn, &world);

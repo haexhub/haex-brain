@@ -32,10 +32,29 @@ pub fn archive_pdf(
     pdf: &dyn PdfTextPort,
     source: &SourceRef<'_>,
 ) -> SourcesResult<SourceFetch> {
+    archive_pdf_with_empty_text(archiver, pdf, source, false)
+}
+
+/// Fetches a PDF for re-checking, preserving an empty extraction as evidence that its former
+/// quotes are no longer present. Initial acquisition still uses [`archive_pdf`] and refuses it.
+pub fn archive_pdf_for_recheck(
+    archiver: &Archiver<'_>,
+    pdf: &dyn PdfTextPort,
+    source: &SourceRef<'_>,
+) -> SourcesResult<SourceFetch> {
+    archive_pdf_with_empty_text(archiver, pdf, source, true)
+}
+
+fn archive_pdf_with_empty_text(
+    archiver: &Archiver<'_>,
+    pdf: &dyn PdfTextPort,
+    source: &SourceRef<'_>,
+    allow_empty_text: bool,
+) -> SourcesResult<SourceFetch> {
     let mut retrieved = archiver.fetch_permitted(source.locator)?;
     let extracted = pdf.extract(&retrieved.fetched.bytes)?;
     extracted.check_pages()?;
-    if !has_usable_text(&extracted.text) {
+    if !allow_empty_text && !has_usable_text(&extracted.text) {
         return Err(SourcesError::NoUsableText {
             locator: source.locator.to_owned(),
         });

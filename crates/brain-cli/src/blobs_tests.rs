@@ -30,6 +30,17 @@ fn a_file_is_stored_under_its_hash_and_read_back() {
 }
 
 #[test]
+fn putting_a_blob_repairs_corrupt_content_at_its_hash_path() {
+    let data = TempDir::new("blobs-repair");
+    let blobs = DirBlobs::new(data.path().join(BLOB_DIR));
+    let id = blobs.put(b"Pendel").unwrap();
+    std::fs::write(data.path().join(BLOB_DIR).join(id.as_str()), b"corrupt").unwrap();
+
+    assert_eq!(blobs.put(b"Pendel").unwrap(), id);
+    assert_eq!(blobs.get(&id).unwrap(), b"Pendel");
+}
+
+#[test]
 fn a_deleted_file_is_gone_and_a_missing_one_is_not_found() {
     let data = TempDir::new("blobs-delete");
     let blobs = DirBlobs::new(data.path().join(BLOB_DIR));

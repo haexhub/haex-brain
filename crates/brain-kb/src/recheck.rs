@@ -16,6 +16,7 @@ use brain_core::quote::{
 };
 use brain_core::recheck::{decide, LocalFullCopy, Observation, RecheckDecision};
 use brain_sources::archive::{Archived, SourceFetch, SourceRef, SourcesError};
+use brain_sources::pdf_port;
 use brain_store::source_repo::{self, SourceType, StoredSource, StoredSourceVersion};
 use brain_store::wiki_repo::{self, NewQuoteCheck, QuoteRef, StoredQuote};
 use brain_store::StoreError;
@@ -169,7 +170,14 @@ fn refetch(
         known_versions: &known,
         keep_full_copy: source.keep_full_copy,
     };
-    let fetched = match fetch(env, &source_ref, source.ty, file.as_ref()) {
+    let fetched = match (source.ty, file.as_ref()) {
+        (SourceType::Pdf, _) => {
+            pdf_port::archive_pdf_for_recheck(&env.archiver(), env.pdf, &source_ref)
+                .map_err(KbError::from)
+        }
+        _ => fetch(env, &source_ref, source.ty, file.as_ref()),
+    };
+    let fetched = match fetched {
         Ok(fetched) => Some(fetched),
         // Unreachable: the port failed. A refusal of permission is never read as unreachable.
         Err(KbError::Sources(SourcesError::Port(error)))
@@ -179,17 +187,47 @@ fn refetch(
         }
         Err(error) => return Err(error),
     };
-    let observation = match &fetched {
-        Some(fetched) => Observation::Fetched {
-            archive_hash: archive_hash(conn, fetched)?,
-            extraction: fetched.extraction.id,
-            quote_found: found_in(env, &fetched.extraction.text, quote),
-        },
-        None => Observation::Unreachable {
-            full_copy: local_full_copy(conn, env, quote)?,
-        },
+    let quotes = wiki_repo::quotes_of_source(conn, source.id)?;
+    let same_document = |candidate: &&StoredQuote| {
+        candidate.source_version == version.id
+            && match (&source.ty, &candidate.location, &quote.location) {
+                (SourceType::Repository, Some((candidate_path, _)), Some((quote_path, _))) => {
+                    candidate_path == quote_path
+                }
+                (SourceType::Repository, _, _) => false,
+                _ => candidate.location.is_none() && quote.location.is_none(),
+            }
     };
-    apply(conn, env, quote, version, &observation, fetched.as_ref())
+    let mut target_decision = None;
+    for candidate in quotes.iter().filter(same_document) {
+        let observation = match &fetched {
+            Some(fetched) => Observation::Fetched {
+                archive_hash: archive_hash(conn, fetched)?,
+                extraction: fetched.extraction.id,
+                quote_found: found_in(env, &fetched.extraction.text, candidate),
+            },
+            None => Observation::Unreachable {
+                full_copy: local_full_copy(conn, env, candidate)?,
+            },
+        };
+        let decision = apply(
+            conn,
+            env,
+            candidate,
+            version,
+            &observation,
+            fetched.as_ref(),
+        )?;
+        if candidate.id == quote.id {
+            target_decision = Some(decision);
+        }
+    }
+    target_decision.ok_or_else(|| {
+        KbError::Invalid(format!(
+            "quote {} was not found among source quotes",
+            quote.id
+        ))
+    })
 }
 
 /// Decides and records in one transaction: the fetched version and extraction, the quote check
