@@ -50,6 +50,7 @@ impl<'a> VerificationContext<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedQuote {
     exact_text: String,
+    normalized_text: String,
     archived_span: Range<usize>,
     normalized_span: NormalizedSpan,
     hyphen_mode: HyphenMode,
@@ -63,6 +64,11 @@ impl VerifiedQuote {
     /// The passage as written in the archived text, not as proposed.
     pub fn exact_text(&self) -> &str {
         &self.exact_text
+    }
+
+    /// The canonical normalized quote slice from the full extracted text.
+    pub fn normalized_text(&self) -> &str {
+        &self.normalized_text
     }
 
     /// Byte range of the passage in the archived text of the source version.
@@ -174,6 +180,9 @@ pub fn verify_quote(
     };
     Ok(VerifiedQuote {
         exact_text: archived_text[archived.clone()].to_owned(),
+        normalized_text: canonical.as_str()
+            [normalized_span.start() as usize..normalized_span.end() as usize]
+            .to_owned(),
         archived_span: archived,
         normalized_span,
         hyphen_mode,
