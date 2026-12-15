@@ -52,6 +52,11 @@ fn run(cli: Cli) -> CliResult<Report> {
         Command::Sources(SourcesCommand::Verify { quote_id }) => {
             sources::verify(&mut host, &quote_id)
         }
+        Command::Sources(SourcesCommand::Rate {
+            source_id,
+            level,
+            reason,
+        }) => sources::rate(&host, &source_id, level, &reason),
         Command::History(HistoryCommand::Remove { id, reason, yes }) => history::remove(
             &mut host,
             &id,
