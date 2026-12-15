@@ -69,14 +69,18 @@ impl NormalizedText {
         if original.start >= original.end {
             return None;
         }
+        // Origins follow the original text forwards: both ends of their source ranges never
+        // decrease, so the first and the last origin that overlap are found by binary search.
         let first = self
             .origins
-            .iter()
-            .position(|o| o.from.start < original.end && original.start < o.from.end)?;
+            .partition_point(|o| o.from.end <= original.start);
         let last = self
             .origins
-            .iter()
-            .rposition(|o| o.from.start < original.end && original.start < o.from.end)?;
+            .partition_point(|o| o.from.start < original.end)
+            .checked_sub(1)?;
+        if first > last {
+            return None;
+        }
         Some(
             self.origins[first].start
                 ..self.origins[last].start
