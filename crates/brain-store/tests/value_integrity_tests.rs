@@ -145,7 +145,8 @@ fn a_report_written_at_the_start_of_year_10000_can_be_read_back() {
 
 fn db_with_blob() -> Connection {
     let (conn, _) = seeded();
-    let source = add_source(&conn, 11, "file:far-future");
-    add_version(&conn, source, b"far future");
+    let source = add_kept_source(&conn, 11, "file:far-future");
+    let version = add_version(&conn, source, b"far future");
+    add_full_copy(&conn, version, b"far future");
     conn
 }

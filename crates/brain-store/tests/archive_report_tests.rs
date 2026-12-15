@@ -9,7 +9,7 @@ use brain_core::ports::ClockPort;
 use brain_core::ports_fakes::FixedClock;
 use brain_core::settings::Settings;
 use brain_store::archive_report::{self, ArchiveLocation, Holder};
-use brain_store::source_repo::{self, NewSourceVersion, StoredBlob};
+use brain_store::source_repo;
 use brain_store::time;
 use common::fixtures::*;
 use common::{count, db, rows, DEVICE, OTHER_DEVICE, UNKNOWN_DEVICE};
@@ -19,23 +19,9 @@ const DAY: i64 = 86_400;
 
 fn blob(conn: &Connection, bytes: &[u8]) -> BlobId {
     let n = bytes.iter().map(|byte| u128::from(*byte)).sum::<u128>();
-    let source = add_source(conn, n, &format!("file:{}", String::from_utf8_lossy(bytes)));
-    let (hash, original) = blob_of(bytes);
-    source_repo::add_source_version(
-        conn,
-        &NewSourceVersion {
-            source_id: source,
-            original: StoredBlob { ..original },
-            text: None,
-            retrieved_at: at(1),
-            retrieved_from: "x",
-            acquired_on_device: DEVICE,
-            revision: None,
-            extractor_version: None,
-        },
-    )
-    .unwrap();
-    hash
+    let source = add_kept_source(conn, n, &format!("file:{}", String::from_utf8_lossy(bytes)));
+    let version = add_version(conn, source, bytes);
+    add_full_copy(conn, version, bytes)
 }
 
 fn clock(seconds: i64) -> FixedClock {

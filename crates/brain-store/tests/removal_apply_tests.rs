@@ -1,14 +1,18 @@
 //! Per-device removal (T034, T051, FR-061): a device that receives a `removed_content` row uses
 //! `removed_content_blob` to delete each local file, clears its location row and updates its
-//! report; a device without the file only records the removal. Applying is idempotent.
+//! report; a device without the file only records the removal. Applying is idempotent. Only a
+//! full copy keeps a file (T063g); a fingerprint alone never does.
 
 mod common;
 
+use brain_core::actor::Actor;
 use brain_core::error::PortError;
 use brain_core::ids::BlobId;
 use brain_core::ports::{BlobPort, PortResult};
 use brain_core::ports_fakes::{FixedClock, MemoryBlobs};
-use brain_store::history_removal::apply_pending_removals;
+use brain_store::history_removal::{
+    apply_pending_removals, remove_permanently, OwnerRemoval, RemovalTarget,
+};
 use brain_store::source_repo;
 use brain_store::time;
 use common::fixtures::*;
@@ -173,12 +177,13 @@ fn a_hash_named_by_two_removals_is_handled_once() {
 }
 
 #[test]
-fn a_file_that_a_live_source_version_still_holds_is_kept() {
+fn a_file_that_a_live_full_copy_still_holds_is_kept() {
     let conn = db();
     let blobs = MemoryBlobs::new();
     let hash = holding(&conn, &blobs, SOURCE_TEXT.as_bytes(), DEVICE);
-    let source = add_source(&conn, 1, "file:copy.txt");
-    add_version(&conn, source, SOURCE_TEXT.as_bytes());
+    let source = add_kept_source(&conn, 1, "file:copy.txt");
+    let version = add_version(&conn, source, SOURCE_TEXT.as_bytes());
+    add_full_copy(&conn, version, SOURCE_TEXT.as_bytes());
     receive_removal(&conn, "elsewhere", &[&hash]);
 
     let applied = apply_pending_removals(&conn, &blobs, DEVICE, &clock()).unwrap();
@@ -186,6 +191,83 @@ fn a_file_that_a_live_source_version_still_holds_is_kept() {
     assert!(blobs.exists(&hash).unwrap());
     assert_eq!(rows(&conn, "blob_location_no_sync"), 1);
     assert!(report(&conn, DEVICE, &hash).unwrap().0);
+}
+
+#[test]
+fn a_live_version_without_a_full_copy_does_not_keep_a_removed_file() {
+    let conn = db();
+    let blobs = MemoryBlobs::new();
+    let hash = holding(&conn, &blobs, SOURCE_TEXT.as_bytes(), DEVICE);
+    // Fingerprinted from the same bytes, but nobody asked to keep them.
+    let source = add_source(&conn, 1, "file:copy.txt");
+    add_version(&conn, source, SOURCE_TEXT.as_bytes());
+    receive_removal(&conn, "elsewhere", &[&hash]);
+
+    let applied = apply_pending_removals(&conn, &blobs, DEVICE, &clock()).unwrap();
+    assert_eq!(applied.deleted, vec![hash.clone()]);
+    assert!(!blobs.exists(&hash).unwrap());
+}
+
+#[test]
+fn removing_a_full_copy_deletes_its_files_on_every_device_that_holds_them() {
+    let mut conn = db();
+    let source = add_kept_source(&conn, 1, "file:paper.pdf");
+    let pdf = b"%PDF-1.7 original bytes";
+    let version = add_version(&conn, source, pdf);
+    let extraction = add_extraction(&conn, version, "Extrahierter Text");
+    let (_, original) = blob_of(pdf);
+    let (text_hash, text) = blob_of("Extrahierter Text".as_bytes());
+    source_repo::add_full_copy(
+        &conn,
+        &source_repo::NewFullCopy {
+            source_version: version,
+            original: &original,
+            texts: &[(extraction, text)],
+            requested_at: at(600_000),
+            made_on_device: DEVICE,
+        },
+    )
+    .unwrap();
+    // Both devices hold both files.
+    let (here, there) = (MemoryBlobs::new(), MemoryBlobs::new());
+    for (blobs, device) in [(&here, DEVICE), (&there, OTHER_DEVICE)] {
+        for bytes in [&pdf[..], "Extrahierter Text".as_bytes()] {
+            let hash = blobs.put(bytes).unwrap();
+            source_repo::record_blob_location(&conn, device, &hash, "ab/cd").unwrap();
+        }
+    }
+    let mut files = vec![original.hash.clone(), text_hash];
+    files.sort();
+
+    let outcome = remove_permanently(
+        &mut conn,
+        &here,
+        DEVICE,
+        &OwnerRemoval {
+            actor: &Actor::User,
+            reason: "license withdrawn",
+            at: at(3_000_000),
+        },
+        RemovalTarget::SourceVersion(version),
+    )
+    .unwrap();
+    assert_eq!(outcome.files.deleted, files);
+    assert_eq!(rows(&conn, "removed_content_blob"), 2);
+    assert_eq!(
+        (
+            rows(&conn, "full_copy"),
+            rows(&conn, "full_copy_extraction")
+        ),
+        (0, 0)
+    );
+
+    // The other device receives the rows and applies the removal to its own files.
+    let applied = apply_pending_removals(&conn, &there, OTHER_DEVICE, &clock()).unwrap();
+    assert_eq!(applied.deleted, files);
+    for hash in &files {
+        assert!(!here.exists(hash).unwrap() && !there.exists(hash).unwrap());
+    }
+    assert_eq!(rows(&conn, "blob_location_no_sync"), 0);
 }
 
 #[test]

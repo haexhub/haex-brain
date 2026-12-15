@@ -2,17 +2,18 @@
 -- and the device-local full-text index (data-model.md, "Wiki structure").
 --
 -- History rules enforced here
---   * Revisions, structured values, renderings, quotes and the link tables are immutable. An
---     UPDATE that changes a column aborts; an UPDATE that writes the same value is a no-op, except
---     that permanent removal scrubs revision content while preserving its ancestry.
---   * No history is deleted routinely. Permanent removal (FR-061) deletes quote and source-version
---     rows after their `removed_content` marker exists; a removed revision remains as a
+--   * Revisions, structured values, renderings, quotes, quote checks and the link tables are
+--     immutable. An UPDATE that changes a column aborts; an UPDATE that writes the same value is a
+--     no-op, except that permanent removal scrubs revision content while preserving its ancestry.
+--   * No history is deleted routinely. Permanent removal (FR-061) deletes quote, quote-check and
+--     source rows after their `removed_content` marker exists; a removed revision remains as a
 --     content-free ancestry row.
 --   * Only the status columns of a claim (`status`, `evidence_status`, `kind`, `fact_release`,
 --     `recheck`) and the stage columns of a proposal change in place.
---   * References to removable history (`quote.source_version_id`, `claim_quote.quote_id`,
---     `claim_revision.parent_revision_id`) are deliberately not foreign keys: after a removal they
---     resolve through `removed_content` and read as "removed" instead of dangling.
+--   * References to removable history (`quote.source_extraction_id`, `claim_quote.quote_id`,
+--     `quote_check.quote_id` and its observed ids, `claim_revision.parent_revision_id`) are
+--     deliberately not foreign keys: after a removal they resolve through `removed_content` and
+--     read as "removed" instead of dangling.
 --   * Multi-column rules on mutable columns (the fact rule of FR-058, evidence status for facts
 --     only) are not CHECK constraints, because a column-wise merge could pass through a state that
 --     breaks them. `brain-core` decides them and `brain-store` re-checks them on every write.
@@ -187,33 +188,58 @@ BEGIN
     SELECT RAISE(ABORT, 'rendering: append-only, only permanent removal deletes');
 END;
 
--- Text exactly as in the archived text of a source version. `span_*` are byte offsets in that
--- archived text; `normalized_*` is the span in the normalised text, from which the quote id is
--- derived and which cross-wiki matching uses (FR-082). Verification is set by code only
--- (FR-037); `verified_on_device` is a label, not a reference to `known_devices`.
+-- Text exactly as in the extracted text of one source extraction. `span_*` are byte offsets in
+-- that extracted text; `normalized_*` is the span in its normalised text, from which the quote
+-- id is derived and which cross-wiki matching uses (FR-082). The evidence excerpt (FR-094):
+-- `excerpt_text` is the original extracted text of the excerpt, while `excerpt_start` and
+-- `excerpt_end` are offsets in the normalised text and hold the quote's normalised span.
+-- `page` is known for some PDFs; `path` and the cited lines belong to a repository quote and
+-- only to one (0002_sources checks the path against the extraction). Verification at intake is
+-- set by code only (FR-037); later verifications are quote checks. `verified_on_device` is a
+-- label, not a reference to `known_devices`.
 CREATE TABLE quote (
-    id                 TEXT PRIMARY KEY NOT NULL,
-    source_version_id  TEXT NOT NULL,
-    text               TEXT NOT NULL CHECK (length(text) > 0),
-    language           TEXT NOT NULL CHECK (length(trim(language)) > 0),
-    span_start         INTEGER NOT NULL CHECK (span_start >= 0),
-    span_end           INTEGER NOT NULL,
-    normalized_start   INTEGER NOT NULL CHECK (normalized_start >= 0),
-    normalized_end     INTEGER NOT NULL,
-    verified_at        TEXT NOT NULL,
-    verified_on_device TEXT NOT NULL CHECK (length(trim(verified_on_device)) > 0),
-    verifier_version   TEXT NOT NULL CHECK (length(trim(verifier_version)) > 0),
+    id                   TEXT PRIMARY KEY NOT NULL,
+    source_extraction_id TEXT NOT NULL,
+    text                 TEXT NOT NULL CHECK (length(text) > 0),
+    language             TEXT NOT NULL CHECK (length(trim(language)) > 0),
+    span_start           INTEGER NOT NULL CHECK (span_start >= 0),
+    span_end             INTEGER NOT NULL,
+    normalized_start     INTEGER NOT NULL CHECK (normalized_start >= 0),
+    normalized_end       INTEGER NOT NULL,
+    excerpt_text         TEXT NOT NULL CHECK (length(excerpt_text) > 0),
+    excerpt_start        INTEGER NOT NULL CHECK (excerpt_start >= 0),
+    excerpt_end          INTEGER NOT NULL,
+    excerpt_cut          TEXT NOT NULL CHECK (excerpt_cut IN (
+        'paragraph', 'paragraphs', 'sentences', 'words', 'quote_only', 'lines')),
+    page                 INTEGER CHECK (page >= 1),
+    path                 TEXT CHECK (length(path) > 0),
+    line_start           INTEGER CHECK (line_start >= 1),
+    line_end             INTEGER,
+    verified_at          TEXT NOT NULL,
+    verified_on_device   TEXT NOT NULL CHECK (length(trim(verified_on_device)) > 0),
+    verifier_version     TEXT NOT NULL CHECK (length(trim(verifier_version)) > 0),
     CHECK (span_end > span_start),
-    CHECK (normalized_end > normalized_start)
+    CHECK (normalized_end > normalized_start),
+    CHECK (excerpt_start <= normalized_start AND normalized_end <= excerpt_end),
+    CHECK (
+        (path IS NULL AND line_start IS NULL AND line_end IS NULL)
+        OR (path IS NOT NULL AND line_start IS NOT NULL AND line_end >= line_start)
+    ),
+    CHECK (excerpt_cut <> 'lines' OR path IS NOT NULL)
 );
-CREATE INDEX quote_source_version ON quote (source_version_id);
+CREATE INDEX quote_source_extraction ON quote (source_extraction_id);
 
 CREATE TRIGGER quote_append_only BEFORE UPDATE ON quote
-WHEN NEW.id IS NOT OLD.id OR NEW.source_version_id IS NOT OLD.source_version_id
+WHEN NEW.id IS NOT OLD.id OR NEW.source_extraction_id IS NOT OLD.source_extraction_id
   OR NEW.text IS NOT OLD.text OR NEW.language IS NOT OLD.language
   OR NEW.span_start IS NOT OLD.span_start OR NEW.span_end IS NOT OLD.span_end
   OR NEW.normalized_start IS NOT OLD.normalized_start
-  OR NEW.normalized_end IS NOT OLD.normalized_end OR NEW.verified_at IS NOT OLD.verified_at
+  OR NEW.normalized_end IS NOT OLD.normalized_end
+  OR NEW.excerpt_text IS NOT OLD.excerpt_text OR NEW.excerpt_start IS NOT OLD.excerpt_start
+  OR NEW.excerpt_end IS NOT OLD.excerpt_end OR NEW.excerpt_cut IS NOT OLD.excerpt_cut
+  OR NEW.page IS NOT OLD.page OR NEW.path IS NOT OLD.path
+  OR NEW.line_start IS NOT OLD.line_start OR NEW.line_end IS NOT OLD.line_end
+  OR NEW.verified_at IS NOT OLD.verified_at
   OR NEW.verified_on_device IS NOT OLD.verified_on_device
   OR NEW.verifier_version IS NOT OLD.verifier_version
 BEGIN
@@ -224,6 +250,44 @@ CREATE TRIGGER quote_removal_only BEFORE DELETE ON quote
 WHEN NOT EXISTS (SELECT 1 FROM removed_content WHERE id = OLD.id AND kind = 'quote')
 BEGIN
     SELECT RAISE(ABORT, 'quote: append-only, only permanent removal deletes');
+END;
+
+-- Every later verification of a quote by re-fetch or against a matching local full copy
+-- (FR-097, FR-098). An unreachable source observed nothing; a changed source names its new
+-- version and, where its text was read, the extraction; every other outcome names the version
+-- and the extraction it read. `quote_id` and the observed ids are logical references (see the
+-- header).
+CREATE TABLE quote_check (
+    id                            TEXT PRIMARY KEY NOT NULL,
+    quote_id                      TEXT NOT NULL,
+    checked_at                    TEXT NOT NULL,
+    checked_on_device             TEXT NOT NULL CHECK (length(trim(checked_on_device)) > 0),
+    outcome                       TEXT NOT NULL CHECK (outcome IN (
+        'verified', 'verified_against_full_copy', 'quote_missing', 'source_changed',
+        'unreachable')),
+    observed_source_version_id    TEXT,
+    observed_source_extraction_id TEXT,
+    verifier_version              TEXT NOT NULL CHECK (length(trim(verifier_version)) > 0),
+    CHECK (
+        (outcome = 'unreachable'
+            AND observed_source_version_id IS NULL AND observed_source_extraction_id IS NULL)
+        OR (outcome = 'source_changed' AND observed_source_version_id IS NOT NULL)
+        OR (outcome IN ('verified', 'verified_against_full_copy', 'quote_missing')
+            AND observed_source_version_id IS NOT NULL
+            AND observed_source_extraction_id IS NOT NULL)
+    )
+);
+CREATE INDEX quote_check_quote ON quote_check (quote_id);
+
+CREATE TRIGGER quote_check_append_only BEFORE UPDATE ON quote_check
+BEGIN
+    SELECT RAISE(ABORT, 'quote_check: append-only');
+END;
+
+CREATE TRIGGER quote_check_removal_only BEFORE DELETE ON quote_check
+WHEN NOT EXISTS (SELECT 1 FROM removed_content WHERE id = OLD.quote_id AND kind = 'quote')
+BEGIN
+    SELECT RAISE(ABORT, 'quote_check: append-only, only permanent removal of its quote deletes');
 END;
 
 -- Many-to-many: a claim cites several quotes, a quote supports several claims. `quote_id` is a

@@ -1,48 +1,85 @@
-//! Quotes: verified passages of archived source versions, and the claims that cite them.
+//! Quotes: verified passages of one extracted text of a source version, with their evidence
+//! excerpt (FR-094), and the claims that cite them.
 
 use std::ops::Range;
 
-use brain_core::ids::{ClaimId, NormalizedSpan, QuoteId, SourceVersionId};
+use brain_core::ids::{
+    ClaimId, NormalizedSpan, QuoteId, RepositoryPath, SourceExtractionId, SourceVersionId,
+};
 use brain_core::intake::AcceptedQuote;
 use brain_core::ports::Timestamp;
-use rusqlite::{params, Connection, OptionalExtension};
+use brain_core::quote::{Excerpt, ExcerptCut, LineSpan};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::codec::{exists, timestamp, uuid};
-use crate::error::{not_found, StoreError, StoreResult};
+use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::history_removal::{removal_marker, RemovedMarker};
+use crate::source_repo::extraction;
 use crate::time;
 
-/// A quote as stored: the text exactly as in the archived text of its source version, where it
-/// lies, and who verified it when. Verification is recorded, never recomputed here (FR-037).
+/// A quote as stored: the text exactly as in the extracted text of its source extraction, where
+/// it lies, its evidence excerpt, and who verified it when. Verification is recorded, never
+/// recomputed here (FR-037).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredQuote {
     pub id: QuoteId,
     pub source_version: SourceVersionId,
+    pub source_extraction: SourceExtractionId,
     pub text: String,
     pub language: String,
-    /// Byte range in the archived text of the version.
+    /// Byte range in the extracted text.
     pub archived_span: Range<usize>,
     /// Span in the normalised text, from which the id is derived.
     pub normalized_span: NormalizedSpan,
+    pub excerpt: StoredExcerpt,
+    /// The PDF page that holds the quote, where known.
+    pub page: Option<usize>,
+    /// The repository file and the lines that hold the quote.
+    pub location: Option<(RepositoryPath, LineSpan)>,
     pub verified_at: Timestamp,
     pub verified_on_device: String,
     pub verifier_version: String,
 }
 
+/// The evidence excerpt as stored: the original extracted text of the excerpt, and its span in
+/// the normalised text, which holds the quote's normalised span.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredExcerpt {
+    pub text: String,
+    pub span: NormalizedSpan,
+    pub cut: ExcerptCut,
+}
+
+/// What intake knows about an accepted quote beyond its verification: the extraction it was
+/// verified in, its evidence excerpt and, for a PDF, its page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuoteEvidence {
+    pub quote: QuoteId,
+    pub extraction: SourceExtractionId,
+    pub excerpt: Excerpt,
+    pub page: Option<usize>,
+}
+
 /// A quote that a claim cites: present, or permanently removed (FR-061).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QuoteRef {
-    Present(StoredQuote),
+    Present(Box<StoredQuote>),
     Removed(RemovedMarker),
 }
 
 fn to_i64(value: u64, field: &'static str) -> StoreResult<i64> {
-    i64::try_from(value).map_err(|_| crate::error::invalid(field, "too large"))
+    i64::try_from(value).map_err(|_| invalid(field, "too large"))
 }
 
-/// Writes an accepted quote. The same quote span of the same source version is one row, however
-/// many claims cite it; the first verification is kept.
-pub(crate) fn insert_accepted(conn: &Connection, quote: &AcceptedQuote) -> StoreResult<()> {
+/// Writes an accepted quote with its evidence. The same quote span of the same source version is
+/// one row, however many claims cite it; the first verification is kept. The extraction must be
+/// one of the quote's version, and the excerpt must hold the verified span; a repository quote
+/// records its file and lines, any other quote none.
+pub(crate) fn insert_accepted(
+    conn: &Connection,
+    quote: &AcceptedQuote,
+    evidence: &QuoteEvidence,
+) -> StoreResult<()> {
     let version = quote.source_version.to_string();
     if !exists(
         conn,
@@ -57,24 +94,65 @@ pub(crate) fn insert_accepted(conn: &Connection, quote: &AcceptedQuote) -> Store
             None => not_found("source version", version),
         });
     }
+    let stored = extraction(conn, evidence.extraction)?;
+    if stored.source_version != quote.source_version {
+        return Err(invalid(
+            "source extraction",
+            "the extraction belongs to another source version than the quote",
+        ));
+    }
     let verified = &quote.verified;
     let archived = verified.archived_span();
     let normalized = verified.normalized_span();
+    let excerpt = &evidence.excerpt;
+    if evidence.quote != quote.id || excerpt.quote_span() != normalized {
+        return Err(invalid(
+            "excerpt",
+            "the excerpt is not the one of this quote",
+        ));
+    }
+    let lines = match (&stored.path, excerpt.lines()) {
+        (Some(_), Some(lines)) => Some(lines),
+        (None, None) => None,
+        _ => {
+            return Err(invalid(
+                "excerpt",
+                "a repository quote cites whole lines of its file, and only such a quote",
+            ))
+        }
+    };
     conn.execute(
-        "INSERT INTO quote (id, source_version_id, text, language, span_start, span_end,
-                            normalized_start, normalized_end, verified_at, verified_on_device,
-                            verifier_version)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        "INSERT INTO quote (id, source_extraction_id, text, language, span_start, span_end,
+                            normalized_start, normalized_end, excerpt_text, excerpt_start,
+                            excerpt_end, excerpt_cut, page, path, line_start, line_end,
+                            verified_at, verified_on_device, verifier_version)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+                 ?18, ?19)
          ON CONFLICT (id) DO NOTHING",
         params![
             quote.id.to_string(),
-            version,
+            evidence.extraction.to_string(),
             verified.exact_text(),
             quote.language,
             to_i64(archived.start as u64, "span_start")?,
             to_i64(archived.end as u64, "span_end")?,
             to_i64(normalized.start(), "normalized_start")?,
             to_i64(normalized.end(), "normalized_end")?,
+            excerpt.original_text(),
+            to_i64(excerpt.span().start(), "excerpt_start")?,
+            to_i64(excerpt.span().end(), "excerpt_end")?,
+            excerpt.cut().as_str(),
+            evidence
+                .page
+                .map(|page| to_i64(page as u64, "page"))
+                .transpose()?,
+            stored.path.as_ref().map(RepositoryPath::as_str),
+            lines
+                .map(|lines| to_i64(lines.first as u64, "line_start"))
+                .transpose()?,
+            lines
+                .map(|lines| to_i64(lines.last as u64, "line_end"))
+                .transpose()?,
             time::to_text(verified.verified_at()),
             verified.verified_on_device(),
             verified.verifier_version(),
@@ -96,57 +174,108 @@ pub(crate) fn link_quote(conn: &Connection, claim: ClaimId, quote: QuoteId) -> S
 fn negative(field: &'static str) -> StoreError {
     StoreError::Corrupt {
         field,
-        reason: "a span offset is negative".into(),
+        reason: "a stored offset or number is negative".into(),
     }
 }
 
-fn offset(value: i64) -> StoreResult<usize> {
-    usize::try_from(value).map_err(|_| negative("span"))
+fn count(field: &'static str, value: i64) -> StoreResult<usize> {
+    usize::try_from(value).map_err(|_| negative(field))
 }
 
-fn read_quote(conn: &Connection, id: &str) -> StoreResult<Option<StoredQuote>> {
-    let row = conn
-        .query_row(
-            "SELECT source_version_id, text, language, span_start, span_end, normalized_start,
-                    normalized_end, verified_at, verified_on_device, verifier_version
-             FROM quote WHERE id = ?1",
-            [id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    [
-                        row.get::<_, i64>(3)?,
-                        row.get::<_, i64>(4)?,
-                        row.get::<_, i64>(5)?,
-                        row.get::<_, i64>(6)?,
-                    ],
-                    row.get::<_, String>(7)?,
-                    row.get::<_, String>(8)?,
-                    row.get::<_, String>(9)?,
-                ))
+fn span(field: &'static str, start: i64, end: i64) -> StoreResult<NormalizedSpan> {
+    let start = u64::try_from(start).map_err(|_| negative(field))?;
+    let end = u64::try_from(end).map_err(|_| negative(field))?;
+    Ok(NormalizedSpan::new(start, end)?)
+}
+
+fn cut(text: &str) -> StoreResult<ExcerptCut> {
+    use ExcerptCut::*;
+    [Paragraph, Paragraphs, Sentences, Words, QuoteOnly, Lines]
+        .into_iter()
+        .find(|cut| cut.as_str() == text)
+        .ok_or_else(|| StoreError::Corrupt {
+            field: "excerpt_cut",
+            reason: format!("{text:?} is no excerpt cut"),
+        })
+}
+
+const QUOTE_COLUMNS: &str = "q.id, e.source_version_id, q.source_extraction_id, q.text,
+     q.language, q.span_start, q.span_end, q.normalized_start, q.normalized_end, q.excerpt_text,
+     q.excerpt_start, q.excerpt_end, q.excerpt_cut, q.page, q.path, q.line_start, q.line_end,
+     q.verified_at, q.verified_on_device, q.verifier_version";
+
+fn quote_from(row: &Row<'_>) -> rusqlite::Result<StoreResult<StoredQuote>> {
+    let text = |index| row.get::<_, String>(index);
+    let number = |index| row.get::<_, i64>(index);
+    let (id, version, extraction) = (text(0)?, text(1)?, text(2)?);
+    let spans = [
+        number(5)?,
+        number(6)?,
+        number(7)?,
+        number(8)?,
+        number(10)?,
+        number(11)?,
+    ];
+    let (excerpt_cut, verified_at) = (text(12)?, text(17)?);
+    let page: Option<i64> = row.get(13)?;
+    let path: Option<String> = row.get(14)?;
+    let lines: (Option<i64>, Option<i64>) = (row.get(15)?, row.get(16)?);
+    let (quote_text, language, excerpt_text) = (text(3)?, text(4)?, text(9)?);
+    let (device, verifier) = (text(18)?, text(19)?);
+    Ok((|| {
+        let location = match (path, lines) {
+            (Some(path), (Some(first), Some(last))) => Some((
+                RepositoryPath::parse(&path)?,
+                LineSpan {
+                    first: count("line_start", first)?,
+                    last: count("line_end", last)?,
+                },
+            )),
+            (None, (None, None)) => None,
+            _ => {
+                return Err(StoreError::Corrupt {
+                    field: "quote.path",
+                    reason: "a path without its lines, or lines without a path".into(),
+                })
+            }
+        };
+        Ok(StoredQuote {
+            id: QuoteId::from_uuid(uuid("quote id", &id)?),
+            source_version: SourceVersionId::from_uuid(uuid("source version id", &version)?),
+            source_extraction: SourceExtractionId::from_uuid(uuid(
+                "source extraction id",
+                &extraction,
+            )?),
+            text: quote_text,
+            language,
+            archived_span: count("span_start", spans[0])?..count("span_end", spans[1])?,
+            normalized_span: span("normalized span", spans[2], spans[3])?,
+            excerpt: StoredExcerpt {
+                text: excerpt_text,
+                span: span("excerpt span", spans[4], spans[5])?,
+                cut: cut(&excerpt_cut)?,
             },
-        )
-        .optional()?;
-    row.map(
-        |(version, text, language, spans, verified_at, device, verifier)| {
-            Ok(StoredQuote {
-                id: QuoteId::from_uuid(uuid("quote id", id)?),
-                source_version: SourceVersionId::from_uuid(uuid("source version id", &version)?),
-                text,
-                language,
-                archived_span: offset(spans[0])?..offset(spans[1])?,
-                normalized_span: NormalizedSpan::new(
-                    u64::try_from(spans[2]).map_err(|_| negative("normalized_start"))?,
-                    u64::try_from(spans[3]).map_err(|_| negative("normalized_end"))?,
-                )?,
-                verified_at: timestamp("verified_at", &verified_at)?,
-                verified_on_device: device,
-                verifier_version: verifier,
-            })
-        },
+            page: page.map(|page| count("page", page)).transpose()?,
+            location,
+            verified_at: timestamp("verified_at", &verified_at)?,
+            verified_on_device: device,
+            verifier_version: verifier,
+        })
+    })())
+}
+
+/// The quote `id`, if it is stored.
+pub(crate) fn read_quote(conn: &Connection, id: &str) -> StoreResult<Option<StoredQuote>> {
+    conn.query_row(
+        &format!(
+            "SELECT {QUOTE_COLUMNS} FROM quote q
+             JOIN source_extraction e ON e.id = q.source_extraction_id
+             WHERE q.id = ?1"
+        ),
+        [id],
+        quote_from,
     )
+    .optional()?
     .transpose()
 }
 
@@ -161,7 +290,7 @@ pub fn quotes_of_claim(conn: &Connection, claim: ClaimId) -> StoreResult<Vec<Quo
     ids.iter()
         .map(|id| {
             if let Some(quote) = read_quote(conn, id)? {
-                return Ok(QuoteRef::Present(quote));
+                return Ok(QuoteRef::Present(Box::new(quote)));
             }
             match removal_marker(conn, id)? {
                 Some(marker) => Ok(QuoteRef::Removed(marker)),

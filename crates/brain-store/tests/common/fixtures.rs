@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use brain_core::actor::Actor;
 use brain_core::claim::{Atom, ClaimType, FactRelease, Measure, Position, StructuredValue, Value};
 use brain_core::credibility::{Level, RatedBy, Rating};
-use brain_core::ids::{BlobId, ClaimId, PageId, SourceId, SourceVersionId};
+use brain_core::ids::{BlobId, ClaimId, PageId, SourceExtractionId, SourceId, SourceVersionId};
 use brain_core::intake::{
     intake, Content, Context, Draft, ExistingClaim, FrameBasis, FrameLink, Proposal, QuoteDraft,
     SourceMaterial, SourceOrigin, Stage,
@@ -16,10 +16,11 @@ use brain_core::intake::{
 use brain_core::lang::Vocabulary;
 use brain_core::package::license::LicenseStatus;
 use brain_core::ports::Timestamp;
+use brain_core::quote::{evidence_excerpt, extraction_fingerprint, ExtractedText};
 use brain_store::source_repo::{
-    self, NewSource, NewSourceVersion, SourceKind, SourceType, StoredBlob,
+    self, NewExtraction, NewSource, NewSourceVersion, SourceKind, SourceType, StoredBlob,
 };
-use brain_store::wiki_repo::{self, NewExpert, NewPage, PageKind};
+use brain_store::wiki_repo::{self, NewExpert, NewPage, PageKind, QuoteEvidence};
 use rusqlite::Connection;
 use uuid::Uuid;
 
@@ -95,6 +96,15 @@ pub fn unknown_license() -> LicenseStatus {
 }
 
 pub fn add_source(conn: &Connection, n: u128, locator: &str) -> SourceId {
+    add_source_keeping(conn, n, locator, false)
+}
+
+/// A source whose user asked to keep full copies.
+pub fn add_kept_source(conn: &Connection, n: u128, locator: &str) -> SourceId {
+    add_source_keeping(conn, n, locator, true)
+}
+
+fn add_source_keeping(conn: &Connection, n: u128, locator: &str, keep: bool) -> SourceId {
     let id = source_id(n);
     source_repo::add_source(
         conn,
@@ -106,6 +116,7 @@ pub fn add_source(conn: &Connection, n: u128, locator: &str) -> SourceId {
             publisher_id: None,
             license: &unknown_license(),
             license_text_ref: None,
+            keep_full_copy: keep,
         },
     )
     .unwrap();
@@ -121,24 +132,85 @@ pub fn blob_of(bytes: &[u8]) -> (BlobId, StoredBlob) {
     (hash, blob)
 }
 
-/// Archives `bytes` as a version of `source` and returns its id.
+/// The extractor version the fixtures record for a plain text.
+pub const EXTRACTOR: &str = "plain-text/1 (utf-8)";
+
+/// Fingerprints `bytes` as a plain-text version of `source`, records the extraction of their
+/// text, and returns the version id.
 pub fn add_version(conn: &Connection, source: SourceId, bytes: &[u8]) -> SourceVersionId {
-    let (_, original) = blob_of(bytes);
-    source_repo::add_source_version(
+    let version = source_repo::add_source_version(
         conn,
         &NewSourceVersion {
             source_id: source,
-            original,
-            text: None,
+            archive_hash: BlobId::of(bytes),
+            byte_size: Some(bytes.len() as u64),
+            content_type: Some("text/plain"),
             retrieved_at: at(500_000),
             retrieved_from: "file:notes.txt",
             acquired_on_device: DEVICE,
             revision: None,
-            extractor_version: None,
+            page_count: None,
         },
     )
     .unwrap()
-    .id
+    .id;
+    add_extraction(conn, version, &String::from_utf8_lossy(bytes));
+    version
+}
+
+/// Records `bytes` as the full copy of `version`, with no separate text.
+pub fn add_full_copy(conn: &Connection, version: SourceVersionId, bytes: &[u8]) -> BlobId {
+    let (hash, original) = blob_of(bytes);
+    source_repo::add_full_copy(
+        conn,
+        &source_repo::NewFullCopy {
+            source_version: version,
+            original: &original,
+            texts: &[],
+            requested_at: at(500_000),
+            made_on_device: DEVICE,
+        },
+    )
+    .unwrap();
+    hash
+}
+
+/// Records the extraction of `text` from `version` and returns its id.
+pub fn add_extraction(
+    conn: &Connection,
+    version: SourceVersionId,
+    text: &str,
+) -> SourceExtractionId {
+    let fingerprint = extraction_fingerprint(&ExtractedText::new(text), EXTRACTOR).unwrap();
+    source_repo::add_extraction(
+        conn,
+        &NewExtraction {
+            source_version: version,
+            path: None,
+            fingerprint: &fingerprint,
+        },
+    )
+    .unwrap()
+}
+
+/// The extraction, excerpt and page of every quote `proposal` accepted from `SOURCE_TEXT`, as
+/// [`add_version`] recorded its extraction.
+pub fn evidence(proposal: &Proposal) -> Vec<QuoteEvidence> {
+    let text = ExtractedText::new(SOURCE_TEXT);
+    let fingerprint = extraction_fingerprint(&text, EXTRACTOR).unwrap();
+    let rules = &vocabulary().language("de").unwrap().sentences;
+    proposal
+        .checked()
+        .map(|checked| checked.quotes.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .map(|quote| QuoteEvidence {
+            quote: quote.id,
+            extraction: SourceExtractionId::derive(&quote.source_version, None, &fingerprint),
+            excerpt: evidence_excerpt(&text, quote.verified.normalized_span(), rules).unwrap(),
+            page: None,
+        })
+        .collect()
 }
 
 /// A source with one version holding `SOURCE_TEXT`.
@@ -264,6 +336,7 @@ fn record_integrated(
 ) -> ClaimId {
     let id = draft.claim_id;
     let proposal = integrated(version, draft, &[]);
+    let evidence = evidence(&proposal);
     wiki_repo::record_decision(
         conn,
         vocabulary().units(),
@@ -271,6 +344,7 @@ fn record_integrated(
             proposal_id: uuid(5_000 + n),
             revision_id: uuid(6_000 + n),
             proposal: &proposal,
+            evidence: &evidence,
             at: now(),
         },
     )
@@ -311,6 +385,7 @@ pub fn record(
     n: u128,
     proposal: &Proposal,
 ) -> Result<wiki_repo::Recorded, brain_store::StoreError> {
+    let evidence = evidence(proposal);
     wiki_repo::record_decision(
         conn,
         units(),
@@ -318,6 +393,7 @@ pub fn record(
             proposal_id: uuid(n),
             revision_id: uuid(n + 1_000),
             proposal,
+            evidence: &evidence,
             at: now(),
         },
     )

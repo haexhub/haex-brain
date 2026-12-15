@@ -1,16 +1,19 @@
-//! The wiki repository: experts and pages, append-only revisions, renderings and the status
-//! columns of a claim (T030, T048, FR-001, R4).
+//! The wiki repository: experts and pages, append-only revisions, renderings, the status
+//! columns of a claim, and quote evidence and checks (T030, T048, T063g, FR-001, FR-094, R4).
 
 mod common;
 
 use brain_core::claim::{Atom, ClaimKind, ClaimStatus, EvidenceStatus};
 use brain_core::intake::Content;
+use brain_core::quote::ExcerptCut;
+use brain_core::recheck::{CheckOutcome, CheckResult, RecordedCheck};
+use brain_store::source_repo;
 use brain_store::wiki_repo::{
-    self, Author, NewExpert, NewPage, NewRendering, NewRevision, PageKind,
+    self, Author, NewExpert, NewPage, NewQuoteCheck, NewRendering, NewRevision, PageKind,
 };
 use brain_store::StoreError;
 use common::fixtures::*;
-use common::{db, rows};
+use common::{db, rows, DEVICE};
 
 // ---- experts, wikis, pages ----
 
@@ -321,4 +324,109 @@ fn structured_content_with_scope_and_qualifiers_reads_back_unchanged() {
         .unwrap()
         .unwrap();
     assert_eq!(read.content, content);
+}
+
+// ---- quote evidence and checks (T063g) ----
+
+fn stored_quote(conn: &rusqlite::Connection) -> wiki_repo::StoredQuote {
+    match wiki_repo::quotes_of_claim(conn, claim_id(100))
+        .unwrap()
+        .remove(0)
+    {
+        wiki_repo::QuoteRef::Present(quote) => *quote,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_quote_reads_back_with_its_extraction_and_its_excerpt() {
+    let (conn, version) = with_claim();
+    let quote = stored_quote(&conn);
+    let extraction = source_repo::extractions_of(&conn, version)
+        .unwrap()
+        .remove(0);
+    assert_eq!(
+        (quote.source_version, quote.source_extraction),
+        (version, extraction.id)
+    );
+    assert_eq!(quote.excerpt.cut, ExcerptCut::Paragraph);
+    assert_eq!(
+        quote.excerpt.text, SOURCE_TEXT,
+        "the paragraph, as extracted"
+    );
+    assert!(quote.excerpt.span.start() <= quote.normalized_span.start());
+    assert!(quote.normalized_span.end() <= quote.excerpt.span.end());
+    assert_eq!((quote.page, quote.location), (None, None));
+}
+
+fn check(result: CheckResult, seconds: i64) -> RecordedCheck {
+    RecordedCheck {
+        checked_at: at(seconds),
+        checked_on_device: DEVICE.to_owned(),
+        result,
+    }
+}
+
+#[test]
+fn quote_checks_are_appended_and_never_change() {
+    let (conn, _) = with_claim();
+    let quote = stored_quote(&conn);
+    let missing = check(
+        CheckResult::QuoteMissing {
+            extraction: quote.source_extraction,
+        },
+        3_000,
+    );
+    let verified = check(
+        CheckResult::Verified {
+            extraction: quote.source_extraction,
+        },
+        2_000,
+    );
+    for (n, recorded) in [
+        (1, &missing),
+        (2, &verified),
+        (3, &check(CheckResult::Unreachable, 4_000)),
+    ] {
+        let new = NewQuoteCheck {
+            id: uuid(n),
+            quote: quote.id,
+            check: recorded,
+            verifier_version: "quote-verify/1",
+        };
+        wiki_repo::add_quote_check(&conn, &new).unwrap();
+    }
+    let checks = wiki_repo::quote_checks(&conn, quote.id).unwrap();
+    assert_eq!(
+        checks.iter().map(|c| c.outcome).collect::<Vec<_>>(),
+        [
+            CheckOutcome::Verified,
+            CheckOutcome::QuoteMissing,
+            CheckOutcome::Unreachable
+        ],
+        "oldest first"
+    );
+    assert_eq!(checks[0].observed_extraction, Some(quote.source_extraction));
+    assert_eq!(
+        (checks[2].observed_version, checks[2].observed_extraction),
+        (None, None)
+    );
+
+    let again = wiki_repo::add_quote_check(
+        &conn,
+        &NewQuoteCheck {
+            id: uuid(1),
+            quote: quote.id,
+            check: &verified,
+            verifier_version: "v",
+        },
+    );
+    assert!(again.is_err(), "a check is never replaced");
+    for sql in [
+        "UPDATE quote_check SET outcome = 'verified'",
+        "DELETE FROM quote_check",
+    ] {
+        assert!(conn.execute(sql, []).is_err(), "{sql}");
+    }
+    assert_eq!(rows(&conn, "quote_check"), 3);
 }

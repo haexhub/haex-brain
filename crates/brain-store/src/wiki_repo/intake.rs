@@ -12,7 +12,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use super::quotes::{insert_accepted, link_quote};
+use super::quotes::{insert_accepted, link_quote, QuoteEvidence};
 use super::revisions::{append_revision, current_key, Author, NewRevision};
 use super::{claim, insert_claim, release_as_fact};
 use crate::codec::{enum_text, to_json};
@@ -27,6 +27,8 @@ pub struct IntakeRecord<'a> {
     /// Id of the first revision, used only when the proposal creates a new claim.
     pub revision_id: Uuid,
     pub proposal: &'a Proposal,
+    /// The extraction, excerpt and page of every accepted quote, matched by quote id.
+    pub evidence: &'a [QuoteEvidence],
     /// When the decision was recorded.
     pub at: Timestamp,
 }
@@ -104,7 +106,7 @@ fn integrate(
                     at: record.at,
                 },
             )?;
-            attach_quotes(tx, new.id, checked)?;
+            attach_quotes(tx, new.id, checked, record.evidence)?;
             for link in &draft.frames {
                 tx.execute(
                     "INSERT INTO claim_frame (claim_id, frame_id, basis) VALUES (?1, ?2, ?3)",
@@ -125,7 +127,7 @@ fn integrate(
         }
         Disposition::AttachSupport { to } => {
             claim(tx, *to)?;
-            attach_quotes(tx, *to, checked)?;
+            attach_quotes(tx, *to, checked, record.evidence)?;
             Recorded::AttachedSupport { to: *to }
         }
         Disposition::ReleaseExisting { to } => {
@@ -142,7 +144,7 @@ fn integrate(
                 ));
             }
             release_as_fact(tx, *to)?;
-            attach_quotes(tx, *to, checked)?;
+            attach_quotes(tx, *to, checked, record.evidence)?;
             Recorded::ReleasedExisting { to: *to }
         }
     };
@@ -155,9 +157,23 @@ fn integrate(
     Ok((recorded, claim_id))
 }
 
-fn attach_quotes(tx: &Transaction<'_>, claim: ClaimId, checked: &Checked) -> StoreResult<()> {
+fn attach_quotes(
+    tx: &Transaction<'_>,
+    claim: ClaimId,
+    checked: &Checked,
+    evidence: &[QuoteEvidence],
+) -> StoreResult<()> {
     for quote in &checked.quotes {
-        insert_accepted(tx, quote)?;
+        let found = evidence
+            .iter()
+            .find(|evidence| evidence.quote == quote.id)
+            .ok_or_else(|| {
+                invalid(
+                    "evidence",
+                    "every accepted quote needs its evidence excerpt",
+                )
+            })?;
+        insert_accepted(tx, quote, found)?;
         link_quote(tx, claim, quote.id)?;
     }
     Ok(())

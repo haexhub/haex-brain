@@ -4,11 +4,12 @@
 //! routine deletion: [`remove_permanently`] is an explicit owner action and
 //! [`apply_pending_removals`] carries a removal that was already decided out on this device.
 //!
-//! A removal writes its `removed_content` row first and, for a source version, the hashes of its
-//! archived bytes in `removed_content_blob` before the version row goes; the schema refuses the
-//! delete otherwise. Those hashes let every device delete its own file even after a snapshot
-//! resync removed the version rows. References to removed content (a claim's quote, a revision's
-//! parent) are logical, not foreign keys, and resolve to "removed" through the marker.
+//! A removal writes its `removed_content` rows first and, for a source version, the hashes of the
+//! files of its full copy in `removed_content_blob` before the full-copy rows go; the schema
+//! refuses the delete otherwise. Those hashes let every device delete its own file even after a
+//! snapshot resync removed the rows. References to removed content (a claim's quote, a quote's
+//! extraction, what a quote check observed, a revision's parent) are logical, not foreign keys,
+//! and resolve to "removed" through the marker.
 
 mod apply;
 
@@ -28,7 +29,7 @@ pub use apply::{apply_pending_removals, ApplyReport};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemovedMarker {
     pub id: String,
-    /// What was removed: `source_version`, `quote` or `claim_revision`.
+    /// What was removed: `source_version`, `source_extraction`, `quote` or `claim_revision`.
     pub kind: String,
     pub removed_at: Timestamp,
     pub reason: String,
@@ -64,6 +65,7 @@ pub fn removal_marker(conn: &Connection, id: &str) -> StoreResult<Option<Removed
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemovedKind {
     SourceVersion,
+    SourceExtraction,
     Quote,
     ClaimRevision,
 }
@@ -72,6 +74,7 @@ impl RemovedKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::SourceVersion => "source_version",
+            Self::SourceExtraction => "source_extraction",
             Self::Quote => "quote",
             Self::ClaimRevision => "claim_revision",
         }
@@ -114,9 +117,20 @@ pub struct DanglingReference {
     pub id: String,
 }
 
-const REFERENCES: [(&str, &str, &str); 3] = [
-    ("quote", "source_version_id", "source_version"),
+const REFERENCES: [(&str, &str, &str); 6] = [
+    ("quote", "source_extraction_id", "source_extraction"),
     ("claim_quote", "quote_id", "quote"),
+    ("quote_check", "quote_id", "quote"),
+    (
+        "quote_check",
+        "observed_source_version_id",
+        "source_version",
+    ),
+    (
+        "quote_check",
+        "observed_source_extraction_id",
+        "source_extraction",
+    ),
     ("claim_revision", "parent_revision_id", "claim_revision"),
 ];
 
@@ -145,8 +159,8 @@ pub fn dangling_references(conn: &Connection) -> StoreResult<Vec<DanglingReferen
 
 #[derive(Debug, Clone, Copy)]
 pub enum RemovalTarget {
-    /// An archived source version with its quotes and, once no other version holds them, its
-    /// archived bytes.
+    /// A source version with its extractions, quotes and quote checks and, once no other full
+    /// copy holds them, the files of its full copy.
     SourceVersion(SourceVersionId),
     /// An earlier revision of a claim. The current revision cannot be removed.
     ClaimRevision(Uuid),
@@ -224,7 +238,7 @@ fn scrub_proposals_for_source(
 }
 
 /// Removes content permanently. The database changes happen in one transaction, in the order the
-/// schema demands: removal records, then the hashes of the archived bytes, then the rows. Only
+/// schema demands: removal records, then the hashes of the full-copy files, then the rows. Only
 /// afterwards are the files of this device deleted through `blobs`, so a failed database change
 /// never costs a file; a file that cannot be deleted is listed in the outcome and retried by
 /// [`apply_pending_removals`].
@@ -264,33 +278,51 @@ fn remove_source_version(
             id: id_text,
         });
     }
-    let version = crate::source_repo::source_version(tx, id)?;
+    crate::source_repo::source_version(tx, id)?;
     let mut removed = vec![insert_marker(
         tx,
         request,
         &id_text,
         RemovedKind::SourceVersion,
     )?];
-
-    let mut stmt = tx.prepare("SELECT id FROM quote WHERE source_version_id = ?1 ORDER BY id")?;
-    let quotes = stmt
-        .query_map([&id_text], |row| row.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    drop(stmt);
+    let ids = |sql: &str| -> StoreResult<Vec<String>> {
+        let mut stmt = tx.prepare(sql)?;
+        let rows = stmt.query_map([&id_text], |row| row.get::<_, String>(0))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    };
+    let extractions =
+        ids("SELECT id FROM source_extraction WHERE source_version_id = ?1 ORDER BY id")?;
+    let quotes = ids(
+        "SELECT q.id FROM quote q JOIN source_extraction e ON e.id = q.source_extraction_id
+         WHERE e.source_version_id = ?1 ORDER BY q.id",
+    )?;
+    for extraction in &extractions {
+        removed.push(insert_marker(
+            tx,
+            request,
+            extraction,
+            RemovedKind::SourceExtraction,
+        )?);
+    }
     for quote in &quotes {
         removed.push(insert_marker(tx, request, quote, RemovedKind::Quote)?);
     }
     scrub_proposals_for_source(tx, &id_text, &id_text)?;
 
-    let mut hashes = vec![version.archive_hash, version.original_blob];
-    hashes.extend(version.text_blob);
-    hashes.sort();
-    hashes.dedup();
+    let hashes = ids(
+        "SELECT original_blob FROM full_copy WHERE source_version_id = ?1
+         UNION SELECT text_blob FROM full_copy_extraction WHERE source_version_id = ?1
+         ORDER BY 1",
+    )?
+    .iter()
+    .map(|hash| crate::source_repo::blob_id(hash))
+    .collect::<StoreResult<Vec<_>>>()?;
     for hash in &hashes {
         let held_elsewhere = exists(
             tx,
-            "SELECT 1 FROM source_version WHERE id <> ?1
-               AND (archive_hash = ?2 OR original_blob = ?2 OR text_blob = ?2)",
+            "SELECT 1 FROM full_copy WHERE source_version_id <> ?1 AND original_blob = ?2
+             UNION ALL
+             SELECT 1 FROM full_copy_extraction WHERE source_version_id <> ?1 AND text_blob = ?2",
             &[&id_text, &hash.as_str()],
         )?;
         if !held_elsewhere {
@@ -300,7 +332,16 @@ fn remove_source_version(
             )?;
         }
     }
-    tx.execute("DELETE FROM quote WHERE source_version_id = ?1", [&id_text])?;
+    for quote in &quotes {
+        tx.execute("DELETE FROM quote_check WHERE quote_id = ?1", [quote])?;
+        tx.execute("DELETE FROM quote WHERE id = ?1", [quote])?;
+    }
+    for table in ["full_copy_extraction", "full_copy", "source_extraction"] {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE source_version_id = ?1"),
+            [&id_text],
+        )?;
+    }
     tx.execute("DELETE FROM source_version WHERE id = ?1", [&id_text])?;
     Ok((removed, hashes))
 }

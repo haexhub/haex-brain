@@ -1,6 +1,7 @@
-//! The source tables as SQL: source versions share blob rows, history is append-only, the
-//! license columns round-trip a known or unknown status, and a version can only leave through
-//! permanent removal with its hashes recorded first (T030, T047, FR-007, FR-061).
+//! The source tables as SQL: a source version is a fingerprint that holds no content, its
+//! extractions are append-only identities of their own, history is append-only, the license
+//! columns round-trip a known or unknown status, and a version leaves only through permanent
+//! removal (T030, T047, T063c, FR-006, FR-007, FR-061). Full copies: `full_copy_schema_tests`.
 
 mod common;
 
@@ -11,11 +12,11 @@ const HASH_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 const HASH_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const HASH_T: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 
-fn add_source(conn: &Connection, id: &str, locator: &str) {
+fn add_source(conn: &Connection, id: &str, locator: &str, ty: &str) {
     conn.execute(
         "INSERT INTO source (id, origin_id, locator, kind, type, publisher_id, license_status, license_text_ref)
-         VALUES (?1, ?1, ?2, 'primary', 'text_file', NULL, 'unknown', NULL)",
-        [id, locator],
+         VALUES (?1, ?1, ?2, 'primary', ?3, NULL, 'unknown', NULL)",
+        [id, locator, ty],
     )
     .unwrap();
 }
@@ -28,43 +29,110 @@ fn add_blob(conn: &Connection, hash: &str) {
     .unwrap();
 }
 
-fn add_version(conn: &Connection, id: &str, source: &str, hash: &str, text: Option<&str>) {
-    add_blob(conn, hash);
-    if let Some(text) = text {
-        add_blob(conn, text);
-    }
+const ADD_VERSION: &str = "INSERT INTO source_version (id, source_id, archive_hash, byte_size,
+        content_type, retrieved_at, retrieved_from, acquired_on_device, revision, page_count)
+     VALUES (?1, ?2, ?3, ?4, ?5, '2026-01-01T00:00:00Z', 'file:notes.txt', 'dev', ?6, NULL)";
+
+fn add_version(conn: &Connection, id: &str, source: &str, hash: &str) {
     conn.execute(
-        "INSERT INTO source_version (id, source_id, archive_hash, retrieved_at, retrieved_from,
-                                     acquired_on_device, revision, original_blob, text_blob, extractor_version)
-         VALUES (?1, ?2, ?3, '2026-01-01T00:00:00Z', 'file:notes.txt', 'dev', NULL, ?3, ?4, NULL)",
-        rusqlite::params![id, source, hash, text],
+        ADD_VERSION,
+        rusqlite::params![
+            id,
+            source,
+            hash,
+            10,
+            "text/plain; charset=utf-8",
+            None::<String>
+        ],
     )
     .unwrap();
 }
 
+const ADD_EXTRACTION: &str = "INSERT INTO source_extraction (id, source_version_id, path,
+        text_hash, extractor_version, normalizer_version)
+     VALUES (?1, ?2, ?3, ?4, ?5, 'quote-normalize/1')";
+
 fn seeded() -> Connection {
     let conn = db();
-    add_source(&conn, "s1", "file:notes.txt");
-    add_source(&conn, "s2", "file:copy.txt");
+    add_source(&conn, "s1", "file:notes.txt", "text_file");
+    add_source(&conn, "s2", "file:copy.txt", "text_file");
+    add_source(&conn, "r1", "https://example.org/repo.git", "repository");
     conn
 }
 
-// ---- identical bytes, distinct versions, one blob ----
+fn remove(conn: &Connection, version: &str) {
+    conn.execute(
+        "INSERT INTO removed_content (id, kind, removed_at, reason)
+         VALUES (?1, 'source_version', '2026-02-01T00:00:00Z', 'license')",
+        [version],
+    )
+    .unwrap();
+}
+
+// ---- a version is a fingerprint ----
 
 #[test]
-fn identical_bytes_from_two_sources_are_two_versions_sharing_one_blob_row() {
-    let conn = seeded();
-    add_version(&conn, "v1", "s1", HASH_A, None);
-    add_version(&conn, "v2", "s2", HASH_A, None);
-    assert_eq!(rows(&conn, "source_version"), 2);
-    assert_eq!(rows(&conn, "blob"), 1);
+fn a_source_version_row_holds_no_content() {
+    let conn = db();
+    let columns: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('source_version') ORDER BY cid")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        columns,
+        [
+            "id",
+            "source_id",
+            "archive_hash",
+            "byte_size",
+            "content_type",
+            "retrieved_at",
+            "retrieved_from",
+            "acquired_on_device",
+            "revision",
+            "page_count"
+        ]
+    );
+    let seeded = seeded();
+    add_version(&seeded, "v1", "s1", HASH_A);
+    assert_eq!(rows(&seeded, "blob"), 0, "a fingerprint names no file");
 }
 
 #[test]
-fn a_source_has_one_version_per_archived_hash_and_keeps_the_earlier_ones() {
+fn the_content_type_is_stored_as_fetched() {
     let conn = seeded();
-    add_version(&conn, "v1", "s1", HASH_A, None);
-    add_version(&conn, "v2", "s1", HASH_B, None);
+    add_version(&conn, "v1", "s1", HASH_A);
+    let stored: String = conn
+        .query_row(
+            "SELECT content_type FROM source_version WHERE id = 'v1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored, "text/plain; charset=utf-8");
+    let blank = conn.execute(
+        ADD_VERSION,
+        rusqlite::params!["v2", "s1", HASH_B, 1, " ", None::<String>],
+    );
+    assert!(blank.is_err(), "a content type is absent or named");
+}
+
+#[test]
+fn identical_bytes_from_two_sources_are_two_versions() {
+    let conn = seeded();
+    add_version(&conn, "v1", "s1", HASH_A);
+    add_version(&conn, "v2", "s2", HASH_A);
+    assert_eq!(rows(&conn, "source_version"), 2);
+}
+
+#[test]
+fn a_source_has_one_version_per_archive_hash_and_keeps_the_earlier_ones() {
+    let conn = seeded();
+    add_version(&conn, "v1", "s1", HASH_A);
+    add_version(&conn, "v2", "s1", HASH_B);
     assert_eq!(
         count(
             &conn,
@@ -74,36 +142,55 @@ fn a_source_has_one_version_per_archived_hash_and_keeps_the_earlier_ones() {
         2
     );
     let duplicate = conn.execute(
-        "INSERT INTO source_version (id, source_id, archive_hash, retrieved_at, retrieved_from,
-                                     acquired_on_device, original_blob)
-         VALUES ('v3', 's1', ?1, '2026-01-02T00:00:00Z', 'x', 'dev', ?1)",
-        [HASH_A],
+        ADD_VERSION,
+        rusqlite::params!["v3", "s1", HASH_A, 1, None::<String>, None::<String>],
     );
     assert!(duplicate.is_err());
 }
 
 #[test]
-fn a_version_needs_its_source_and_its_blobs() {
+fn a_version_needs_its_source_a_size_and_for_a_repository_its_revision() {
     let conn = seeded();
-    let insert =
-        "INSERT INTO source_version (id, source_id, archive_hash, retrieved_at, retrieved_from,
-                                              acquired_on_device, original_blob)
-                  VALUES ('v1', ?1, ?2, '2026-01-01T00:00:00Z', 'x', 'dev', ?2)";
-    assert!(conn.execute(insert, ["missing", HASH_A]).is_err());
-    assert!(
-        conn.execute(insert, ["s1", HASH_A]).is_err(),
-        "no blob row yet"
-    );
+    let add = |id: &str, source: &str, size: Option<i64>, revision: Option<&str>| {
+        conn.execute(
+            ADD_VERSION,
+            rusqlite::params![id, source, HASH_A, size, None::<String>, revision],
+        )
+    };
+    assert!(add("v1", "missing", Some(1), None).is_err());
+    let error = add("v1", "s1", None, None).unwrap_err().to_string();
+    assert!(error.contains("byte size"), "{error}");
+    let error = add("v1", "r1", None, None).unwrap_err().to_string();
+    assert!(error.contains("revision"), "{error}");
+    add(
+        "v1",
+        "r1",
+        None,
+        Some("0f1e2d3c4b5a69788796a5b4c3d2e1f001122334"),
+    )
+    .unwrap();
+    add("v2", "s1", Some(0), None).unwrap();
 }
 
 #[test]
 fn a_hash_is_64_lowercase_hex_digits() {
-    let conn = db();
+    let conn = seeded();
     for bad in ["short", &HASH_A.to_uppercase()] {
         assert!(conn
             .execute("INSERT INTO blob (sha256, size) VALUES (?1, 1)", [bad])
             .is_err());
+        let version = conn.execute(
+            ADD_VERSION,
+            rusqlite::params!["v", "s1", bad, 1, None::<String>, None::<String>],
+        );
+        assert!(version.is_err(), "{bad}");
     }
+    add_version(&conn, "v1", "s1", HASH_A);
+    let extraction = conn.execute(
+        ADD_EXTRACTION,
+        rusqlite::params!["e1", "v1", None::<String>, "x", "t/1"],
+    );
+    assert!(extraction.is_err());
 }
 
 // ---- append-only ----
@@ -111,22 +198,18 @@ fn a_hash_is_64_lowercase_hex_digits() {
 #[test]
 fn a_source_version_never_changes_and_is_never_deleted_routinely() {
     let conn = seeded();
-    add_version(&conn, "v1", "s1", HASH_A, None);
-    for column in [
-        "archive_hash",
-        "retrieved_at",
-        "retrieved_from",
-        "acquired_on_device",
-        "source_id",
+    add_version(&conn, "v1", "s1", HASH_A);
+    for (column, value) in [
+        ("archive_hash", HASH_B),
+        ("byte_size", "11"),
+        ("content_type", "text/html"),
+        ("retrieved_at", "other"),
+        ("retrieved_from", "other"),
+        ("acquired_on_device", "other"),
+        ("revision", "other"),
+        ("page_count", "2"),
+        ("source_id", "s2"),
     ] {
-        let value = match column {
-            "archive_hash" => HASH_B,
-            "source_id" => "s2",
-            _ => "other",
-        };
-        if column == "archive_hash" {
-            add_blob(&conn, HASH_B);
-        }
         let error = failure(
             &conn,
             &format!("UPDATE source_version SET {column} = ?1 WHERE id = 'v1'"),
@@ -147,59 +230,98 @@ fn a_blob_row_is_never_changed_or_deleted() {
 }
 
 #[test]
-fn a_removed_version_can_only_leave_after_its_hashes_are_recorded() {
+fn a_version_without_a_full_copy_leaves_after_its_removal_record_alone() {
     let conn = seeded();
-    add_version(&conn, "v1", "s1", HASH_A, Some(HASH_T));
+    add_version(&conn, "v1", "s1", HASH_A);
     let delete = "DELETE FROM source_version WHERE id = 'v1'";
-    let error = failure(&conn, delete, &[]);
-    assert!(
-        error.contains("source_version"),
-        "no removal record: {error}"
-    );
-
-    conn.execute(
-        "INSERT INTO removed_content (id, kind, removed_at, reason) VALUES ('v1', 'source_version', '2026-02-01T00:00:00Z', 'license')",
-        [],
-    )
-    .unwrap();
-    conn.execute(
-        "INSERT INTO removed_content_blob (removed_content_id, sha256) VALUES ('v1', ?1)",
-        [HASH_A],
-    )
-    .unwrap();
-    let error = failure(&conn, delete, &[]);
-    assert!(
-        error.contains("hashes"),
-        "the text blob is not recorded yet: {error}"
-    );
-
-    conn.execute(
-        "INSERT INTO removed_content_blob (removed_content_id, sha256) VALUES ('v1', ?1)",
-        [HASH_T],
-    )
-    .unwrap();
+    assert!(failure(&conn, delete, &[]).contains("source_version"));
+    remove(&conn, "v1");
     conn.execute(delete, []).unwrap();
-    assert_eq!(rows(&conn, "source_version"), 0);
-    assert_eq!(
-        rows(&conn, "blob"),
-        2,
-        "blob metadata stays, it holds a hash and a size only"
+    assert_eq!(rows(&conn, "removed_content_blob"), 0, "no file, no hash");
+}
+
+// ---- extractions ----
+
+#[test]
+fn re_extractions_of_one_version_are_distinct_extractions() {
+    let conn = seeded();
+    add_version(&conn, "v1", "s1", HASH_A);
+    for (id, extractor) in [("e1", "pdf-extract/0.9"), ("e2", "pdf-extract/0.10")] {
+        conn.execute(
+            ADD_EXTRACTION,
+            rusqlite::params![id, "v1", None::<String>, HASH_T, extractor],
+        )
+        .unwrap();
+    }
+    assert_eq!(rows(&conn, "source_extraction"), 2);
+    let again = conn.execute(
+        ADD_EXTRACTION,
+        rusqlite::params!["e1", "v1", None::<String>, HASH_T, "x/1"],
     );
+    assert!(again.is_err(), "an extraction identity is never reused");
 }
 
 #[test]
-fn a_hash_another_version_still_holds_needs_no_record() {
+fn only_a_repository_extraction_names_a_file() {
     let conn = seeded();
-    add_version(&conn, "v1", "s1", HASH_A, None);
-    add_version(&conn, "v2", "s2", HASH_A, None);
+    add_version(&conn, "v1", "s1", HASH_A);
     conn.execute(
-        "INSERT INTO removed_content (id, kind, removed_at, reason) VALUES ('v1', 'source_version', '2026-02-01T00:00:00Z', 'license')",
-        [],
+        ADD_VERSION,
+        rusqlite::params!["r", "r1", HASH_B, None::<i64>, None::<String>, "0f1e"],
     )
     .unwrap();
-    conn.execute("DELETE FROM source_version WHERE id = 'v1'", [])
+    let add = |id: &str, version: &str, path: Option<&str>| {
+        conn.execute(
+            ADD_EXTRACTION,
+            rusqlite::params![id, version, path, HASH_T, "t/1"],
+        )
+    };
+    assert!(add("e1", "v1", Some("src/lib.rs")).is_err());
+    assert!(add("e2", "r", None).is_err());
+    assert!(add("e3", "r", Some("")).is_err());
+    add("e4", "v1", None).unwrap();
+    add("e5", "r", Some("src/lib.rs")).unwrap();
+    add("e6", "r", Some("src/main.rs")).unwrap();
+}
+
+#[test]
+fn an_extraction_never_changes_and_leaves_only_with_its_removed_version() {
+    let conn = seeded();
+    add_version(&conn, "v1", "s1", HASH_A);
+    conn.execute(
+        ADD_EXTRACTION,
+        rusqlite::params!["e1", "v1", None::<String>, HASH_T, "t/1"],
+    )
+    .unwrap();
+    for (column, value) in [
+        ("id", "e9"),
+        ("source_version_id", "v2"),
+        ("path", "a.rs"),
+        ("text_hash", HASH_B),
+        ("extractor_version", "t/2"),
+        ("normalizer_version", "n/2"),
+    ] {
+        let error = failure(
+            &conn,
+            &format!("UPDATE source_extraction SET {column} = ?1"),
+            &[&value],
+        );
+        assert!(error.contains("append-only"), "{column}: {error}");
+    }
+    let delete = "DELETE FROM source_extraction WHERE id = 'e1'";
+    assert!(failure(&conn, delete, &[]).contains("source_extraction"));
+    remove(&conn, "v1");
+    conn.execute(delete, []).unwrap();
+}
+
+#[test]
+fn the_full_copy_request_changes_but_not_the_identity() {
+    let conn = seeded();
+    conn.execute("UPDATE source SET keep_full_copy = 1 WHERE id = 's1'", [])
         .unwrap();
-    assert_eq!(rows(&conn, "source_version"), 1);
+    assert!(conn
+        .execute("UPDATE source SET keep_full_copy = 2 WHERE id = 's1'", [])
+        .is_err());
 }
 
 #[test]
