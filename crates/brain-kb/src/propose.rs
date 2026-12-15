@@ -3,7 +3,8 @@
 //!
 //! Each cited source is fetched again, with permission asked first, so every quote is verified
 //! against the full extracted text in memory (FR-037); that text is used for the evidence excerpt
-//! (FR-094) and then dropped. The proposal is attributed to its actor (FR-091). A proposal from
+//! (FR-094) and then dropped. The quotes already taken from a known source are checked against
+//! that same fetch (FR-097). The proposal is attributed to its actor (FR-091). A proposal from
 //! another agent is checked like any other and stays `checked`: only the user and the assistant
 //! integrate (FR-090). The decision, with the extractions and verified quotes it rests on, is
 //! recorded for offline replay (SC-014); upkeep runs after every intake (FR-048).
