@@ -4,8 +4,9 @@
 --
 -- Synchronised: source, source_version, source_extraction, full_copy, full_copy_extraction,
 -- blob, credibility_rating, relies_on, archive_location_report. Device-local:
--- blob_location_no_sync (carries `vault_device_uuid`, a foreign key to `known_devices`). Files
--- of a full copy never synchronise by themselves (FR-093).
+-- blob_location_no_sync (carries `vault_device_uuid`, a foreign key to `known_devices`). Both
+-- tables that name a device delete their rows with it (`ON DELETE CASCADE`). Files of a full
+-- copy never synchronise by themselves (FR-093).
 --
 -- A source version is a record, not a copy (FR-006): no column of this file holds fetched bytes
 -- or extracted text. Only a full copy the user asked for (FR-096) stores files, through
@@ -352,10 +353,12 @@ BEGIN
     SELECT RAISE(ABORT, 'relies_on: append-only');
 END;
 
--- Which full-copy files this device holds. Device-local (ADR-0018): never synchronised.
+-- Which full-copy files this device holds. Device-local (ADR-0018): never synchronised, and
+-- gone with its device.
 CREATE TABLE blob_location_no_sync (
     sha256                  TEXT NOT NULL REFERENCES blob (sha256),
-    vault_device_uuid       TEXT NOT NULL REFERENCES known_devices (vault_device_uuid),
+    vault_device_uuid       TEXT NOT NULL
+        REFERENCES known_devices (vault_device_uuid) ON DELETE CASCADE,
     path_under_brain_folder TEXT NOT NULL
         CHECK (length(path_under_brain_folder) > 0
                AND substr(path_under_brain_folder, 1, 1) <> '/'
@@ -366,10 +369,13 @@ CREATE TABLE blob_location_no_sync (
 
 -- The last check of each device, synchronised. Only a fresh positive report identifies a
 -- current holder (FR-093); freshness is judged in code against the `archive_report_max_age_days`
--- setting. The table is refreshed in place.
+-- setting. The table is refreshed in place. A device's reports go with it (ADR-0001 of
+-- haex-vault, as for every synchronised per-device table): a report of a device that is no
+-- longer known names no holder.
 CREATE TABLE archive_location_report (
     sha256            TEXT NOT NULL REFERENCES blob (sha256),
-    vault_device_uuid TEXT NOT NULL REFERENCES known_devices (vault_device_uuid),
+    vault_device_uuid TEXT NOT NULL
+        REFERENCES known_devices (vault_device_uuid) ON DELETE CASCADE,
     present           INTEGER NOT NULL CHECK (present IN (0, 1)),
     checked_at        TEXT NOT NULL,
     PRIMARY KEY (sha256, vault_device_uuid)

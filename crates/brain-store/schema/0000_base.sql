@@ -3,9 +3,11 @@
 -- Conventions
 --   * Ids are TEXT UUIDs; timestamps are TEXT, ISO-8601 in UTC.
 --   * Tables that hold device-local data end in `_no_sync`. They carry `vault_device_uuid`, a
---     foreign key to `known_devices(vault_device_uuid)`, and never synchronise. The vault owns
---     `known_devices`; the CLI host creates a stub of it (`cli_known_devices.sql`) so that these
---     files are identical in every host.
+--     foreign key to `known_devices(vault_device_uuid)` with `ON DELETE CASCADE` (ADR-0018 of
+--     haex-vault), and never synchronise. A synchronised table whose rows belong to one device
+--     carries the same foreign key (ADR-0001 of haex-vault). The vault owns `known_devices`; the
+--     CLI host creates a stub of it (`cli_known_devices.sql`) so that these files are identical
+--     in every host.
 --   * An append-only trigger names the columns it guards (`WHEN NEW.x IS NOT OLD.x OR ...`) and
 --     never aborts every UPDATE: haex-crdt adds metadata columns to each synchronised table and
 --     writes them in place, from its insert trigger and its apply step.
