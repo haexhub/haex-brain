@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use brain_core::credibility::Level;
 use brain_store::wiki_repo::PageKind;
 use clap::{Args, Parser, Subcommand};
 
@@ -98,6 +99,17 @@ pub enum SourcesCommand {
     KeepFullCopy { source_id: String },
     /// Fetch the quote's source again, check the quote and show its re-check state.
     Verify { quote_id: String },
+    /// Record your credibility rating of a source; it is added to the rating history and
+    /// replaces no earlier rating.
+    Rate {
+        source_id: String,
+        /// unrated, low, medium or high.
+        #[arg(long, value_parser = level)]
+        level: Level,
+        /// Why the source deserves this level.
+        #[arg(long)]
+        reason: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -116,4 +128,9 @@ pub enum HistoryCommand {
 fn page_kind(text: &str) -> Result<PageKind, String> {
     serde_json::from_value(serde_json::Value::String(text.to_owned()))
         .map_err(|_| format!("unknown page kind {text:?}"))
+}
+
+fn level(text: &str) -> Result<Level, String> {
+    serde_json::from_value(serde_json::Value::String(text.to_owned()))
+        .map_err(|_| format!("unknown level {text:?}"))
 }

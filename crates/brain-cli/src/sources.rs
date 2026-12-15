@@ -1,12 +1,15 @@
-//! `brain sources add|keep-full-copy|verify`: fetch a permitted source and record its
-//! fingerprint, keep a full copy on request (FR-096), and re-check a quote by fetching its source
-//! again, printing its re-check state (FR-097, FR-098).
+//! `brain sources add|keep-full-copy|verify|rate`: fetch a permitted source and record its
+//! fingerprint, keep a full copy on request (FR-096), re-check a quote by fetching its source
+//! again, printing its re-check state (FR-097, FR-098), and record the user's rating of a source
+//! (FR-009).
 
 use brain_core::actor::Actor;
+use brain_core::credibility::{Level, RatedBy, Rating};
 use brain_core::ids::{QuoteId, SourceId};
 use brain_kb::full_copy::{
     add_source_keeping_full_copy, keep_full_copy as keep, FullCopyOutcome, FullCopyResult,
 };
+use brain_kb::ratings::rate_source;
 use brain_kb::read::quote_origin;
 use brain_kb::recheck::{recheck_quote, Revalidation};
 use brain_kb::sources::{add_source, FetchedSource, RepositoryFile, SourceRequest};
@@ -120,6 +123,74 @@ pub fn verify(host: &mut Host, quote: &str) -> CliResult<Report> {
             json: json!({ "removed": { "id": marker.id, "kind": marker.kind } }),
             code: 1,
         },
+    })
+}
+
+/// Records the user's rating of a source and prints it with the whole rating history.
+pub fn rate(host: &Host, source: &str, level: Level, reason: &str) -> CliResult<Report> {
+    let id = SourceId::from_uuid(parse_id(source)?);
+    let env = host.ports.env();
+    let rated = rate_source(
+        &host.conn,
+        &env,
+        &Actor::User,
+        id,
+        level,
+        &[reason.to_owned()],
+    )?;
+    let mut text = vec![format!(
+        "source {id} {}",
+        rating_line(&rated.rating, "rated ")
+    )];
+    text.push(format!(
+        "rating history, oldest first ({}):",
+        rated.history.len()
+    ));
+    text.extend(
+        rated
+            .history
+            .iter()
+            .map(|r| format!("  {}", rating_line(r, ""))),
+    );
+    let history: Vec<Value> = rated.history.iter().map(rating_json).collect();
+    Ok(Report::ok(
+        text.join("\n"),
+        json!({
+            "source": id.to_string(),
+            "rating": rating_json(&rated.rating),
+            "history": history,
+        }),
+    ))
+}
+
+fn set_by(rating: &Rating) -> String {
+    match &rating.set_by {
+        RatedBy::User => "the user".into(),
+        RatedBy::Rule(rule) => format!("rule {rule}"),
+    }
+}
+
+fn rating_line(rating: &Rating, verb: &str) -> String {
+    format!(
+        "{verb}{} by {} on {}: {}",
+        rating.level.label(),
+        set_by(rating),
+        time(rating.at),
+        rating.reasons.join("; ")
+    )
+}
+
+fn rating_json(rating: &Rating) -> Value {
+    let (set_by, rule_id) = match &rating.set_by {
+        RatedBy::User => ("user", None),
+        RatedBy::Rule(rule) => ("rule", Some(rule.as_str())),
+    };
+    json!({
+        "level": rating.level.label(),
+        "set_by": set_by,
+        "rule_id": rule_id,
+        "reasons": rating.reasons,
+        "at": time(rating.at),
     })
 }
 
