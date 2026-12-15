@@ -125,20 +125,13 @@ pub trait FetchPort {
     fn list_revisions(&self, locator: &str) -> PortResult<Vec<String>>;
 
     /// The bytes of one file of `repository` at `revision`, an exact commit id (FR-053); the
-    /// metadata names that revision. Nothing else of the tree is read. A host that cannot read
-    /// single files refuses with [`PortError::Failed`], never with other content.
+    /// metadata names that revision. Nothing else of the tree is read.
     fn fetch_file_at_revision(
         &self,
         repository: &str,
         revision: &str,
         path: &RepositoryPath,
-    ) -> PortResult<Fetched> {
-        let _ = (repository, revision, path);
-        Err(PortError::Failed {
-            port: "FetchPort",
-            detail: "this host cannot read a repository file at a revision".into(),
-        })
-    }
+    ) -> PortResult<Fetched>;
 }
 
 /// Whether a source is permitted for this project (FR-028).

@@ -1,43 +1,49 @@
-//! The archiver end to end over port fakes: text file, web page, PDF and repository are
-//! archived; a changed re-fetch yields a new version and keeps the old one; a source that is not
-//! permitted fails before any port call (T029, FR-006, FR-007, FR-028, FR-051 to FR-053).
+//! The source edge end to end over port fakes: text file, web page and repository file are
+//! fetched and fingerprinted, their text returned in memory; nothing is stored without a
+//! full-copy request; a changed re-fetch yields a new version; a source that is not permitted
+//! fails before any port call (T029, T063f, FR-006, FR-007, FR-028, FR-051, FR-053, FR-096,
+//! FR-099, SC-039). PDFs are in `pdf_archive_tests.rs`.
 
 mod common;
 
 use brain_core::error::PortError;
-use brain_core::ids::{BlobId, SourceVersionId};
-use brain_core::ports::{BlobPort, PdfText, PdfTextPort, PortResult, Timestamp};
+use brain_core::ids::{BlobId, RepositoryPath, SourceVersionId};
+use brain_core::ports::{BlobPort, Fetched, PdfText, PdfTextPort, PortResult, Timestamp};
 use brain_sources::archive::{Archived, SourcesError};
-use brain_sources::git::archive_repository;
+use brain_sources::git::archive_repository_file;
+use brain_sources::html::HTML_EXTRACTOR_VERSION;
 use brain_sources::pdf_port::archive_pdf;
-use brain_sources::web::{archive_text_file, archive_web_page};
-use common::{fetched, new_version, source, World, DEVICE};
+use brain_sources::web::{archive_text_file, archive_web_page, PLAIN_TEXT_EXTRACTOR_VERSION};
+use common::{fetched, kept, new_version, source, World, DEVICE};
 
 const PAGE: &str = "https://example.org/wiki/Black_hole";
 const NOTES: &str = "notes/black-hole.txt";
 const REPO: &str = "https://example.org/physics/simulation.git";
 const PAPER: &str = "https://example.org/papers/schwarzschild.pdf";
 const COMMIT: &str = "3f2a9c1e5b7d4a6f8e0c2b4d6f8a0c2e4b6d8f0a";
+const HTML: &[u8] = b"<html><body><h1>Black hole</h1><p>A <b>black hole</b> is a region of spacetime.</p></body></html>";
 
-fn repository_snapshot(bytes: &[u8], revision: Option<&str>) -> brain_core::ports::Fetched {
-    let mut snapshot = fetched(REPO, bytes, None);
-    snapshot.metadata.revision = revision.map(str::to_owned);
-    snapshot
+fn lib_js() -> RepositoryPath {
+    RepositoryPath::parse("src/lib.js").unwrap()
+}
+
+fn file_at(revision: &str, bytes: &[u8]) -> Fetched {
+    let mut file = fetched(REPO, bytes, None);
+    file.metadata.revision = Some(revision.to_owned());
+    file
 }
 
 #[test]
-fn a_web_page_is_archived_as_its_html_bytes_with_retrieval_details() {
+fn a_web_page_yields_its_html_text_and_its_fingerprint_and_stores_nothing() {
     let world = World::new();
     world.permit.allow(PAGE);
-    let html = b"<html><body><p>A black hole is a region of spacetime.</p></body></html>";
     world
         .fetch
-        .respond(PAGE, fetched(PAGE, html, Some("text/html; charset=utf-8")));
-    let version = new_version(archive_web_page(&world.archiver(), &source(PAGE, &[])).unwrap());
-    assert_eq!(
-        world.blobs.get(&version.archive_hash).unwrap(),
-        html.to_vec()
-    );
+        .respond(PAGE, fetched(PAGE, HTML, Some("text/html; charset=utf-8")));
+    let fetch = archive_web_page(&world.archiver(), &source(PAGE, &[])).unwrap();
+    let version = new_version(&fetch);
+    assert_eq!(version.archive_hash, BlobId::of(HTML));
+    assert_eq!(version.byte_size, Some(HTML.len() as u64));
     assert_eq!(version.retrieved_from, PAGE);
     assert_eq!(
         version.content_type.as_deref(),
@@ -48,66 +54,111 @@ fn a_web_page_is_archived_as_its_html_bytes_with_retrieval_details() {
         Timestamp::from_unix_seconds(1_750_000_000)
     );
     assert_eq!(version.acquired_on_device, DEVICE);
-    assert_eq!(version.text, None);
     assert_eq!(version.revision, None);
+    assert_eq!(
+        fetch.extraction.text.original(),
+        "Black hole\n\nA black hole is a region of spacetime."
+    );
+    assert_eq!(
+        fetch.extraction.fingerprint.extractor_version(),
+        HTML_EXTRACTOR_VERSION
+    );
+    assert_eq!(fetch.full_copy, None);
+    assert_eq!(world.blobs.writes(), 0);
 }
 
 #[test]
-fn a_local_text_file_is_archived_and_recorded_as_plain_text() {
+fn a_page_served_as_plain_text_is_read_as_it_is() {
+    let world = World::new();
+    world.permit.allow(PAGE);
+    world
+        .fetch
+        .respond(PAGE, fetched(PAGE, b"a < b and <p>", Some("text/plain")));
+    let fetch = archive_web_page(&world.archiver(), &source(PAGE, &[])).unwrap();
+    assert_eq!(fetch.extraction.text.original(), "a < b and <p>");
+    assert_eq!(
+        fetch.extraction.fingerprint.extractor_version(),
+        PLAIN_TEXT_EXTRACTOR_VERSION
+    );
+}
+
+#[test]
+fn a_local_text_file_is_read_as_decoded_and_recorded_as_plain_text() {
+    let world = World::new();
+    world.permit.allow(NOTES);
+    world.fetch.respond(
+        NOTES,
+        fetched(NOTES, "Ein Schwarzes Loch \u{2026}".as_bytes(), None),
+    );
+    let fetch = archive_text_file(&world.archiver(), &source(NOTES, &[])).unwrap();
+    let version = new_version(&fetch);
+    assert_eq!(version.content_type.as_deref(), Some("text/plain"));
+    assert_eq!(
+        version.archive_hash,
+        BlobId::of("Ein Schwarzes Loch \u{2026}".as_bytes())
+    );
+    assert_eq!(
+        fetch.extraction.text.original(),
+        "Ein Schwarzes Loch \u{2026}"
+    );
+}
+
+#[test]
+fn bytes_that_are_not_utf8_become_replacement_characters() {
     let world = World::new();
     world.permit.allow(NOTES);
     world
         .fetch
-        .respond(NOTES, fetched(NOTES, b"Ein Schwarzes Loch ...", None));
-    let version = new_version(archive_text_file(&world.archiver(), &source(NOTES, &[])).unwrap());
-    assert_eq!(version.content_type.as_deref(), Some("text/plain"));
-    assert_eq!(version.archive_hash, BlobId::of(b"Ein Schwarzes Loch ..."));
-    assert_eq!(version.retrieved_from, NOTES);
+        .respond(NOTES, fetched(NOTES, b"Gr\xf6\xdfe", None));
+    let fetch = archive_text_file(&world.archiver(), &source(NOTES, &[])).unwrap();
+    assert_eq!(fetch.extraction.text.original(), "Gr\u{fffd}\u{fffd}e");
 }
 
 #[test]
-fn a_text_file_keeps_the_content_type_its_fetch_reported() {
+fn a_text_file_keeps_the_content_type_its_fetch_reported_and_html_is_read_as_html() {
     let world = World::new();
     world.permit.allow(NOTES);
     world
         .fetch
         .respond(NOTES, fetched(NOTES, b"# Notes", Some("text/markdown")));
-    let version = new_version(archive_text_file(&world.archiver(), &source(NOTES, &[])).unwrap());
-    assert_eq!(version.content_type.as_deref(), Some("text/markdown"));
+    let fetch = archive_text_file(&world.archiver(), &source(NOTES, &[])).unwrap();
+    assert_eq!(
+        new_version(&fetch).content_type.as_deref(),
+        Some("text/markdown")
+    );
+    assert_eq!(fetch.extraction.text.original(), "# Notes");
+
+    let page = "notes/page.html";
+    world.permit.allow(page);
+    world.fetch.respond(
+        page,
+        fetched(page, b"<p>Eins</p><p>Zwei</p>", Some("text/html")),
+    );
+    let fetch = archive_text_file(&world.archiver(), &source(page, &[])).unwrap();
+    assert_eq!(fetch.extraction.text.original(), "Eins\n\nZwei");
 }
 
 #[test]
-fn a_changed_refetch_yields_a_new_version_and_keeps_the_old_one() {
+fn a_changed_refetch_yields_a_new_version_and_an_equal_one_the_same_version() {
     let world = World::new();
     world.permit.allow(PAGE);
     world.fetch.respond(PAGE, fetched(PAGE, b"<p>v1</p>", None));
-    let first = new_version(archive_web_page(&world.archiver(), &source(PAGE, &[])).unwrap());
+    let first = archive_web_page(&world.archiver(), &source(PAGE, &[])).unwrap();
+
+    let known = [first.version.id()];
+    let again = archive_web_page(&world.archiver(), &source(PAGE, &known)).unwrap();
+    assert_eq!(again.version, Archived::Unchanged(first.version.id()));
+    assert_eq!(again.extraction.text.original(), "v1");
 
     world.clock.advance_seconds(86_400);
     world.fetch.respond(PAGE, fetched(PAGE, b"<p>v2</p>", None));
-    let known = [first.id];
-    let second = new_version(archive_web_page(&world.archiver(), &source(PAGE, &known)).unwrap());
-
-    assert_ne!(second.id, first.id);
+    let second = archive_web_page(&world.archiver(), &source(PAGE, &known)).unwrap();
+    assert_ne!(second.version.id(), first.version.id());
     assert_eq!(
-        second.retrieved_at,
+        new_version(&second).retrieved_at,
         Timestamp::from_unix_seconds(1_750_086_400)
     );
-    assert_eq!(world.blobs.get(&first.archive_hash).unwrap(), b"<p>v1</p>");
-    assert_eq!(world.blobs.get(&second.archive_hash).unwrap(), b"<p>v2</p>");
-}
-
-#[test]
-fn an_identical_refetch_yields_no_new_version() {
-    let world = World::new();
-    world.permit.allow(PAGE);
-    world
-        .fetch
-        .respond(PAGE, fetched(PAGE, b"<p>same</p>", None));
-    let first = archive_web_page(&world.archiver(), &source(PAGE, &[])).unwrap();
-    let known = [first.id()];
-    let again = archive_web_page(&world.archiver(), &source(PAGE, &known)).unwrap();
-    assert_eq!(again, Archived::Unchanged(first.id()));
+    assert_eq!(world.blobs.writes(), 0);
 }
 
 #[test]
@@ -117,12 +168,12 @@ fn a_source_that_is_not_permitted_fails_before_any_port_call() {
     world.fetch.respond(NOTES, fetched(NOTES, b"x", None));
     world
         .fetch
-        .respond(REPO, repository_snapshot(b"tree", Some(COMMIT)));
+        .respond_file(REPO, COMMIT, &lib_js(), file_at(COMMIT, b"x"));
     for result in [
-        archive_web_page(&world.archiver(), &source(PAGE, &[])),
-        archive_text_file(&world.archiver(), &source(NOTES, &[])),
-        archive_repository(&world.archiver(), &source(REPO, &[])),
-        archive_pdf(&world.archiver(), &panicking_pdf(), &source(PAPER, &[])),
+        archive_web_page(&world.archiver(), &kept(PAGE, &[])),
+        archive_text_file(&world.archiver(), &kept(NOTES, &[])),
+        archive_repository_file(&world.archiver(), &kept(REPO, &[]), COMMIT, &lib_js()),
+        archive_pdf(&world.archiver(), &panicking_pdf(), &kept(PAPER, &[])),
     ] {
         assert!(
             matches!(
@@ -133,7 +184,7 @@ fn a_source_that_is_not_permitted_fails_before_any_port_call() {
         );
     }
     assert!(world.fetch.calls().is_empty());
-    assert!(world.blobs.is_empty());
+    assert_eq!(world.blobs.writes(), 0);
 }
 
 #[test]
@@ -147,12 +198,12 @@ fn a_failed_fetch_yields_no_version_and_stores_nothing() {
             detail: "HTTP 503".into(),
         },
     );
-    let error = archive_web_page(&world.archiver(), &source(PAGE, &[])).unwrap_err();
+    let error = archive_web_page(&world.archiver(), &kept(PAGE, &[])).unwrap_err();
     assert!(matches!(
         error,
         SourcesError::Port(PortError::Failed { .. })
     ));
-    assert!(world.blobs.is_empty());
+    assert_eq!(world.blobs.writes(), 0);
 }
 
 #[test]
@@ -174,16 +225,16 @@ fn a_page_must_be_a_web_address_and_a_text_file_must_not_be() {
 }
 
 #[test]
-fn a_repository_directory_is_not_archived_as_a_text_file() {
+fn a_fetch_that_names_a_revision_is_not_read_as_a_text_file() {
     let directory = "projects/simulation";
     let world = World::new();
     world.permit.allow(directory);
-    let mut snapshot = fetched(directory, b"files at the commit", None);
-    snapshot.metadata.revision = Some(COMMIT.to_owned());
-    world.fetch.respond(directory, snapshot);
-    let error = archive_text_file(&world.archiver(), &source(directory, &[])).unwrap_err();
+    let mut answer = fetched(directory, b"files at the commit", None);
+    answer.metadata.revision = Some(COMMIT.to_owned());
+    world.fetch.respond(directory, answer);
+    let error = archive_text_file(&world.archiver(), &kept(directory, &[])).unwrap_err();
     assert!(matches!(error, SourcesError::Invalid(_)), "{error:?}");
-    assert!(world.blobs.is_empty());
+    assert_eq!(world.blobs.writes(), 0);
 }
 
 #[test]
@@ -192,53 +243,147 @@ fn version_ids_follow_the_core_derivation() {
     world.permit.allow(PAGE);
     world.fetch.respond(PAGE, fetched(PAGE, b"<p>id</p>", None));
     let src = source(PAGE, &[]);
-    let version = new_version(archive_web_page(&world.archiver(), &src).unwrap());
+    let fetch = archive_web_page(&world.archiver(), &src).unwrap();
     assert_eq!(
-        version.id,
+        fetch.version.id(),
         SourceVersionId::derive(&src.id, &BlobId::of(b"<p>id</p>"))
     );
 }
 
 #[test]
-fn a_repository_is_archived_with_its_exact_revision_as_the_version() {
+fn a_full_copy_of_a_web_page_stores_the_html_and_its_text_once() {
     let world = World::new();
-    world.permit.allow(REPO);
-    world.fetch.respond(
-        REPO,
-        repository_snapshot(b"files at the commit", Some(COMMIT)),
-    );
-    let version = new_version(archive_repository(&world.archiver(), &source(REPO, &[])).unwrap());
-    assert_eq!(version.revision.as_deref(), Some(COMMIT));
+    world.permit.allow(PAGE);
+    world.fetch.respond(PAGE, fetched(PAGE, HTML, None));
+    let fetch = archive_web_page(&world.archiver(), &kept(PAGE, &[])).unwrap();
+    let copy = fetch.full_copy.expect("the full copy was requested");
+    assert_eq!(world.blobs.get(&copy.original.hash).unwrap(), HTML);
+    let text = copy.text.expect("the page text differs from its HTML");
     assert_eq!(
-        world.blobs.get(&version.archive_hash).unwrap(),
-        b"files at the commit"
+        world.blobs.get(&text.hash).unwrap(),
+        fetch.extraction.text.original().as_bytes()
     );
-    assert_eq!(version.retrieved_from, REPO);
+    assert_eq!(world.blobs.writes(), 2);
+    assert_eq!(world.blobs.len(), 2);
 }
 
 #[test]
-fn a_repository_without_an_exact_revision_is_refused_and_nothing_is_stored() {
+fn a_large_generated_source_writes_no_blob_without_a_full_copy_request() {
+    let paragraph = "Ein langer Absatz über Schwarze Löcher und ihre Masse. ".repeat(40);
+    let text = format!("{paragraph}\n\n").repeat(500);
+    let world = World::new();
+    world.permit.allow(NOTES);
+    world
+        .fetch
+        .respond(NOTES, fetched(NOTES, text.as_bytes(), None));
+    let fetch = archive_text_file(&world.archiver(), &source(NOTES, &[])).unwrap();
+    assert!(text.len() > 1_000_000);
+    assert_eq!(new_version(&fetch).byte_size, Some(text.len() as u64));
+    assert_eq!(fetch.full_copy, None);
+    assert_eq!(world.blobs.writes(), 0);
+    assert!(world.blobs.is_empty());
+}
+
+#[test]
+fn a_repository_file_is_read_at_the_given_commit() {
+    let world = World::new();
+    world.permit.allow(REPO);
+    world.fetch.respond_file(
+        REPO,
+        COMMIT,
+        &lib_js(),
+        file_at(COMMIT, b"export const c = 299792458;\n"),
+    );
+    let fetch =
+        archive_repository_file(&world.archiver(), &kept(REPO, &[]), COMMIT, &lib_js()).unwrap();
+    let version = new_version(&fetch);
+    assert_eq!(version.revision.as_deref(), Some(COMMIT));
+    assert_eq!(
+        version.archive_hash,
+        BlobId::of_repository_commit(REPO, COMMIT).unwrap()
+    );
+    assert_eq!(version.byte_size, None);
+    assert_eq!(fetch.extraction.path, Some(lib_js()));
+    assert_eq!(
+        fetch.extraction.text.original(),
+        "export const c = 299792458;\n"
+    );
+    assert_eq!(
+        fetch.full_copy, None,
+        "a repository version has no full copy"
+    );
+    assert_eq!(
+        world.fetch.file_calls(),
+        vec![(REPO.to_owned(), COMMIT.to_owned(), "src/lib.js".to_owned())]
+    );
+    assert_eq!(world.blobs.writes(), 0);
+}
+
+#[test]
+fn two_files_of_one_commit_are_one_version_with_two_extractions() {
+    let world = World::new();
+    world.permit.allow(REPO);
+    let readme = RepositoryPath::parse("README.md").unwrap();
+    world
+        .fetch
+        .respond_file(REPO, COMMIT, &lib_js(), file_at(COMMIT, b"same\n"));
+    world
+        .fetch
+        .respond_file(REPO, COMMIT, &readme, file_at(COMMIT, b"same\n"));
+    let one =
+        archive_repository_file(&world.archiver(), &source(REPO, &[]), COMMIT, &lib_js()).unwrap();
+    let known = [one.version.id()];
+    let two =
+        archive_repository_file(&world.archiver(), &source(REPO, &known), COMMIT, &readme).unwrap();
+    assert_eq!(two.version, Archived::Unchanged(one.version.id()));
+    assert_ne!(one.extraction.id, two.extraction.id);
+}
+
+#[test]
+fn a_revision_that_is_not_an_exact_commit_is_refused_before_any_port_call() {
     for revision in [
-        None,
-        Some("main"),
-        Some("3f2a9c1"),
-        Some(" "),
-        Some("3F2A9C1E5B7D4A6F8E0C2B4D6F8A0C2E4B6D8F0A"),
+        "main",
+        "3f2a9c1",
+        " ",
+        "",
+        "3F2A9C1E5B7D4A6F8E0C2B4D6F8A0C2E4B6D8F0A",
     ] {
         let world = World::new();
         world.permit.allow(REPO);
-        world
-            .fetch
-            .respond(REPO, repository_snapshot(b"files", revision));
-        let error = archive_repository(&world.archiver(), &source(REPO, &[])).unwrap_err();
+        let error =
+            archive_repository_file(&world.archiver(), &source(REPO, &[]), revision, &lib_js())
+                .unwrap_err();
         assert_eq!(
             error,
             SourcesError::NotExactRevision {
                 locator: REPO.into(),
-                found: revision.map(str::to_owned),
+                found: Some(revision.to_owned()),
             }
         );
-        assert!(world.blobs.is_empty(), "{revision:?}");
+        assert!(world.fetch.calls().is_empty(), "{revision:?}");
+    }
+}
+
+#[test]
+fn a_fetch_that_answers_with_another_revision_is_refused() {
+    let other = "a".repeat(40);
+    for answered in [None, Some(other.as_str())] {
+        let world = World::new();
+        world.permit.allow(REPO);
+        let mut file = fetched(REPO, b"x", None);
+        file.metadata.revision = answered.map(str::to_owned);
+        world.fetch.respond_file(REPO, COMMIT, &lib_js(), file);
+        let error =
+            archive_repository_file(&world.archiver(), &source(REPO, &[]), COMMIT, &lib_js())
+                .unwrap_err();
+        assert_eq!(
+            error,
+            SourcesError::OtherRevision {
+                locator: REPO.into(),
+                asked: COMMIT.into(),
+                found: answered.map(str::to_owned),
+            }
+        );
     }
 }
 
@@ -249,17 +394,10 @@ fn a_sha256_repository_revision_is_exact_too() {
     let sha256 = "a".repeat(64);
     world
         .fetch
-        .respond(REPO, repository_snapshot(b"files", Some(&sha256)));
-    let version = new_version(archive_repository(&world.archiver(), &source(REPO, &[])).unwrap());
-    assert_eq!(version.revision, Some(sha256));
-}
-
-fn pdf_text(text: &str) -> PdfText {
-    PdfText {
-        text: text.to_owned(),
-        extractor_version: "pdf-extract 0.12 (vault)".to_owned(),
-        page_starts: None,
-    }
+        .respond_file(REPO, &sha256, &lib_js(), file_at(&sha256, b"x"));
+    let fetch =
+        archive_repository_file(&world.archiver(), &source(REPO, &[]), &sha256, &lib_js()).unwrap();
+    assert_eq!(new_version(&fetch).revision, Some(sha256));
 }
 
 /// A PDF port that must never be reached.
@@ -273,137 +411,4 @@ impl PdfTextPort for PanickingPdf {
 
 fn panicking_pdf() -> PanickingPdf {
     PanickingPdf
-}
-
-#[test]
-fn a_pdf_keeps_its_original_next_to_the_extracted_text() {
-    let world = World::new();
-    world.permit.allow(PAPER);
-    let original = b"%PDF-1.5 binary original";
-    world
-        .fetch
-        .respond(PAPER, fetched(PAPER, original, Some("application/pdf")));
-    world.pdf.respond(
-        original,
-        pdf_text("Über das Gravitationsfeld eines Massenpunktes"),
-    );
-    let version =
-        new_version(archive_pdf(&world.archiver(), &world.pdf, &source(PAPER, &[])).unwrap());
-    assert_eq!(
-        world.blobs.get(&version.archive_hash).unwrap(),
-        original.to_vec()
-    );
-    let text = version.text.expect("extracted text is kept");
-    assert_eq!(
-        world.blobs.get(&text.hash).unwrap(),
-        "Über das Gravitationsfeld eines Massenpunktes".as_bytes()
-    );
-    assert_eq!(
-        version.extractor_version.as_deref(),
-        Some("pdf-extract 0.12 (vault)")
-    );
-    assert_eq!(version.content_type.as_deref(), Some("application/pdf"));
-}
-
-#[test]
-fn a_pdf_without_usable_text_is_refused_with_the_reason_and_nothing_is_stored() {
-    let world = World::new();
-    world.permit.allow(PAPER);
-    world
-        .fetch
-        .respond(PAPER, fetched(PAPER, b"%PDF scan", None));
-    world
-        .pdf
-        .respond(b"%PDF scan", pdf_text(" \n\u{c}\t -- . "));
-    let error = archive_pdf(&world.archiver(), &world.pdf, &source(PAPER, &[])).unwrap_err();
-    assert_eq!(
-        error,
-        SourcesError::NoUsableText {
-            locator: PAPER.into()
-        }
-    );
-    assert!(error.to_string().contains("no usable text"));
-    assert!(world.blobs.is_empty());
-}
-
-#[test]
-fn a_pdf_the_extractor_cannot_read_is_refused_and_nothing_is_stored() {
-    let world = World::new();
-    world.permit.allow(PAPER);
-    world
-        .fetch
-        .respond(PAPER, fetched(PAPER, b"not a pdf", None));
-    let error = archive_pdf(&world.archiver(), &world.pdf, &source(PAPER, &[])).unwrap_err();
-    assert!(
-        matches!(
-            error,
-            SourcesError::Port(PortError::Failed {
-                port: "PdfTextPort",
-                ..
-            })
-        ),
-        "{error:?}"
-    );
-    assert!(world.blobs.is_empty());
-}
-
-#[test]
-fn an_identical_pdf_refetch_is_no_new_version_and_skips_extraction() {
-    let world = World::new();
-    world.permit.allow(PAPER);
-    world
-        .fetch
-        .respond(PAPER, fetched(PAPER, b"%PDF same", None));
-    world.pdf.respond(b"%PDF same", pdf_text("Some words"));
-    let first = archive_pdf(&world.archiver(), &world.pdf, &source(PAPER, &[])).unwrap();
-    let known = [first.id()];
-    let again = archive_pdf(&world.archiver(), &panicking_pdf(), &source(PAPER, &known)).unwrap();
-    assert_eq!(again, Archived::Unchanged(first.id()));
-}
-
-/// Extracts like the fake but lets time pass, as a slow extractor would.
-struct SlowPdf<'a> {
-    world: &'a World,
-}
-
-impl PdfTextPort for SlowPdf<'_> {
-    fn extract(&self, bytes: &[u8]) -> PortResult<PdfText> {
-        self.world.clock.advance_seconds(120);
-        self.world.pdf.extract(bytes)
-    }
-}
-
-#[test]
-fn the_retrieval_time_is_when_the_bytes_were_fetched_not_when_they_were_stored() {
-    let world = World::new();
-    world.permit.allow(PAPER);
-    world
-        .fetch
-        .respond(PAPER, fetched(PAPER, b"%PDF slow", None));
-    world.pdf.respond(b"%PDF slow", pdf_text("Words"));
-    let version = new_version(
-        archive_pdf(
-            &world.archiver(),
-            &SlowPdf { world: &world },
-            &source(PAPER, &[]),
-        )
-        .unwrap(),
-    );
-    assert_eq!(
-        version.retrieved_at,
-        Timestamp::from_unix_seconds(1_750_000_000)
-    );
-}
-
-#[test]
-fn a_pdf_without_a_reported_content_type_is_recorded_as_a_pdf() {
-    let world = World::new();
-    world.permit.allow(PAPER);
-    world
-        .fetch
-        .respond(PAPER, fetched(PAPER, b"%PDF plain", None));
-    world.pdf.respond(b"%PDF plain", pdf_text("Words"));
-    let version =
-        new_version(archive_pdf(&world.archiver(), &world.pdf, &source(PAPER, &[])).unwrap());
-    assert_eq!(version.content_type.as_deref(), Some("application/pdf"));
 }

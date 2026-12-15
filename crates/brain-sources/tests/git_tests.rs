@@ -1,16 +1,20 @@
 //! The native repository reader over small repositories the tests create themselves with `gix`;
-//! no network, no git binary (FR-053).
+//! no network, no git binary. One file is read at an exact commit; the tree as a whole never is
+//! (FR-053, T063f).
 
 mod common;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use brain_core::error::PortError;
-use brain_core::ports::{FetchPort, Fetched, PortResult};
-use brain_sources::fetch::DEFAULT_MAX_BYTES;
-use brain_sources::git::{archive_repository, revisions, snapshot};
-use common::{new_version, source, World};
+use brain_core::ids::RepositoryPath;
+use brain_core::ports::{FetchPort, Timestamp};
+use brain_core::ports_fakes::FixedClock;
+use brain_sources::archive::{Archived, SourcesError};
+use brain_sources::fetch::{AccessRules, NativeFetch};
+use brain_sources::git::{archive_repository_file, file_at_revision, revisions};
+use common::{kept, new_version, source, World};
 use gix::objs::tree::{Entry, EntryKind};
 use gix::ObjectId;
 
@@ -100,105 +104,132 @@ fn init(dir: &TempDir) -> gix::Repository {
     gix::init(&dir.0).unwrap()
 }
 
-#[test]
-fn the_snapshot_carries_the_exact_commit_id_as_its_revision() {
-    let dir = TempDir::new("revision");
-    let repo = init(&dir);
-    let id = commit(&repo, &[("README.md", b"# Demo\n")], &[], 1_700_000_000);
-    let fetched = snapshot(&dir.0, &dir.locator(), DEFAULT_MAX_BYTES).unwrap();
-    assert_eq!(fetched.metadata.revision, Some(id.to_string()));
-    assert_eq!(id.to_string().len(), 40);
-    assert_eq!(fetched.metadata.retrieved_from, dir.locator());
-    assert!(fetched.metadata.content_type.is_some());
+fn native() -> NativeFetch<FixedClock> {
+    NativeFetch::new(
+        AccessRules::default(),
+        FixedClock::new(Timestamp::from_unix_seconds(1_700_000_000)),
+    )
+    .unwrap()
+}
+
+fn path(text: &str) -> RepositoryPath {
+    RepositoryPath::parse(text).unwrap()
 }
 
 #[test]
-fn the_snapshot_holds_every_file_in_path_order_and_is_deterministic() {
-    let dir = TempDir::new("files");
+fn a_file_is_read_at_the_given_commit_even_after_a_later_one() {
+    let dir = TempDir::new("at-commit");
     let repo = init(&dir);
-    commit(
+    let one = commit(
         &repo,
         &[
-            ("src/lib.rs", b"pub fn f() {}\n"),
+            ("src/lib.rs", b"pub const C: u32 = 1;\n"),
             ("README.md", b"# Demo\n"),
-            ("run.sh", b"#!/bin/sh\n"),
-            ("docs/guide/intro.md", b"Intro\n"),
         ],
         &[],
         1_700_000_000,
     );
-    let first = snapshot(&dir.0, &dir.locator(), DEFAULT_MAX_BYTES).unwrap();
-    let second = snapshot(&dir.0, &dir.locator(), DEFAULT_MAX_BYTES).unwrap();
-    assert_eq!(first, second);
-    let text = String::from_utf8(first.bytes).unwrap();
-    let order: Vec<usize> = ["README.md", "docs/guide/intro.md", "run.sh", "src/lib.rs"]
-        .iter()
-        .map(|path| text.find(path).unwrap_or_else(|| panic!("{path} missing")))
-        .collect();
-    assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{order:?}");
-    assert!(text.contains("pub fn f() {}"));
-    assert!(text.contains("exec 6 10\nrun.sh\n#!/bin/sh\n"));
+    commit(
+        &repo,
+        &[("src/lib.rs", b"pub const C: u32 = 2;\n")],
+        &[one],
+        1_700_000_100,
+    );
+    let fetched = native()
+        .fetch_file_at_revision(&dir.locator(), &one.to_string(), &path("src/lib.rs"))
+        .unwrap();
+    assert_eq!(fetched.bytes, b"pub const C: u32 = 1;\n");
+    assert_eq!(fetched.metadata.revision, Some(one.to_string()));
+    assert_eq!(fetched.metadata.retrieved_from, dir.locator());
 }
 
 #[test]
-fn a_new_commit_gives_a_new_revision_and_other_bytes() {
-    let dir = TempDir::new("two-commits");
+fn a_missing_file_a_directory_or_a_non_exact_revision_is_refused() {
+    let dir = TempDir::new("refusals");
     let repo = init(&dir);
-    let one = commit(&repo, &[("a.txt", b"one\n")], &[], 1_700_000_000);
-    let first = snapshot(&dir.0, &dir.locator(), DEFAULT_MAX_BYTES).unwrap();
-    let two = commit(&repo, &[("a.txt", b"two\n")], &[one], 1_700_000_100);
-    let second = snapshot(&dir.0, &dir.locator(), DEFAULT_MAX_BYTES).unwrap();
-    assert_eq!(second.metadata.revision, Some(two.to_string()));
-    assert_ne!(first.bytes, second.bytes);
+    let id = commit(&repo, &[("docs/guide.md", b"Guide\n")], &[], 1_700_000_000).to_string();
+    let fetch = native();
+    assert!(matches!(
+        fetch.fetch_file_at_revision(&dir.locator(), &id, &path("docs/missing.md")),
+        Err(PortError::NotFound { .. })
+    ));
+    assert!(matches!(
+        fetch.fetch_file_at_revision(&dir.locator(), &id, &path("docs")),
+        Err(PortError::Failed { .. })
+    ));
+    for revision in ["HEAD", "main", &id[..7], &id.to_uppercase()] {
+        assert!(
+            matches!(
+                fetch.fetch_file_at_revision(&dir.locator(), revision, &path("docs/guide.md")),
+                Err(PortError::Failed { .. })
+            ),
+            "{revision}"
+        );
+    }
+    let unknown = "0".repeat(40);
+    assert!(fetch
+        .fetch_file_at_revision(&dir.locator(), &unknown, &path("docs/guide.md"))
+        .is_err());
+}
+
+#[test]
+fn a_file_above_the_size_limit_is_refused() {
+    let dir = TempDir::new("limit");
+    let repo = init(&dir);
+    let id = commit(&repo, &[("big.txt", b"0123456789")], &[], 1_700_000_000).to_string();
+    assert!(matches!(
+        file_at_revision(&dir.0, &dir.locator(), &id, &path("big.txt"), 9),
+        Err(PortError::Failed { .. })
+    ));
     assert_eq!(
-        revisions(&dir.0).unwrap(),
-        vec![two.to_string(), one.to_string()]
+        file_at_revision(&dir.0, &dir.locator(), &id, &path("big.txt"), 10)
+            .unwrap()
+            .bytes,
+        b"0123456789"
     );
 }
 
 #[test]
-fn a_commit_with_the_same_files_is_still_its_own_revision() {
-    let dir = TempDir::new("same-tree");
-    let repo = init(&dir);
-    let one = commit(&repo, &[("a.txt", b"same\n")], &[], 1_700_000_000);
-    let first = snapshot(&dir.0, &dir.locator(), DEFAULT_MAX_BYTES).unwrap();
-    commit(&repo, &[("a.txt", b"same\n")], &[one], 1_700_000_100);
-    let second = snapshot(&dir.0, &dir.locator(), DEFAULT_MAX_BYTES).unwrap();
-    assert_ne!(first.bytes, second.bytes);
-}
-
-#[test]
-fn a_repository_without_a_commit_or_a_plain_directory_fails_clearly() {
-    let empty = TempDir::new("empty");
-    init(&empty);
+fn a_remote_repository_or_a_plain_directory_is_not_read() {
+    let fetch = native();
     assert!(matches!(
-        snapshot(&empty.0, &empty.locator(), DEFAULT_MAX_BYTES),
+        fetch.fetch_file_at_revision(
+            "https://example.org/repo.git",
+            &"a".repeat(40),
+            &path("README.md")
+        ),
         Err(PortError::Failed { .. })
     ));
     let plain = TempDir::new("plain");
     std::fs::write(plain.0.join("file.txt"), b"x").unwrap();
     assert!(matches!(
-        snapshot(&plain.0, &plain.locator(), DEFAULT_MAX_BYTES),
+        fetch.fetch_file_at_revision(&plain.locator(), &"a".repeat(40), &path("file.txt")),
         Err(PortError::Failed { .. })
     ));
     assert!(matches!(revisions(&plain.0), Err(PortError::Failed { .. })));
-}
-
-/// A fetch port that reads local repositories natively and records nothing else.
-struct LocalRepositories;
-
-impl FetchPort for LocalRepositories {
-    fn fetch(&self, locator: &str) -> PortResult<Fetched> {
-        snapshot(Path::new(locator), locator, DEFAULT_MAX_BYTES)
-    }
-
-    fn list_revisions(&self, locator: &str) -> PortResult<Vec<String>> {
-        revisions(Path::new(locator))
-    }
+    assert!(
+        matches!(fetch.fetch(&plain.locator()), Err(PortError::Failed { .. })),
+        "a directory is no file to fetch"
+    );
 }
 
 #[test]
-fn archiving_a_repository_twice_across_a_commit_keeps_both_revisions() {
+fn revisions_list_every_commit_from_head() {
+    let dir = TempDir::new("revisions");
+    let repo = init(&dir);
+    let one = commit(&repo, &[("a.txt", b"one\n")], &[], 1_700_000_000);
+    let two = commit(&repo, &[("a.txt", b"two\n")], &[one], 1_700_000_100);
+    assert_eq!(
+        revisions(&dir.0).unwrap(),
+        vec![two.to_string(), one.to_string()]
+    );
+    let empty = TempDir::new("empty");
+    init(&empty);
+    assert!(matches!(revisions(&empty.0), Err(PortError::Failed { .. })));
+}
+
+#[test]
+fn archiving_a_file_across_two_commits_keeps_both_versions_and_copies_nothing() {
     let dir = TempDir::new("archive");
     let repo = init(&dir);
     let one = commit(
@@ -207,23 +238,42 @@ fn archiving_a_repository_twice_across_a_commit_keeps_both_revisions() {
         &[],
         1_700_000_000,
     );
-    let world = World::new();
-    let locator = dir.locator();
-    world.permit.allow(&locator);
-    let mut archiver = world.archiver();
-    archiver.fetch = &LocalRepositories;
-
-    let first = new_version(archive_repository(&archiver, &source(&locator, &[])).unwrap());
     let two = commit(
         &repo,
         &[("lib.js", b"export const c = 3e8;\n")],
         &[one],
         1_700_000_100,
     );
-    let known = [first.id];
-    let second = new_version(archive_repository(&archiver, &source(&locator, &known)).unwrap());
+    let world = World::new();
+    let locator = dir.locator();
+    world.permit.allow(&locator);
+    let fetch = native();
+    let mut archiver = world.archiver();
+    archiver.fetch = &fetch;
 
-    assert_eq!(first.revision, Some(one.to_string()));
-    assert_eq!(second.revision, Some(two.to_string()));
-    assert_ne!(first.id, second.id);
+    let lib = path("lib.js");
+    let first =
+        archive_repository_file(&archiver, &kept(&locator, &[]), &one.to_string(), &lib).unwrap();
+    let known = [first.version.id()];
+    let second =
+        archive_repository_file(&archiver, &kept(&locator, &known), &two.to_string(), &lib)
+            .unwrap();
+    let again =
+        archive_repository_file(&archiver, &source(&locator, &known), &one.to_string(), &lib)
+            .unwrap();
+
+    assert_eq!(new_version(&first).revision, Some(one.to_string()));
+    assert_eq!(new_version(&second).revision, Some(two.to_string()));
+    assert_ne!(first.version.id(), second.version.id());
+    assert_eq!(again.version, Archived::Unchanged(first.version.id()));
+    assert_eq!(
+        first.extraction.text.original(),
+        "export const c = 299792458;\n"
+    );
+    assert_eq!(second.extraction.text.original(), "export const c = 3e8;\n");
+    assert_eq!(world.blobs.writes(), 0);
+    assert!(matches!(
+        archive_repository_file(&archiver, &source(&locator, &[]), "HEAD", &lib),
+        Err(SourcesError::NotExactRevision { .. })
+    ));
 }

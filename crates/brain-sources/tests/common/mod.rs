@@ -5,7 +5,7 @@
 use brain_core::ids::{SourceId, SourceVersionId};
 use brain_core::ports::{FetchMetadata, Fetched, Timestamp};
 use brain_core::ports_fakes::{FakePdfText, FakePermit, FixedClock, MemoryBlobs, ScriptedFetch};
-use brain_sources::archive::{Archived, ArchivedVersion, Archiver, SourceRef};
+use brain_sources::archive::{Archived, ArchivedVersion, Archiver, SourceFetch, SourceRef};
 
 pub const DEVICE: &str = "laptop";
 
@@ -55,12 +55,21 @@ pub fn source<'a>(locator: &'a str, known: &'a [SourceVersionId]) -> SourceRef<'
         id: SourceId::from_uuid(uuid::Uuid::from_bytes([3; 16])),
         locator,
         known_versions: known,
+        keep_full_copy: false,
     }
 }
 
-pub fn new_version(archived: Archived) -> ArchivedVersion {
-    match archived {
-        Archived::New(version) => *version,
+/// The same source with its full copy requested.
+pub fn kept<'a>(locator: &'a str, known: &'a [SourceVersionId]) -> SourceRef<'a> {
+    SourceRef {
+        keep_full_copy: true,
+        ..source(locator, known)
+    }
+}
+
+pub fn new_version(fetch: &SourceFetch) -> ArchivedVersion {
+    match &fetch.version {
+        Archived::New(version) => (**version).clone(),
         Archived::Unchanged(id) => panic!("expected a new version, got unchanged {id}"),
     }
 }

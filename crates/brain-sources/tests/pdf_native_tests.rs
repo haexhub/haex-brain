@@ -116,7 +116,7 @@ fn a_pdf_that_makes_the_extractor_panic_fails_as_an_extraction() {
 }
 
 #[test]
-fn a_generated_pdf_is_archived_with_its_original_and_text() {
+fn a_generated_pdf_is_fingerprinted_and_yields_its_text() {
     const PAPER: &str = "https://example.org/paper.pdf";
     let world = World::new();
     world.permit.allow(PAPER);
@@ -124,14 +124,15 @@ fn a_generated_pdf_is_archived_with_its_original_and_text() {
     world
         .fetch
         .respond(PAPER, fetched(PAPER, &original, Some("application/pdf")));
-    let version =
-        new_version(archive_pdf(&world.archiver(), &NativePdfText, &source(PAPER, &[])).unwrap());
+    let fetch = archive_pdf(&world.archiver(), &NativePdfText, &source(PAPER, &[])).unwrap();
+    let version = new_version(&fetch);
     assert_eq!(version.archive_hash, brain_core::ids::BlobId::of(&original));
-    assert!(version.text.is_some());
+    assert!(fetch.extraction.text.original().contains("Event horizon"));
     assert_eq!(
-        version.extractor_version.as_deref(),
-        Some(NATIVE_EXTRACTOR_VERSION)
+        fetch.extraction.fingerprint.extractor_version(),
+        NATIVE_EXTRACTOR_VERSION
     );
+    assert!(world.blobs.is_empty());
 }
 
 #[test]

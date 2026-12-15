@@ -1,5 +1,5 @@
 //! The native `FetchPort` of the command-line tool (FR-074): web pages over `reqwest`, local
-//! files from disk, local repositories through [`crate::git`]. In the vault the port is the
+//! files from disk, one file of a local repository at an exact commit through [`crate::git`]. In the vault the port is the
 //! vault's own networking; permission (FR-028) is checked by the archiver before this port is
 //! called, in both hosts.
 //!
@@ -18,6 +18,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use brain_core::error::PortError;
+use brain_core::ids::RepositoryPath;
 use brain_core::ports::{ClockPort, FetchMetadata, FetchPort, Fetched, PortResult, Timestamp};
 use reqwest::blocking::{Client, Response};
 use reqwest::header::{HeaderName, CONTENT_TYPE, LOCATION};
@@ -210,7 +211,9 @@ impl<C: ClockPort> NativeFetch<C> {
     fn fetch_local(&self, locator: &str) -> PortResult<Fetched> {
         let path = local_path(locator)?;
         if path.is_dir() {
-            return git::snapshot(&path, locator, self.max_bytes);
+            return Err(failed(format!(
+                "{locator} is a directory; a repository is read one file at a time, at its commit"
+            )));
         }
         let metadata = path.metadata().map_err(|error| match error.kind() {
             std::io::ErrorKind::NotFound => PortError::NotFound {
@@ -291,5 +294,26 @@ impl<C: ClockPort> FetchPort for NativeFetch<C> {
             )));
         }
         git::revisions(&local_path(locator)?)
+    }
+
+    /// One file of a local repository; remote repositories are not read by this tool.
+    fn fetch_file_at_revision(
+        &self,
+        repository: &str,
+        revision: &str,
+        path: &RepositoryPath,
+    ) -> PortResult<Fetched> {
+        if is_web_address(repository) {
+            return Err(failed(format!(
+                "{repository}: only local repositories are read; clone it first"
+            )));
+        }
+        git::file_at_revision(
+            &local_path(repository)?,
+            repository,
+            revision,
+            path,
+            self.max_bytes,
+        )
     }
 }

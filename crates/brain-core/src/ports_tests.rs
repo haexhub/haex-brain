@@ -1,6 +1,5 @@
-use super::{FetchMetadata, FetchPort, Fetched, PdfText, PortResult, Timestamp};
+use super::{PdfText, Timestamp};
 use crate::error::PortError;
-use crate::ids::RepositoryPath;
 
 #[test]
 fn timestamp_day_difference_handles_extreme_values_without_overflow() {
@@ -62,40 +61,4 @@ fn page_boundaries_must_start_at_zero_rise_and_lie_on_the_text() {
             "{bad:?}"
         );
     }
-}
-
-struct PlainFetch;
-
-impl FetchPort for PlainFetch {
-    fn fetch(&self, locator: &str) -> PortResult<Fetched> {
-        Ok(Fetched {
-            bytes: Vec::new(),
-            metadata: FetchMetadata {
-                retrieved_from: locator.into(),
-                content_type: None,
-                revision: None,
-            },
-        })
-    }
-
-    fn list_revisions(&self, _locator: &str) -> PortResult<Vec<String>> {
-        Ok(Vec::new())
-    }
-}
-
-#[test]
-fn a_host_without_file_reads_refuses_them_with_a_typed_error() {
-    let path = RepositoryPath::parse("README.md").unwrap();
-    let result = PlainFetch.fetch_file_at_revision(
-        "https://example.org/repo",
-        "0123456789abcdef0123456789abcdef01234567",
-        &path,
-    );
-    assert!(matches!(
-        result,
-        Err(PortError::Failed {
-            port: "FetchPort",
-            ..
-        })
-    ));
 }
