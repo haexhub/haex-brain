@@ -8,9 +8,30 @@ use std::ops::Range;
 use unicode_normalization::char::canonical_combining_class;
 use unicode_normalization::UnicodeNormalization;
 
+use crate::error::ValidationError;
+use crate::ids::{BlobId, ExtractionFingerprint};
+
 #[cfg(test)]
 #[path = "normalize_tests.rs"]
 mod normalize_tests;
+
+/// Changes whenever the normal form changes, so that an extraction fingerprint says under which
+/// rules its text hash and its quotes' offsets were made.
+pub const NORMALIZER_VERSION: &str = "quote-normalize/1";
+
+/// The fingerprint of an extracted text (FR-006): the sha256 of its normal form (the text that
+/// quote spans and excerpt offsets refer to), the extractor's version and [`NORMALIZER_VERSION`].
+pub fn extraction_fingerprint(
+    extracted: &str,
+    extractor_version: &str,
+) -> Result<ExtractionFingerprint, ValidationError> {
+    let normalized = normalize(extracted, HyphenMode::Keep);
+    ExtractionFingerprint::new(
+        BlobId::of(normalized.as_str().as_bytes()),
+        extractor_version,
+        NORMALIZER_VERSION,
+    )
+}
 
 /// How a hyphen at the end of a line followed by a lowercase letter is read. A line-end hyphen
 /// before a capital letter is always a compound hyphen and stays.

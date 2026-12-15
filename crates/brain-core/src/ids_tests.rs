@@ -225,3 +225,163 @@ fn claim_and_page_ids_are_random_and_distinct() {
     assert_ne!(PageId::new_random(), PageId::new_random());
     assert_ne!(DisagreementId::new_random(), DisagreementId::new_random());
 }
+
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn fingerprint(text: &[u8], extractor: &str) -> ExtractionFingerprint {
+    ExtractionFingerprint::new(BlobId::of(text), extractor, "quote-normalize/1").unwrap()
+}
+
+fn path(value: &str) -> RepositoryPath {
+    RepositoryPath::parse(value).unwrap()
+}
+
+#[test]
+fn a_repository_version_hash_derives_from_its_locator_and_exact_commit() {
+    let a = BlobId::of_repository_commit("https://Example.org/repo.git/", COMMIT).unwrap();
+    let b = BlobId::of_repository_commit("https://example.org/repo.git", COMMIT).unwrap();
+    assert_eq!(
+        a, b,
+        "equal commits of one repository give equal hashes in every wiki"
+    );
+    let other_commit = "1123456789abcdef0123456789abcdef01234567";
+    assert_ne!(
+        a,
+        BlobId::of_repository_commit("https://example.org/repo.git", other_commit).unwrap()
+    );
+    assert_ne!(
+        a,
+        BlobId::of_repository_commit("https://example.org/other.git", COMMIT).unwrap()
+    );
+    let sha256_commit = "ab".repeat(32);
+    assert!(BlobId::of_repository_commit("https://example.org/repo.git", &sha256_commit).is_ok());
+}
+
+#[test]
+fn a_repository_version_needs_an_exact_commit_and_a_plain_locator() {
+    for commit in [
+        "main",
+        "0123456",
+        &COMMIT.to_uppercase(),
+        &format!("{COMMIT}0"),
+    ] {
+        assert!(
+            BlobId::of_repository_commit("https://example.org/repo", commit).is_err(),
+            "{commit}"
+        );
+    }
+    assert!(BlobId::of_repository_commit("", COMMIT).is_err());
+    assert!(BlobId::of_repository_commit("https://example.org/a\ncommit x", COMMIT).is_err());
+}
+
+#[test]
+fn a_repository_path_is_relative_and_plain() {
+    assert_eq!(path("src/lib.rs").as_str(), "src/lib.rs");
+    for bad in [
+        "",
+        "/etc/passwd",
+        "src//lib.rs",
+        "src/",
+        "./lib.rs",
+        "a/../b",
+        "a\\b",
+        "a\0b",
+    ] {
+        assert!(RepositoryPath::parse(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn an_extraction_fingerprint_needs_both_versions() {
+    assert!(ExtractionFingerprint::new(BlobId::of(b"t"), " ", "n/1").is_err());
+    assert!(ExtractionFingerprint::new(BlobId::of(b"t"), "x/1", "").is_err());
+    let fingerprint = fingerprint(b"t", "x/1");
+    assert_eq!(fingerprint.text_hash(), &BlobId::of(b"t"));
+    assert_eq!(fingerprint.extractor_version(), "x/1");
+    assert_eq!(fingerprint.normalizer_version(), "quote-normalize/1");
+}
+
+#[test]
+fn two_repository_files_with_equal_offsets_give_different_quote_ids() {
+    let source = SourceId::new_random();
+    let archive = BlobId::of_repository_commit("https://example.org/repo", COMMIT).unwrap();
+    let version = SourceVersionId::derive(&source, &archive);
+    let text = fingerprint(b"same text", "git-file/1");
+    let lib = SourceExtractionId::derive(&version, Some(&path("src/lib.rs")), &text);
+    let main = SourceExtractionId::derive(&version, Some(&path("src/main.rs")), &text);
+    assert_ne!(lib, main);
+    let span = NormalizedSpan::new(4, 20).unwrap();
+    assert_ne!(
+        QuoteId::derive_in_extraction(&lib, &span),
+        QuoteId::derive_in_extraction(&main, &span)
+    );
+}
+
+#[test]
+fn a_re_extraction_gets_its_own_id_and_cannot_reuse_quote_offsets() {
+    let version = SourceVersionId::derive(&SourceId::new_random(), &hash(1));
+    let old = SourceExtractionId::derive(&version, None, &fingerprint(b"old text", "pdf/1"));
+    // Another extractor version, even with equal text, is another interpretation.
+    let same_text = SourceExtractionId::derive(&version, None, &fingerprint(b"old text", "pdf/2"));
+    let new_text = SourceExtractionId::derive(&version, None, &fingerprint(b"new text", "pdf/2"));
+    let other_normalizer = SourceExtractionId::derive(
+        &version,
+        None,
+        &ExtractionFingerprint::new(BlobId::of(b"old text"), "pdf/1", "quote-normalize/2").unwrap(),
+    );
+    for other in [same_text, new_text, other_normalizer] {
+        assert_ne!(old, other);
+    }
+    let span = NormalizedSpan::new(10, 30).unwrap();
+    assert_ne!(
+        QuoteId::derive_in_extraction(&old, &span),
+        QuoteId::derive_in_extraction(&new_text, &span)
+    );
+}
+
+#[test]
+fn a_document_quote_id_derives_from_its_extraction_and_span_only() {
+    let version = SourceVersionId::derive(&SourceId::new_random(), &hash(1));
+    let extraction = SourceExtractionId::derive(&version, None, &fingerprint(b"text", "html/1"));
+    let again = SourceExtractionId::derive(&version, None, &fingerprint(b"text", "html/1"));
+    assert_eq!(extraction, again);
+    let span = NormalizedSpan::new(1, 9).unwrap();
+    assert_eq!(
+        QuoteId::derive_in_extraction(&extraction, &span),
+        QuoteId::derive_in_extraction(&again, &span)
+    );
+    assert_ne!(
+        QuoteId::derive_in_extraction(&extraction, &span),
+        QuoteId::derive_in_extraction(&extraction, &NormalizedSpan::new(1, 10).unwrap())
+    );
+    // A document has no path; that is not the same as any repository path.
+    assert_ne!(
+        extraction,
+        SourceExtractionId::derive(
+            &version,
+            Some(&path("text")),
+            &fingerprint(b"text", "html/1")
+        )
+    );
+}
+
+#[test]
+fn extraction_derivations_are_pinned_to_fixed_vectors() {
+    // Persisted ids must never change between releases. The values were computed by an
+    // independent implementation of the documented record and derivation.
+    let source = SourceId::from_uuid(Uuid::from_u128(1));
+    let repository = BlobId::of_repository_commit("https://example.org/repo", COMMIT).unwrap();
+    assert_eq!(
+        repository.as_str(),
+        "a484acdfffe1965f82e269bd5ebe4ff432a291315130851b41d2e9e9c2f6f1e8"
+    );
+    let version = SourceVersionId::derive(&source, &repository);
+    let fingerprint = fingerprint(b"abc", "git-file/1");
+    let file = SourceExtractionId::derive(&version, Some(&path("src/lib.rs")), &fingerprint);
+    let document = SourceExtractionId::derive(&version, None, &fingerprint);
+    let quote = QuoteId::derive_in_extraction(&file, &NormalizedSpan::new(3, 9).unwrap());
+    assert_eq!(version.to_string(), "67715d54-787a-5406-9fe5-58d3ce3a72bf");
+    assert_eq!(file.to_string(), "fbbb0b90-d7d4-5292-9355-a800526ddd9e");
+    assert_eq!(document.to_string(), "13b7da19-ca04-56da-bd16-67b933e81d43");
+    assert_eq!(quote.to_string(), "d18c758c-3ce9-5672-b709-df7daf810744");
+}

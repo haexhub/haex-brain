@@ -1,7 +1,8 @@
 //! Stable, portable identifiers (research R4, FR-082).
 //!
-//! Random UUIDs identify what a wiki creates itself. A source version, a quote and a model
-//! identity get UUIDs *derived* from their content, so the same inputs always give the same id.
+//! Random UUIDs identify what a wiki creates itself. A source version, a source extraction, a
+//! quote and a model identity get UUIDs *derived* from their content, so the same inputs always
+//! give the same id.
 //! `source_id` is random per wiki; ids derived from it are therefore local to a wiki. Matching
 //! across wikis goes through [`CrossWikiKey`] (archive hash, normalised locator, normalised
 //! span) and never through these ids.
@@ -13,6 +14,10 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::error::ValidationError;
+
+mod extraction;
+
+pub use extraction::{is_exact_commit_id, ExtractionFingerprint, RepositoryPath};
 
 #[cfg(test)]
 #[path = "ids_tests.rs"]
@@ -71,7 +76,13 @@ uuid_newtype!(
     SourceVersionId
 );
 uuid_newtype!(
-    /// Derived from a source-version id and a normalised span; local to one wiki.
+    /// Derived from a source-version id, the repository file path if any, and the extraction
+    /// fingerprint of one extracted text; local to one wiki.
+    SourceExtractionId
+);
+uuid_newtype!(
+    /// Derived from a source-extraction id (or, in the earlier derivation, a source-version id)
+    /// and a normalised span; local to one wiki.
     QuoteId
 );
 uuid_newtype!(
@@ -128,6 +139,21 @@ impl SourceVersionId {
 }
 
 impl QuoteId {
+    /// The id of a quote at `span` of the normalized text of one extraction (data-model): offsets
+    /// of another extraction, or of another file of a repository, can never give the same id.
+    pub fn derive_in_extraction(extraction: &SourceExtractionId, span: &NormalizedSpan) -> Self {
+        Self(derive_id(
+            "quote-in-extraction",
+            &[
+                extraction.0.as_bytes(),
+                &span.start().to_be_bytes(),
+                &span.end().to_be_bytes(),
+            ],
+        ))
+    }
+
+    /// The earlier derivation from a source version, still used by intake until quotes are
+    /// recorded against their extraction; new code uses [`Self::derive_in_extraction`].
     pub fn derive(version: &SourceVersionId, span: &NormalizedSpan) -> Self {
         Self(derive_id(
             "quote",
@@ -145,8 +171,12 @@ impl QuoteId {
 #[serde(transparent)]
 pub struct BlobId(String);
 
-/// The hash of the archived bytes of a source version.
+/// The hash of the original bytes of a source version, or for a repository the hash of its
+/// canonical commit record ([`BlobId::of_repository_commit`]).
 pub type ArchiveHash = BlobId;
+
+/// The sha256 of the normalized text of one extraction.
+pub type TextHash = BlobId;
 
 impl BlobId {
     pub fn of(bytes: &[u8]) -> Self {
