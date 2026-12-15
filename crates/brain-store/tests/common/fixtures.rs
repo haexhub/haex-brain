@@ -259,6 +259,7 @@ pub fn draft(version: SourceVersionId, claim: u128, content: Content) -> Draft {
         position: None,
         quotes: vec![QuoteDraft {
             source_version: version,
+            source_extraction: None,
             text: QUOTE.to_owned(),
             language: "de".to_owned(),
         }],
@@ -307,6 +308,7 @@ pub fn check_in(
 ) -> Proposal {
     let sources = [SourceMaterial {
         version,
+        extraction: None,
         text,
         language: "de",
         origin: SourceOrigin::External,

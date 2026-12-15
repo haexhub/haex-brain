@@ -247,7 +247,14 @@ fn draft_json(proposal: &Proposal) -> String {
     let quotes: Vec<Value> = draft
         .quotes
         .iter()
-        .map(|q| json!({ "source_version": q.source_version, "text": q.text, "language": q.language }))
+        .map(|q| {
+            json!({
+                "source_version": q.source_version,
+                "source_extraction": q.source_extraction,
+                "text": q.text,
+                "language": q.language
+            })
+        })
         .collect();
     to_json(&json!({
         "claim_id": draft.claim_id,
@@ -318,10 +325,15 @@ fn verified_quotes_json(
         .iter()
         .map(|quote| {
             let span = quote.verified.normalized_span();
-            let extraction_id = extraction_by_version
-                .iter()
-                .find(|(version, _)| *version == quote.source_version)
-                .map(|(_, extraction)| extraction.to_string());
+            let extraction_id = quote
+                .source_extraction
+                .map(|extraction| extraction.to_string())
+                .or_else(|| {
+                    extraction_by_version
+                        .iter()
+                        .find(|(version, _)| *version == quote.source_version)
+                        .map(|(_, extraction)| extraction.to_string())
+                });
             json!({
                 "quote_id": quote.id,
                 "source_version": quote.source_version,

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use crate::actor::Actor;
 use crate::claim::{ClaimClass, ClaimType, FactRelease, Position, StructuredValue};
-use crate::ids::{ClaimId, PageId, SourceVersionId};
+use crate::ids::{ClaimId, PageId, SourceExtractionId, SourceVersionId};
 use crate::lang::Vocabulary;
 use crate::ports::Timestamp;
 
@@ -30,6 +30,9 @@ impl Content {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuoteDraft {
     pub source_version: SourceVersionId,
+    /// The exact extraction when one source version has more than one text (for example files
+    /// in a repository commit).
+    pub source_extraction: Option<SourceExtractionId>,
     pub text: String,
     pub language: String,
 }
@@ -80,6 +83,7 @@ pub enum SourceOrigin {
 #[derive(Debug, Clone, Copy)]
 pub struct SourceMaterial<'a> {
     pub version: SourceVersionId,
+    pub extraction: Option<SourceExtractionId>,
     pub text: &'a str,
     pub language: &'a str,
     pub origin: SourceOrigin,

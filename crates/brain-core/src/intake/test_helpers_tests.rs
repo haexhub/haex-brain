@@ -47,6 +47,7 @@ pub fn frame(n: u128) -> PageId {
 pub fn source(n: u128, origin: SourceOrigin) -> SourceMaterial<'static> {
     SourceMaterial {
         version: version(n),
+        extraction: None,
         text: SOURCE,
         language: "de",
         origin,
@@ -68,6 +69,7 @@ pub fn pendulum(mass: f64) -> StructuredValue {
 pub fn quote(text: &str) -> QuoteDraft {
     QuoteDraft {
         source_version: version(1),
+        source_extraction: None,
         text: text.to_owned(),
         language: "de".to_owned(),
     }

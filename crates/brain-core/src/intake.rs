@@ -12,7 +12,7 @@ mod types;
 use crate::actor::Actor;
 use crate::claim::{Claim, ClaimKind, ClaimStatus, ClaimType, FactRelease};
 use crate::error::{IntakeError, QuoteError};
-use crate::ids::{ClaimId, QuoteId, SourceVersionId};
+use crate::ids::{ClaimId, QuoteId, SourceExtractionId, SourceVersionId};
 use crate::ports::Timestamp;
 use crate::quote::VerifiedQuote;
 use crate::validate::{ValidationFailure, ValidationFlag};
@@ -117,6 +117,7 @@ impl Rejection {
 pub struct AcceptedQuote {
     pub id: QuoteId,
     pub source_version: SourceVersionId,
+    pub source_extraction: Option<SourceExtractionId>,
     pub language: String,
     pub verified: VerifiedQuote,
 }
