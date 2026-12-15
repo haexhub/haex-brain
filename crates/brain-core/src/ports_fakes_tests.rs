@@ -1,7 +1,7 @@
 use super::*;
 use crate::actor::{AccessLevel, Actor};
 use crate::error::PortError;
-use crate::ids::BlobId;
+use crate::ids::{BlobId, RepositoryPath};
 use crate::ports::{
     ActorPort, BlobPort, ClockPort, FetchMetadata, FetchPort, Fetched, PdfText, PdfTextPort,
     PermitPort, Timestamp,
@@ -122,11 +122,13 @@ fn fake_pdf_text_returns_scripted_text_with_extractor_version() {
         PdfText {
             text: "Extracted text".into(),
             extractor_version: "fake-1".into(),
+            page_starts: Some(vec![0]),
         },
     );
     let got = pdf.extract(b"%PDF-fixture").unwrap();
     assert_eq!(got.text, "Extracted text");
     assert_eq!(got.extractor_version, "fake-1");
+    assert_eq!(got.page_count(), Some(1));
     assert!(matches!(
         pdf.extract(b"other"),
         Err(PortError::Failed {
@@ -159,4 +161,82 @@ fn fake_actors_resolve_registered_callers_only() {
             ..
         })
     ));
+}
+
+#[test]
+fn memory_blobs_count_every_write_so_a_test_can_assert_that_none_happened() {
+    let blobs = MemoryBlobs::new();
+    assert_eq!(blobs.writes(), 0);
+    let id = blobs.put(b"full copy").unwrap();
+    blobs.put(b"full copy").unwrap();
+    assert_eq!(blobs.writes(), 2, "a repeated write is still a write");
+    assert_eq!(blobs.len(), 1);
+    blobs.get(&id).unwrap();
+    blobs.exists(&id).unwrap();
+    blobs.delete(&id).unwrap();
+    assert_eq!(blobs.writes(), 2, "reads and deletes are no writes");
+}
+
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+#[test]
+fn scripted_fetch_reads_a_repository_file_at_a_revision_only_as_scripted() {
+    let fetch = ScriptedFetch::new();
+    let lib = RepositoryPath::parse("src/lib.rs").unwrap();
+    let other = RepositoryPath::parse("src/main.rs").unwrap();
+    fetch.respond_file(
+        "https://example.org/repo",
+        COMMIT,
+        &lib,
+        page("fn lib() {}"),
+    );
+    let got = fetch
+        .fetch_file_at_revision("https://example.org/repo", COMMIT, &lib)
+        .unwrap();
+    assert_eq!(got.bytes, b"fn lib() {}");
+    // Another file, another revision or the plain locator are other questions.
+    let other_commit = "1123456789abcdef0123456789abcdef01234567";
+    for (revision, path) in [(COMMIT, &other), (other_commit, &lib)] {
+        assert!(matches!(
+            fetch.fetch_file_at_revision("https://example.org/repo", revision, path),
+            Err(PortError::NotFound {
+                port: "FetchPort",
+                ..
+            })
+        ));
+    }
+    assert!(fetch.fetch("https://example.org/repo").is_err());
+    fetch.fail_file(
+        "https://example.org/repo",
+        COMMIT,
+        &lib,
+        PortError::Failed {
+            port: "FetchPort",
+            detail: "unreachable".into(),
+        },
+    );
+    assert!(matches!(
+        fetch.fetch_file_at_revision("https://example.org/repo", COMMIT, &lib),
+        Err(PortError::Failed { .. })
+    ));
+}
+
+#[test]
+fn scripted_fetch_records_file_reads_with_their_revision_and_path() {
+    let fetch = ScriptedFetch::new();
+    let lib = RepositoryPath::parse("src/lib.rs").unwrap();
+    let _ = fetch.fetch_file_at_revision("https://example.org/repo", COMMIT, &lib);
+    let _ = fetch.fetch("https://example.org/page");
+    assert_eq!(
+        fetch.calls(),
+        vec!["https://example.org/repo", "https://example.org/page"]
+    );
+    assert_eq!(
+        fetch.file_calls(),
+        vec![(
+            "https://example.org/repo".to_owned(),
+            COMMIT.to_owned(),
+            "src/lib.rs".to_owned()
+        )]
+    );
 }
