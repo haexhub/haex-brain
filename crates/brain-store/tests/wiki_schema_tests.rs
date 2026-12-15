@@ -208,7 +208,8 @@ fn structured_values_renderings_and_links_are_immutable_too() {
                             fact_release, frame_independent, recheck, derived)
          VALUES ('c2', 'c2', 'p1', 'structured', 'measured_value', 'fact', 'integrated',
                  'single_source', 'none', 1, 0, 1);
-         INSERT INTO claim_derivation (claim_id, from_claim_id) VALUES ('c2', 'c1');",
+         INSERT INTO claim_derivation (claim_id, from_claim_id) VALUES ('c2', 'c1');
+         INSERT INTO page_link (from_page, to_page) VALUES ('p1', 'pf');",
     )
     .unwrap();
     for sql in [
@@ -219,6 +220,8 @@ fn structured_values_renderings_and_links_are_immutable_too() {
         "UPDATE claim_frame SET basis = 'inferred'",
         "DELETE FROM claim_frame",
         "DELETE FROM claim_derivation",
+        "UPDATE page_link SET to_page = 'p1'",
+        "DELETE FROM page_link",
     ] {
         assert!(conn.execute(sql, []).is_err(), "{sql}");
     }

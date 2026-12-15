@@ -49,6 +49,17 @@ CREATE TABLE page_link (
     PRIMARY KEY (from_page, to_page)
 );
 
+CREATE TRIGGER page_link_append_only BEFORE UPDATE ON page_link
+WHEN NEW.from_page IS NOT OLD.from_page OR NEW.to_page IS NOT OLD.to_page
+BEGIN
+    SELECT RAISE(ABORT, 'page_link: append-only');
+END;
+
+CREATE TRIGGER page_link_never_deleted BEFORE DELETE ON page_link
+BEGIN
+    SELECT RAISE(ABORT, 'page_link: append-only');
+END;
+
 CREATE TABLE claim (
     id                TEXT PRIMARY KEY NOT NULL,
     origin_id         TEXT NOT NULL,
