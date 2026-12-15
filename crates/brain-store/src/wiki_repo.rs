@@ -28,7 +28,7 @@ pub use browse::{
     claims_citing_quote, claims_of_page, experts, find_expert, frames_of_claim, inbound_links,
     page, pages_of_wiki, quote, StoredExpert, StoredPage,
 };
-pub use intake::{record_decision, IntakeRecord, Recorded};
+pub use intake::{proposals, record_decision, IntakeRecord, MadeBy, Recorded, StoredProposal};
 pub use quote_checks::{add_quote_check, quote_checks, NewQuoteCheck, StoredQuoteCheck};
 pub use quotes::{
     quotes_of_claim, quotes_of_source, QuoteEvidence, QuoteRef, StoredExcerpt, StoredQuote,
