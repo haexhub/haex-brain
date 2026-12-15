@@ -41,7 +41,7 @@ pub(super) fn source<'a>(
         let Some(source) = ctx
             .sources
             .iter()
-            .find(|s| s.version == quote.source_version)
+            .find(|s| s.version == quote.source_version && s.extraction == quote.source_extraction)
         else {
             return fail(IntakeError::UnknownSourceVersion);
         };
@@ -253,9 +253,16 @@ pub(super) fn accept(
         .filter(|(index, _)| keep.is_none_or(|k| k.contains(index)))
         .map(|(index, quote)| {
             let source_version = draft.quotes[index].source_version;
+            let source_extraction = draft.quotes[index].source_extraction;
             AcceptedQuote {
-                id: QuoteId::derive(&source_version, &quote.normalized_span()),
+                id: source_extraction.map_or_else(
+                    || QuoteId::derive(&source_version, &quote.normalized_span()),
+                    |extraction| {
+                        QuoteId::derive_in_extraction(&extraction, &quote.normalized_span())
+                    },
+                ),
                 source_version,
+                source_extraction,
                 language: draft.quotes[index].language.clone(),
                 verified: quote,
             }

@@ -47,7 +47,7 @@ fn a_changed_source_names_the_new_version_and_the_last_verification() {
 
 #[test]
 fn a_structured_value_is_shown_with_subject_property_and_unit() {
-    let value = StructuredValue::new(
+    let mut value = StructuredValue::new(
         Atom::Surface("Pendel".into()),
         Some(Atom::Term("mass".into())),
         ClaimValue::Measure(Measure {

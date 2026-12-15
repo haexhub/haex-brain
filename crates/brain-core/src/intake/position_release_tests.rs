@@ -117,6 +117,7 @@ fn a_hyphen_reading_that_matched_the_archive_is_read_by_the_validator() {
     let archive = "The closed-\nform rate is 5 m/s.";
     let material = [SourceMaterial {
         version: version(1),
+        extraction: None,
         text: archive,
         language: "en",
         origin: SourceOrigin::External,
@@ -133,6 +134,7 @@ fn a_hyphen_reading_that_matched_the_archive_is_read_by_the_validator() {
     let mut d = draft(Content::Structured(claim));
     d.quotes = vec![QuoteDraft {
         source_version: version(1),
+        source_extraction: None,
         text: "The closed-form rate is 5 m/s.".into(),
         language: "en".into(),
     }];
