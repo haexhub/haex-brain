@@ -44,6 +44,7 @@ fn write(
         revision_id: uuid(2),
         proposal,
         evidence,
+        extractions: &[],
         at: now(),
     };
     wiki_repo::record_decision(conn, units(), &record).map(|_| ())

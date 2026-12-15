@@ -370,6 +370,7 @@ fn record_integrated(
             revision_id: uuid(6_000 + n),
             proposal: &proposal,
             evidence: &evidence,
+            extractions: &[],
             at: now(),
         },
     )
@@ -419,6 +420,7 @@ pub fn record(
             revision_id: uuid(n + 1_000),
             proposal,
             evidence: &evidence,
+            extractions: &[],
             at: now(),
         },
     )

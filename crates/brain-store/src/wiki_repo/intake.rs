@@ -4,7 +4,7 @@
 
 use brain_core::actor::Actor;
 use brain_core::claim::{duplicate_key, free_text_key};
-use brain_core::ids::ClaimId;
+use brain_core::ids::{ClaimId, SourceExtractionId};
 use brain_core::intake::{Check, Checked, Content, Disposition, FrameBasis, Proposal, Stage};
 use brain_core::lang::UnitTable;
 use brain_core::ports::Timestamp;
@@ -29,6 +29,9 @@ pub struct IntakeRecord<'a> {
     pub proposal: &'a Proposal,
     /// The extraction, excerpt and page of every accepted quote, matched by quote id.
     pub evidence: &'a [QuoteEvidence],
+    /// The extractions the quotes were checked against, kept with the proposal so that its
+    /// checks can be replayed without the source text (SC-014).
+    pub extractions: &'a [SourceExtractionId],
     /// When the decision was recorded.
     pub at: Timestamp,
 }
@@ -260,7 +263,7 @@ fn draft_json(proposal: &Proposal) -> String {
     }))
 }
 
-fn check_results_json(proposal: &Proposal) -> String {
+fn check_results_json(proposal: &Proposal, extractions: &[SourceExtractionId]) -> String {
     let checks = proposal.checks();
     let mut results = json!({
         "source": check_text(checks.source),
@@ -268,6 +271,8 @@ fn check_results_json(proposal: &Proposal) -> String {
         "validation": check_text(checks.validation),
         "duplicate": check_text(checks.duplicate),
         "frame": check_text(checks.frame),
+        "extractions": extractions,
+        "quotes": verified_quotes_json(proposal),
     });
     if let Some(checked) = proposal.checked() {
         results["flags"] = json!(checked
@@ -285,6 +290,27 @@ fn check_results_json(proposal: &Proposal) -> String {
         results["rejected_by"] = json!(format!("{:?}", rejection.check));
     }
     to_json(&results)
+}
+
+/// The quotes the checks verified and kept, with where they were found and by which verifier.
+fn verified_quotes_json(proposal: &Proposal) -> Value {
+    let quotes = proposal
+        .checked()
+        .map(|checked| checked.quotes.as_slice())
+        .unwrap_or_default();
+    json!(quotes
+        .iter()
+        .map(|quote| {
+            let span = quote.verified.normalized_span();
+            json!({
+                "quote_id": quote.id,
+                "source_version": quote.source_version,
+                "normalized_start": span.start(),
+                "normalized_end": span.end(),
+                "verifier_version": quote.verified.verifier_version(),
+            })
+        })
+        .collect::<Vec<_>>())
 }
 
 /// Inserts the proposal, or moves an existing one to its new stage. Only the stage columns
@@ -343,7 +369,7 @@ fn upsert_proposal(
                 params![
                     id,
                     proposal.stage().as_str(),
-                    check_results_json(proposal),
+                    check_results_json(proposal, record.extractions),
                     proposal.rejection().map(|rejection| rejection.describe()),
                     claim_id.map(|claim| claim.to_string()),
                 ],
@@ -368,7 +394,7 @@ fn upsert_proposal(
                     draft,
                     source_ref,
                     proposal.stage().as_str(),
-                    check_results_json(proposal),
+                    check_results_json(proposal, record.extractions),
                     proposal.rejection().map(|rejection| rejection.describe()),
                     claim_id.map(|claim| claim.to_string()),
                     time::to_text(record.at),
