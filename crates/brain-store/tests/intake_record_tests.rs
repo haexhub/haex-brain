@@ -51,7 +51,10 @@ fn an_integrated_proposal_persists_claim_revision_value_quote_and_frame() {
     assert_eq!(quote.verifier_version, "quote-verify/1");
     let accepted = &proposal.checked().unwrap().quotes[0];
     assert_eq!(quote.id, accepted.id);
-    assert_eq!(quote.id, QuoteId::derive(&version, &quote.normalized_span));
+    assert_eq!(
+        quote.id,
+        QuoteId::derive_in_extraction(&quote.source_extraction, &quote.normalized_span)
+    );
     assert_eq!(&SOURCE_TEXT[quote.archived_span.clone()], QUOTE);
 
     assert_eq!(

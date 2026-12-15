@@ -117,7 +117,7 @@ impl Rejection {
 pub struct AcceptedQuote {
     pub id: QuoteId,
     pub source_version: SourceVersionId,
-    pub source_extraction: Option<SourceExtractionId>,
+    pub source_extraction: SourceExtractionId,
     pub language: String,
     pub verified: VerifiedQuote,
 }

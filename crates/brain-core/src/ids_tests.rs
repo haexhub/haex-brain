@@ -81,23 +81,26 @@ fn identical_bytes_from_different_sources_are_distinct_versions() {
 }
 
 #[test]
-fn quote_id_is_stable_and_depends_on_version_and_span() {
+fn quote_id_is_stable_and_depends_on_the_version_of_its_extraction_and_span() {
+    let text = fingerprint(b"text", "plain/1");
     let version = SourceVersionId::derive(&SourceId::new_random(), &hash(1));
     let other_version = SourceVersionId::derive(&SourceId::new_random(), &hash(1));
+    let extraction = SourceExtractionId::derive(&version, None, &text);
+    let other_extraction = SourceExtractionId::derive(&other_version, None, &text);
     let span = NormalizedSpan::new(10, 40).unwrap();
     let other_span = NormalizedSpan::new(10, 41).unwrap();
 
     assert_eq!(
-        QuoteId::derive(&version, &span),
-        QuoteId::derive(&version, &span)
+        QuoteId::derive_in_extraction(&extraction, &span),
+        QuoteId::derive_in_extraction(&extraction, &span)
     );
     assert_ne!(
-        QuoteId::derive(&version, &span),
-        QuoteId::derive(&version, &other_span)
+        QuoteId::derive_in_extraction(&extraction, &span),
+        QuoteId::derive_in_extraction(&extraction, &other_span)
     );
     assert_ne!(
-        QuoteId::derive(&version, &span),
-        QuoteId::derive(&other_version, &span)
+        QuoteId::derive_in_extraction(&extraction, &span),
+        QuoteId::derive_in_extraction(&other_extraction, &span)
     );
 }
 
@@ -107,9 +110,10 @@ fn derived_ids_of_different_kinds_never_collide() {
     let source = SourceId::new_random();
     let version = SourceVersionId::derive(&source, &hash(1));
     let span = NormalizedSpan::new(0, 1).unwrap();
+    let extraction = SourceExtractionId::from_uuid(version.as_uuid());
     assert_ne!(
-        version.as_uuid(),
-        QuoteId::derive(&version, &span).as_uuid()
+        extraction.as_uuid(),
+        QuoteId::derive_in_extraction(&extraction, &span).as_uuid()
     );
 }
 
@@ -184,9 +188,10 @@ fn wikis_match_by_archive_hash_locator_and_span_not_by_ids() {
     // The local ids differ ...
     assert_ne!(source_a, source_b);
     assert_ne!(version_a, version_b);
+    let text = fingerprint(b"text", "plain/1");
     assert_ne!(
-        QuoteId::derive(&version_a, &span),
-        QuoteId::derive(&version_b, &span)
+        QuoteId::derive_in_extraction(&SourceExtractionId::derive(&version_a, None, &text), &span),
+        QuoteId::derive_in_extraction(&SourceExtractionId::derive(&version_b, None, &text), &span)
     );
 
     // ... yet the cross-wiki keys are equal.
@@ -214,9 +219,10 @@ fn derivation_is_pinned_to_fixed_vectors() {
     // derivation changed and existing wikis would stop matching.
     let source = SourceId::from_uuid(Uuid::from_u128(1));
     let version = SourceVersionId::derive(&source, &BlobId::of(b"abc"));
-    let quote = QuoteId::derive(&version, &NormalizedSpan::new(3, 9).unwrap());
+    let extraction = SourceExtractionId::derive(&version, None, &fingerprint(b"abc", "plain/1"));
+    let quote = QuoteId::derive_in_extraction(&extraction, &NormalizedSpan::new(3, 9).unwrap());
     assert_eq!(version.to_string(), "cc976eab-cb53-56d8-a9b0-4dad409b3a3a");
-    assert_eq!(quote.to_string(), "23544a56-7576-50f9-b1b7-61cc223cccce");
+    assert_eq!(quote.to_string(), "d6009c68-3877-5f66-9d01-57ae483152ec");
 }
 
 #[test]

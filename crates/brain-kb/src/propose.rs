@@ -83,7 +83,7 @@ pub fn propose(
         .iter()
         .map(|c| SourceMaterial {
             version: c.source.version.id,
-            extraction: Some(c.source.extraction.id),
+            extraction: c.source.extraction.id,
             text: c.source.extraction.text.original(),
             language: &c.language,
             origin: SourceOrigin::External,
@@ -188,7 +188,7 @@ fn draft(actor: &Actor, input: &ProposalInput, cited: &[Cited]) -> Draft {
                 .expect("every cited source was fetched");
             QuoteDraft {
                 source_version: source.source.version.id,
-                source_extraction: Some(source.source.extraction.id),
+                source_extraction: source.source.extraction.id,
                 text: quote.text.clone(),
                 language: quote.language.clone(),
             }
@@ -218,10 +218,7 @@ fn quote_evidence(
 ) -> KbResult<QuoteEvidence> {
     let cited = cited
         .iter()
-        .find(|c| {
-            c.source.version.id == quote.source_version
-                && Some(c.source.extraction.id) == quote.source_extraction
-        })
+        .find(|c| c.source.extraction.id == quote.source_extraction)
         .ok_or_else(|| KbError::Invalid("an accepted quote names no fetched source".into()))?;
     let extraction = &cited.source.extraction;
     let span = quote.verified.normalized_span();

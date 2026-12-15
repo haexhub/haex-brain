@@ -43,7 +43,7 @@ fn a_structured_claim_with_a_verified_quote_passes_every_check() {
     assert_eq!(accepted.verified.verified_on_device(), "device-a");
     assert_eq!(
         accepted.id,
-        QuoteId::derive(&version(1), &accepted.verified.normalized_span())
+        QuoteId::derive_in_extraction(&extraction(1), &accepted.verified.normalized_span())
     );
     assert_eq!(
         checked.flags,

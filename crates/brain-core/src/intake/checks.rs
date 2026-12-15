@@ -255,12 +255,7 @@ pub(super) fn accept(
             let source_version = draft.quotes[index].source_version;
             let source_extraction = draft.quotes[index].source_extraction;
             AcceptedQuote {
-                id: source_extraction.map_or_else(
-                    || QuoteId::derive(&source_version, &quote.normalized_span()),
-                    |extraction| {
-                        QuoteId::derive_in_extraction(&extraction, &quote.normalized_span())
-                    },
-                ),
+                id: QuoteId::derive_in_extraction(&source_extraction, &quote.normalized_span()),
                 source_version,
                 source_extraction,
                 language: draft.quotes[index].language.clone(),

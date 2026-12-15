@@ -4,7 +4,7 @@
 
 use brain_core::actor::Actor;
 use brain_core::claim::{duplicate_key, free_text_key};
-use brain_core::ids::{ClaimId, SourceExtractionId, SourceVersionId};
+use brain_core::ids::{ClaimId, SourceExtractionId};
 use brain_core::intake::{Check, Checked, Content, Disposition, FrameBasis, Proposal, Stage};
 use brain_core::lang::UnitTable;
 use brain_core::ports::Timestamp;
@@ -17,7 +17,6 @@ use super::revisions::{append_revision, current_key, Author, NewRevision};
 use super::{claim, insert_claim, release_as_fact};
 use crate::codec::{enum_text, to_json};
 use crate::error::{invalid, not_found, StoreError, StoreResult};
-use crate::source_repo;
 use crate::time;
 
 /// One decision to persist. The ids are chosen by the caller, like the ids of the draft, so that
@@ -271,11 +270,7 @@ fn draft_json(proposal: &Proposal) -> String {
     }))
 }
 
-fn check_results_json(
-    conn: &Connection,
-    proposal: &Proposal,
-    extractions: &[SourceExtractionId],
-) -> StoreResult<String> {
+fn check_results_json(proposal: &Proposal, extractions: &[SourceExtractionId]) -> String {
     let checks = proposal.checks();
     let mut results = json!({
         "source": check_text(checks.source),
@@ -284,7 +279,7 @@ fn check_results_json(
         "duplicate": check_text(checks.duplicate),
         "frame": check_text(checks.frame),
         "extractions": extractions,
-        "quotes": verified_quotes_json(conn, proposal, extractions)?,
+        "quotes": verified_quotes_json(proposal),
     });
     if let Some(checked) = proposal.checked() {
         results["flags"] = json!(checked
@@ -301,50 +296,27 @@ fn check_results_json(
     if let Some(rejection) = proposal.rejection() {
         results["rejected_by"] = json!(format!("{:?}", rejection.check));
     }
-    Ok(to_json(&results))
+    to_json(&results)
 }
 
 /// The quotes the checks verified, with their extraction, span and verifier.
-fn verified_quotes_json(
-    conn: &Connection,
-    proposal: &Proposal,
-    extractions: &[SourceExtractionId],
-) -> StoreResult<Value> {
+fn verified_quotes_json(proposal: &Proposal) -> Value {
     let quotes = &proposal.checks().verified_quotes;
-    let mut extraction_by_version: Vec<(SourceVersionId, SourceExtractionId)> = Vec::new();
-    for extraction_id in extractions {
-        let extraction = source_repo::extraction(conn, *extraction_id)?;
-        if !extraction_by_version
-            .iter()
-            .any(|(version, _)| *version == extraction.source_version)
-        {
-            extraction_by_version.push((extraction.source_version, *extraction_id));
-        }
-    }
-    Ok(json!(quotes
+    json!(quotes
         .iter()
         .map(|quote| {
             let span = quote.verified.normalized_span();
-            let extraction_id = quote
-                .source_extraction
-                .map(|extraction| extraction.to_string())
-                .or_else(|| {
-                    extraction_by_version
-                        .iter()
-                        .find(|(version, _)| *version == quote.source_version)
-                        .map(|(_, extraction)| extraction.to_string())
-                });
             json!({
                 "quote_id": quote.id,
                 "source_version": quote.source_version,
-                "extraction_id": extraction_id,
+                "extraction_id": quote.source_extraction,
                 "outcome": "verified",
                 "normalized_start": span.start(),
                 "normalized_end": span.end(),
                 "verifier_version": quote.verified.verifier_version(),
             })
         })
-        .collect::<Vec<_>>()))
+        .collect::<Vec<_>>())
 }
 
 /// Inserts the proposal, or moves an existing one to its new stage. Only the stage columns
@@ -403,7 +375,7 @@ fn upsert_proposal(
                 params![
                     id,
                     proposal.stage().as_str(),
-                    check_results_json(tx, proposal, record.extractions)?,
+                    check_results_json(proposal, record.extractions),
                     proposal.rejection().map(|rejection| rejection.describe()),
                     claim_id.map(|claim| claim.to_string()),
                 ],
@@ -428,7 +400,7 @@ fn upsert_proposal(
                     draft,
                     source_ref,
                     proposal.stage().as_str(),
-                    check_results_json(tx, proposal, record.extractions)?,
+                    check_results_json(proposal, record.extractions),
                     proposal.rejection().map(|rejection| rejection.describe()),
                     claim_id.map(|claim| claim.to_string()),
                     time::to_text(record.at),
