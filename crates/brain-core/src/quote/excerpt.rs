@@ -315,7 +315,7 @@ impl<'a> Located<'a> {
             if count + 1 > budget {
                 break;
             }
-            if c != ' ' && (pos == floor || n[..pos].ends_with(' ')) {
+            if c != ' ' && (pos == floor || n[..pos].ends_with(' ')) && self.is_origin_start(pos) {
                 best = pos;
             }
         }
@@ -336,11 +336,38 @@ impl<'a> Located<'a> {
                 break;
             }
             let after = pos + c.len_utf8();
-            if c != ' ' && (after == ceiling || n[after..].starts_with(' ')) {
+            if c != ' '
+                && (after == ceiling || n[after..].starts_with(' '))
+                && self.is_origin_end(after)
+            {
                 best = after;
             }
         }
         best
+    }
+
+    fn is_origin_start(&self, pos: usize) -> bool {
+        let Some(c) = self.n()[pos..].chars().next() else {
+            return false;
+        };
+        let Some(original) = self.text.original_range(pos..pos + c.len_utf8()) else {
+            return false;
+        };
+        self.text
+            .normalized_range_for_original(original)
+            .is_some_and(|range| range.start == pos)
+    }
+
+    fn is_origin_end(&self, end: usize) -> bool {
+        let Some((pos, c)) = self.n()[..end].char_indices().next_back() else {
+            return false;
+        };
+        let Some(original) = self.text.original_range(pos..pos + c.len_utf8()) else {
+            return false;
+        };
+        self.text
+            .normalized_range_for_original(original)
+            .is_some_and(|range| range.end == end)
     }
 
     fn excerpt(&self, range: Range<usize>, cut: ExcerptCut, lines: Option<LineSpan>) -> Excerpt {

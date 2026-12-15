@@ -23,13 +23,28 @@ mod html_tests;
 
 /// Recorded with the fingerprint of every text this module extracts; changes whenever its
 /// output for the same page can change.
-pub const HTML_EXTRACTOR_VERSION: &str = "html-text/1 (html5ever 0.39)";
+pub const HTML_EXTRACTOR_VERSION: &str = "html-text/2 (html5ever 0.39)";
 
 /// The text of an HTML page, with block elements as paragraph breaks.
 pub fn html_to_text(html: &str) -> String {
+    html_to_text_with_mode(html, false)
+}
+
+/// Text of an XHTML document. Unlike HTML, XML honors the self-closing flag on raw elements.
+pub fn xhtml_to_text(xhtml: &str) -> String {
+    html_to_text_with_mode(xhtml, true)
+}
+
+fn html_to_text_with_mode(html: &str, xhtml: bool) -> String {
     let queue = BufferQueue::default();
     queue.push_back(StrTendril::from_slice(html));
-    let tokenizer = Tokenizer::new(TextSink::default(), TokenizerOpts::default());
+    let tokenizer = Tokenizer::new(
+        TextSink {
+            text: RefCell::new(PageText::default()),
+            xhtml,
+        },
+        TokenizerOpts::default(),
+    );
     // The sink never asks to run a script, so one feed reads the whole input.
     let _ = tokenizer.feed(&queue);
     tokenizer.end();
@@ -103,6 +118,7 @@ fn raw_kind(name: &str) -> Option<RawKind> {
 #[derive(Default)]
 struct TextSink {
     text: RefCell<PageText>,
+    xhtml: bool,
 }
 
 impl TokenSink for TextSink {
@@ -111,7 +127,7 @@ impl TokenSink for TextSink {
     fn process_token(&self, token: Token, _line_number: u64) -> TokenSinkResult<()> {
         let mut text = self.text.borrow_mut();
         match token {
-            Token::TagToken(tag) => return text.tag(&tag),
+            Token::TagToken(tag) => return text.tag(&tag, self.xhtml),
             Token::CharacterTokens(chars) => text.characters(&chars),
             _ => {}
         }
@@ -123,7 +139,8 @@ impl TokenSink for TextSink {
 struct PageText {
     out: String,
     /// Inside a raw-text element: its characters are skipped until its end tag.
-    in_raw: bool,
+    raw_open: bool,
+    suppress_raw: bool,
     /// Open `<template>` elements: their content is inert.
     templates: usize,
     /// Open `<pre>` elements: whitespace inside stays as written.
@@ -133,13 +150,23 @@ struct PageText {
 }
 
 impl PageText {
-    fn tag(&mut self, tag: &Tag) -> TokenSinkResult<()> {
+    fn tag(&mut self, tag: &Tag, xhtml: bool) -> TokenSinkResult<()> {
         let name: &str = &tag.name;
         let start = tag.kind == TagKind::StartTag;
-        if self.in_raw {
+        if self.raw_open {
             // In raw text the only tag the tokenizer emits is the matching end tag.
-            self.in_raw = false;
+            self.raw_open = false;
+            self.suppress_raw = false;
             return TokenSinkResult::Continue;
+        }
+        if start {
+            if let Some(kind) = raw_kind(name) {
+                if !xhtml || !tag.self_closing {
+                    self.raw_open = true;
+                    self.suppress_raw = matches!(name, "script" | "style" | "title");
+                    return TokenSinkResult::RawData(kind);
+                }
+            }
         }
         if name == "template" {
             self.templates = if start {
@@ -151,12 +178,6 @@ impl PageText {
         }
         if self.templates > 0 {
             return TokenSinkResult::Continue;
-        }
-        if start {
-            if let Some(kind) = raw_kind(name) {
-                self.in_raw = true;
-                return TokenSinkResult::RawData(kind);
-            }
         }
         if name == "pre" {
             self.preformatted = if start {
@@ -172,7 +193,7 @@ impl PageText {
     }
 
     fn characters(&mut self, chars: &str) {
-        if self.in_raw || self.templates > 0 {
+        if self.suppress_raw || self.templates > 0 {
             return;
         }
         if self.preformatted > 0 {

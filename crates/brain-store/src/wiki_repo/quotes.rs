@@ -111,6 +111,28 @@ pub(crate) fn insert_accepted(
             "the excerpt is not the one of this quote",
         ));
     }
+    if normalized.start() < excerpt.span().start() || normalized.end() > excerpt.span().end() {
+        return Err(invalid(
+            "excerpt",
+            "the excerpt span does not contain the quote",
+        ));
+    }
+    let quote_text = brain_core::quote::ExtractedText::new(verified.exact_text());
+    let quote_start = usize::try_from(normalized.start() - excerpt.span().start())
+        .map_err(|_| invalid("excerpt", "quote offset is too large"))?;
+    let quote_end = usize::try_from(normalized.end() - excerpt.span().start())
+        .map_err(|_| invalid("excerpt", "quote offset is too large"))?;
+    let excerpt_normalized = excerpt.text();
+    if quote_end > excerpt_normalized.len()
+        || !excerpt_normalized.is_char_boundary(quote_start)
+        || !excerpt_normalized.is_char_boundary(quote_end)
+        || excerpt_normalized[quote_start..quote_end] != quote_text.normalized().as_str()
+    {
+        return Err(invalid(
+            "excerpt",
+            "the excerpt text does not contain the verified quote at its normalized offsets",
+        ));
+    }
     let lines = match (&stored.path, excerpt.lines()) {
         (Some(_), Some(lines)) => Some(lines),
         (None, None) => None,
