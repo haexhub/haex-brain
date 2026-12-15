@@ -218,10 +218,13 @@ dependencies = [
  "brain-sources",
  "brain-store",
  "clap",
+ "rusqlite",
  "serde",
+ "serde_json",
  "thiserror",
  "toml",
  "url",
+ "uuid",
 ]
 
 [[package]]
