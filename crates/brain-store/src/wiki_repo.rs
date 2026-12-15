@@ -30,7 +30,9 @@ pub use browse::{
 };
 pub use intake::{record_decision, IntakeRecord, Recorded};
 pub use quote_checks::{add_quote_check, quote_checks, NewQuoteCheck, StoredQuoteCheck};
-pub use quotes::{quotes_of_claim, QuoteEvidence, QuoteRef, StoredExcerpt, StoredQuote};
+pub use quotes::{
+    quotes_of_claim, quotes_of_source, QuoteEvidence, QuoteRef, StoredExcerpt, StoredQuote,
+};
 pub use revisions::{
     add_rendering, append_revision, current_revision, lookup_key, renderings, revisions, Author,
     NewRendering, NewRevision, StoredRendering, StoredRevision,

@@ -151,19 +151,6 @@ impl QuoteId {
             ],
         ))
     }
-
-    /// The earlier derivation from a source version, still used by intake until quotes are
-    /// recorded against their extraction; new code uses [`Self::derive_in_extraction`].
-    pub fn derive(version: &SourceVersionId, span: &NormalizedSpan) -> Self {
-        Self(derive_id(
-            "quote",
-            &[
-                version.0.as_bytes(),
-                &span.start().to_be_bytes(),
-                &span.end().to_be_bytes(),
-            ],
-        ))
-    }
 }
 
 /// Lowercase hex sha256 of stored bytes. The hash alone identifies a blob.

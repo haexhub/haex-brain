@@ -5,6 +5,7 @@
 pub mod access;
 pub mod env;
 pub mod error;
+pub mod full_copy;
 pub mod pages;
 pub mod propose;
 pub mod read;

@@ -42,8 +42,16 @@ fn run(cli: Cli) -> CliResult<Report> {
             wiki::ask_wiki(&mut host, &question, expert.as_deref())
         }
         Command::Intake(IntakeCommand::Propose { file }) => intake::propose_file(&mut host, &file),
-        Command::Sources(SourcesCommand::Add { locator }) => sources::add(&mut host, &locator),
-        Command::Sources(SourcesCommand::Verify { quote_id }) => sources::verify(&host, &quote_id),
+        Command::Sources(SourcesCommand::Add {
+            locator,
+            keep_full_copy,
+        }) => sources::add(&mut host, &locator, keep_full_copy),
+        Command::Sources(SourcesCommand::KeepFullCopy { source_id }) => {
+            sources::keep_full_copy(&mut host, &source_id)
+        }
+        Command::Sources(SourcesCommand::Verify { quote_id }) => {
+            sources::verify(&mut host, &quote_id)
+        }
         Command::History(HistoryCommand::Remove { id, reason, yes }) => history::remove(
             &mut host,
             &id,

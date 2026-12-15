@@ -30,9 +30,9 @@ impl Content {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuoteDraft {
     pub source_version: SourceVersionId,
-    /// The exact extraction when one source version has more than one text (for example files
-    /// in a repository commit).
-    pub source_extraction: Option<SourceExtractionId>,
+    /// The extraction the quote is taken from; one source version can have several (for
+    /// example the files of a repository commit).
+    pub source_extraction: SourceExtractionId,
     pub text: String,
     pub language: String,
 }
@@ -83,7 +83,7 @@ pub enum SourceOrigin {
 #[derive(Debug, Clone, Copy)]
 pub struct SourceMaterial<'a> {
     pub version: SourceVersionId,
-    pub extraction: Option<SourceExtractionId>,
+    pub extraction: SourceExtractionId,
     pub text: &'a str,
     pub language: &'a str,
     pub origin: SourceOrigin,

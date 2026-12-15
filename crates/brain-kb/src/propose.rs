@@ -3,7 +3,8 @@
 //!
 //! Each cited source is fetched again, with permission asked first, so every quote is verified
 //! against the full extracted text in memory (FR-037); that text is used for the evidence excerpt
-//! (FR-094) and then dropped. The proposal is attributed to its actor (FR-091). A proposal from
+//! (FR-094) and then dropped. The quotes already taken from a known source are checked against
+//! that same fetch (FR-097). The proposal is attributed to its actor (FR-091). A proposal from
 //! another agent is checked like any other and stays `checked`: only the user and the assistant
 //! integrate (FR-090). The decision, with the extractions and verified quotes it rests on, is
 //! recorded for offline replay (SC-014); upkeep runs after every intake (FR-048).
@@ -24,6 +25,7 @@ use uuid::Uuid;
 use crate::access::require_propose;
 use crate::env::Env;
 use crate::error::{KbError, KbResult};
+use crate::recheck::recheck_against;
 use crate::sources::{fetch_and_record, FetchedSource, SourceRequest};
 use crate::upkeep;
 
@@ -79,11 +81,14 @@ pub fn propose(
         env.vocabulary.language(&quote.language)?;
     }
     let cited = fetch_sources(conn, env, &input.quotes)?;
+    for c in cited.iter().filter(|c| !c.source.new_source) {
+        recheck_against(conn, env, &c.source)?;
+    }
     let materials: Vec<SourceMaterial<'_>> = cited
         .iter()
         .map(|c| SourceMaterial {
             version: c.source.version.id,
-            extraction: Some(c.source.extraction.id),
+            extraction: c.source.extraction.id,
             text: c.source.extraction.text.original(),
             language: &c.language,
             origin: SourceOrigin::External,
@@ -170,7 +175,7 @@ fn fetch_sources(
         }
         cited.push(Cited {
             request: quote.source.clone(),
-            source: fetch_and_record(conn, env, &quote.source)?,
+            source: fetch_and_record(conn, env, &quote.source, false)?,
             language: quote.language.clone(),
         });
     }
@@ -188,7 +193,7 @@ fn draft(actor: &Actor, input: &ProposalInput, cited: &[Cited]) -> Draft {
                 .expect("every cited source was fetched");
             QuoteDraft {
                 source_version: source.source.version.id,
-                source_extraction: Some(source.source.extraction.id),
+                source_extraction: source.source.extraction.id,
                 text: quote.text.clone(),
                 language: quote.language.clone(),
             }
@@ -218,10 +223,7 @@ fn quote_evidence(
 ) -> KbResult<QuoteEvidence> {
     let cited = cited
         .iter()
-        .find(|c| {
-            c.source.version.id == quote.source_version
-                && Some(c.source.extraction.id) == quote.source_extraction
-        })
+        .find(|c| c.source.extraction.id == quote.source_extraction)
         .ok_or_else(|| KbError::Invalid("an accepted quote names no fetched source".into()))?;
     let extraction = &cited.source.extraction;
     let span = quote.verified.normalized_span();

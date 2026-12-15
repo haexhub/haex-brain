@@ -117,7 +117,7 @@ impl Rejection {
 pub struct AcceptedQuote {
     pub id: QuoteId,
     pub source_version: SourceVersionId,
-    pub source_extraction: Option<SourceExtractionId>,
+    pub source_extraction: SourceExtractionId,
     pub language: String,
     pub verified: VerifiedQuote,
 }
@@ -316,6 +316,8 @@ fn step<T>(result: Result<T, Rejection>, slot: &mut Check) -> Result<T, Rejectio
 
 #[cfg(test)]
 mod duplicate_frame_tests;
+#[cfg(test)]
+mod extraction_tests;
 #[cfg(test)]
 #[path = "intake_tests.rs"]
 mod intake_tests;

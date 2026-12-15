@@ -87,8 +87,16 @@ pub enum IntakeCommand {
 #[derive(Debug, Subcommand)]
 pub enum SourcesCommand {
     /// Fetch a permitted source and record its fingerprint.
-    Add { locator: String },
-    /// Show the re-check state of a quote as recorded.
+    Add {
+        locator: String,
+        /// Also keep a full copy of the source under `brain/` (FR-096).
+        #[arg(long)]
+        keep_full_copy: bool,
+    },
+    /// Keep a full copy of a stored source: fetches it again and reports the version the copy
+    /// belongs to, or why none could be made.
+    KeepFullCopy { source_id: String },
+    /// Fetch the quote's source again, check the quote and show its re-check state.
     Verify { quote_id: String },
 }
 

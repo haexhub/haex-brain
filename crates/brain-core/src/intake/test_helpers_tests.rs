@@ -11,7 +11,7 @@ use crate::claim::{
     duplicate_key, free_text_key, Atom, ClaimType, FactRelease, Measure, StructuredValue, Value,
 };
 use crate::error::IntakeError;
-use crate::ids::{ClaimId, PageId, SourceVersionId};
+use crate::ids::{ClaimId, PageId, SourceExtractionId, SourceVersionId};
 use crate::intake::{
     intake, Content, Context, Draft, ExistingClaim, Proposal, QuoteDraft, Reason, Rejection,
     SourceMaterial, SourceOrigin, Stage,
@@ -36,6 +36,11 @@ pub fn version(n: u128) -> SourceVersionId {
     SourceVersionId::from_uuid(Uuid::from_u128(n))
 }
 
+/// The one extraction of [`version`] `n` in these tests.
+pub fn extraction(n: u128) -> SourceExtractionId {
+    SourceExtractionId::from_uuid(Uuid::from_u128(n))
+}
+
 pub fn claim_id(n: u128) -> ClaimId {
     ClaimId::from_uuid(Uuid::from_u128(n))
 }
@@ -47,7 +52,7 @@ pub fn frame(n: u128) -> PageId {
 pub fn source(n: u128, origin: SourceOrigin) -> SourceMaterial<'static> {
     SourceMaterial {
         version: version(n),
-        extraction: None,
+        extraction: extraction(n),
         text: SOURCE,
         language: "de",
         origin,
@@ -69,7 +74,7 @@ pub fn pendulum(mass: f64) -> StructuredValue {
 pub fn quote(text: &str) -> QuoteDraft {
     QuoteDraft {
         source_version: version(1),
-        source_extraction: None,
+        source_extraction: extraction(1),
         text: text.to_owned(),
         language: "de".to_owned(),
     }

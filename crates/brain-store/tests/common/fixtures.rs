@@ -193,6 +193,12 @@ pub fn add_extraction(
     .unwrap()
 }
 
+/// The id [`add_extraction`] records for `text` of `version`.
+pub fn extraction_of(version: SourceVersionId, text: &str) -> SourceExtractionId {
+    let fingerprint = extraction_fingerprint(&ExtractedText::new(text), EXTRACTOR).unwrap();
+    SourceExtractionId::derive(&version, None, &fingerprint)
+}
+
 /// The extraction, excerpt and page of every quote `proposal` accepted from `SOURCE_TEXT`, as
 /// [`add_version`] recorded its extraction.
 pub fn evidence(proposal: &Proposal) -> Vec<QuoteEvidence> {
@@ -259,7 +265,7 @@ pub fn draft(version: SourceVersionId, claim: u128, content: Content) -> Draft {
         position: None,
         quotes: vec![QuoteDraft {
             source_version: version,
-            source_extraction: None,
+            source_extraction: extraction_of(version, SOURCE_TEXT),
             text: QUOTE.to_owned(),
             language: "de".to_owned(),
         }],
@@ -306,9 +312,15 @@ pub fn check_in(
     draft: Draft,
     existing: &[ExistingClaim],
 ) -> Proposal {
+    // The draft's quotes are taken from this text of `version`.
+    let extraction = extraction_of(version, text);
+    let mut draft = draft;
+    for quote in &mut draft.quotes {
+        quote.source_extraction = extraction;
+    }
     let sources = [SourceMaterial {
         version,
-        extraction: None,
+        extraction,
         text,
         language: "de",
         origin: SourceOrigin::External,

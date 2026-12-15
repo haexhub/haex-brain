@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use brain_core::ids::{
-    ClaimId, NormalizedSpan, QuoteId, RepositoryPath, SourceExtractionId, SourceVersionId,
+    ClaimId, NormalizedSpan, QuoteId, RepositoryPath, SourceExtractionId, SourceId, SourceVersionId,
 };
 use brain_core::intake::AcceptedQuote;
 use brain_core::ports::Timestamp;
@@ -298,6 +298,19 @@ pub(crate) fn read_quote(conn: &Connection, id: &str) -> StoreResult<Option<Stor
     )
     .optional()?
     .transpose()
+}
+
+/// The quotes taken from any version of `source`, by quote id; a removed quote is not stored and
+/// so not returned.
+pub fn quotes_of_source(conn: &Connection, source: SourceId) -> StoreResult<Vec<StoredQuote>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {QUOTE_COLUMNS} FROM quote q
+         JOIN source_extraction e ON e.id = q.source_extraction_id
+         JOIN source_version v ON v.id = e.source_version_id
+         WHERE v.source_id = ?1 ORDER BY q.id"
+    ))?;
+    let rows = stmt.query_map([source.to_string()], quote_from)?;
+    rows.map(|row| row?).collect()
 }
 
 /// The quotes a claim cites, by quote id. A quote that was permanently removed is returned as

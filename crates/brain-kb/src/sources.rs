@@ -8,6 +8,7 @@ use brain_core::ids::{normalize_locator, RepositoryPath, SourceId, SourceVersion
 use brain_core::package::license::LicenseStatus;
 use brain_sources::archive::{Archived, Extraction, SourceFetch, SourceRef};
 use brain_sources::{git, pdf_port, web};
+use brain_store::archive_report;
 use brain_store::source_repo::{
     self, NewExtraction, NewFullCopy, NewSource, NewSourceVersion, SourceKind, SourceType,
     StoredBlob, StoredSource, StoredSourceVersion,
@@ -62,19 +63,22 @@ pub fn add_source(
     request: &SourceRequest,
 ) -> KbResult<FetchedSource> {
     require_propose(actor, "add a source")?;
-    fetch_and_record(conn, env, request)
+    fetch_and_record(conn, env, request, false)
 }
 
+/// Fetches and records a source. With `keep_full_copy` the source is set to keep a full copy,
+/// in the transaction that records this fetch, so a fetch that fails changes nothing.
 pub(crate) fn fetch_and_record(
     conn: &mut Connection,
     env: &Env<'_>,
     request: &SourceRequest,
+    keep_full_copy: bool,
 ) -> KbResult<FetchedSource> {
     let known = match source_repo::find_source_by_locator(conn, &request.locator)? {
         Some(id) => Some(source_repo::source(conn, id)?),
         None => None,
     };
-    let (id, ty, keep_full_copy) = match &known {
+    let (id, ty, kept) = match &known {
         Some(source) => (source.id, source.ty, source.keep_full_copy),
         None => (SourceId::new_random(), request.ty, false),
     };
@@ -89,7 +93,7 @@ pub(crate) fn fetch_and_record(
         id,
         locator: &request.locator,
         known_versions: &versions,
-        keep_full_copy,
+        keep_full_copy: kept || keep_full_copy,
     };
     let fetched = fetch(env, &source_ref, ty, request.file.as_ref())?;
     let tx = conn.transaction()?;
@@ -104,9 +108,11 @@ pub(crate) fn fetch_and_record(
                 publisher_id: None,
                 license: &LicenseStatus::Unknown,
                 license_text_ref: None,
-                keep_full_copy: false,
+                keep_full_copy,
             },
         )?;
+    } else if keep_full_copy && !kept {
+        source_repo::set_keep_full_copy(&tx, id, true)?;
     }
     let (version, new_version) = record_version(&tx, env, &fetched)?;
     tx.commit()?;
@@ -201,6 +207,10 @@ pub(crate) fn record_version(
                 made_on_device: env.device,
             },
         )?;
+        // This device now holds the files; `BlobPort` files each one under its hash.
+        for file in std::iter::once(&copy.original).chain(&copy.text) {
+            archive_report::file_added(tx, env.device, &file.hash, file.hash.as_str(), env.clock)?;
+        }
     }
     Ok((version, new_version))
 }

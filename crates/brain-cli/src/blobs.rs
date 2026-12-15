@@ -49,7 +49,7 @@ impl BlobPort for DirBlobs {
     fn put(&self, bytes: &[u8]) -> PortResult<BlobId> {
         let id = BlobId::of(bytes);
         let path = self.path(&id);
-        if path.is_file() {
+        if path.is_file() && std::fs::read(&path).map_err(failed)? == bytes {
             return Ok(id);
         }
         std::fs::create_dir_all(&self.dir).map_err(failed)?;
