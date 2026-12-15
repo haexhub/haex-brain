@@ -1,6 +1,6 @@
 use super::*;
 use crate::error::ClaimKindError;
-use crate::ids::{ClaimId, PageId};
+use crate::ids::{new_id, ClaimId, PageId};
 
 fn claim(
     class: ClaimClass,
@@ -10,7 +10,7 @@ fn claim(
 ) -> Result<Claim, ClaimKindError> {
     Claim::new(
         ClaimId::new_random(),
-        PageId::new_random(),
+        PageId::from_uuid(new_id()),
         class,
         ty,
         kind,

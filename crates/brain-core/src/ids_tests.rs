@@ -226,10 +226,64 @@ fn derivation_is_pinned_to_fixed_vectors() {
 }
 
 #[test]
-fn claim_and_page_ids_are_random_and_distinct() {
+fn claim_and_disagreement_ids_are_random_and_distinct() {
     assert_ne!(ClaimId::new_random(), ClaimId::new_random());
-    assert_ne!(PageId::new_random(), PageId::new_random());
     assert_ne!(DisagreementId::new_random(), DisagreementId::new_random());
+}
+
+#[test]
+fn expert_wiki_and_page_derivations_are_pinned_to_fixed_vectors() {
+    // Persisted ids must never change between releases. The values were computed by an
+    // independent implementation of the derivation, which also reproduces the vectors above.
+    let expert = derive_expert_id("Physik");
+    let wiki = derive_wiki_id(expert);
+    assert_eq!(expert.to_string(), "2a72d56e-c58a-5a68-801e-3fc12d3390d8");
+    assert_eq!(wiki.to_string(), "0595731a-255a-502e-ae3b-d66060bc09d9");
+    assert_eq!(
+        PageId::derive(wiki, "Pendel").to_string(),
+        "490f9910-df89-52f2-99f2-dafb999db28a"
+    );
+    assert_eq!(
+        PageId::derive(wiki, "Größe").to_string(),
+        "be403b91-1645-5c29-94f6-1e6dcb9f6f84"
+    );
+}
+
+#[test]
+fn expert_and_page_ids_derive_from_the_trimmed_name_and_title() {
+    let expert = derive_expert_id("Physik");
+    assert_eq!(derive_expert_id("  Physik\t"), expert);
+    assert_ne!(derive_expert_id("physik"), expert);
+    let wiki = derive_wiki_id(expert);
+    assert_eq!(
+        PageId::derive(wiki, " Pendel "),
+        PageId::derive(wiki, "Pendel")
+    );
+    assert_ne!(
+        PageId::derive(wiki, "pendel"),
+        PageId::derive(wiki, "Pendel")
+    );
+}
+
+#[test]
+fn a_page_id_depends_on_its_wiki_and_title_and_each_kind_has_its_own_namespace() {
+    let wiki = derive_wiki_id(derive_expert_id("Physik"));
+    let other_wiki = derive_wiki_id(derive_expert_id("Chemie"));
+    assert_ne!(
+        PageId::derive(wiki, "Pendel"),
+        PageId::derive(other_wiki, "Pendel")
+    );
+    assert_ne!(
+        PageId::derive(wiki, "Pendel"),
+        PageId::derive(wiki, "Masse")
+    );
+    // The same bytes under another kind give another id.
+    let expert = derive_expert_id("Physik");
+    assert_ne!(derive_wiki_id(expert), expert);
+    assert_ne!(
+        derive_expert_id("Pendel"),
+        PageId::derive(wiki, "Pendel").as_uuid()
+    );
 }
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
