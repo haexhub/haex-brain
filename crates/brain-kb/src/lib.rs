@@ -1,1 +1,15 @@
-//! Model-free facade of the knowledge base: read, search and propose.
+//! Model-free facade of the knowledge base: read, search and propose
+//! (contracts/knowledge-access.md). No language model takes part (FR-088); every caller, the
+//! user, the assistant or another agent, uses the same operations, limited only by its level.
+
+pub mod access;
+pub mod env;
+pub mod error;
+pub mod pages;
+pub mod propose;
+pub mod sources;
+pub mod upkeep;
+pub mod view;
+
+pub use env::Env;
+pub use error::{KbError, KbResult};
