@@ -8,8 +8,9 @@
 | `brain wiki search <query>` | Search claims without a model |
 | `brain intake propose <file>` | Offer a claim and source for intake; prints stage and check results |
 | `brain intake replay <proposal>` | Re-run intake using recorded model outputs only |
-| `brain sources add <locator> [--keep-full-copy]` | Fetch a source (only when permitted) and record its fingerprint; with `--keep-full-copy` also keep a full copy (FR-096) |
-| `brain sources keep-full-copy <source-id>` | Keep a full copy of an existing source: fetches it again and reports the version the copy belongs to, or why none could be made |
+| `brain sources add <locator> [--keep-full-copy]` | Fetch a source (only when permitted) and record its fingerprint; with `--keep-full-copy` also keep a full copy (FR-096), refused for a repository source because its exact commit can be fetched again |
+| `brain sources keep-full-copy <source-id>` | Keep a full copy of an existing source: fetches it again and reports the version the copy belongs to, or why none could be made; a repository source is refused because its exact commit can be fetched again |
+| `brain sources rate <source-id> --level <level> --reason <text>` | Record the user's credibility rating of a source (FR-009); added to the rating history, never replacing it |
 | `brain sources verify <quote-id>` | Re-run the mechanical quote check by fetching the source again (FR-097); prints the re-check state, including "original no longer reachable" (FR-098) |
 | `brain ask <question>` | Answer from the wiki, same output structure as `brain_ask` |
 | `brain run <task>` | Solve a task; prints the run report |
