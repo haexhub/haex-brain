@@ -3,6 +3,7 @@
 pub mod archive;
 pub mod fetch;
 pub mod git;
+pub mod html;
 pub mod license;
 pub mod pdf_port;
 pub mod permit;
