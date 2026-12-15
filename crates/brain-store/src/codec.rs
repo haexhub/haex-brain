@@ -88,33 +88,33 @@ pub(crate) fn with_savepoint<T>(
     let caller_transaction = !conn.is_autocommit();
     conn.execute_batch("SAVEPOINT brain_store_atomic_write")?;
     match operation() {
-        Ok(value) => {
-            conn.execute_batch("RELEASE SAVEPOINT brain_store_atomic_write")?;
-            Ok(value)
-        }
-        Err(error) => {
-            // SQLite may already have rolled the whole transaction back (a full database does),
-            // and then there is no savepoint left to undo. The cause of the failure is the error
-            // to report either way.
-            let rollback = conn.execute_batch(
-                "ROLLBACK TO SAVEPOINT brain_store_atomic_write;
-                 RELEASE SAVEPOINT brain_store_atomic_write",
-            );
-            if rollback.is_ok() || conn.is_autocommit() {
-                return Err(error);
-            }
+        Ok(value) => match conn.execute_batch("RELEASE SAVEPOINT brain_store_atomic_write") {
+            Ok(()) => Ok(value),
+            Err(error) => Err(rollback_failed(conn, caller_transaction, error.into())),
+        },
+        Err(error) => Err(rollback_failed(conn, caller_transaction, error)),
+    }
+}
 
-            // If this savepoint opened the transaction, a full rollback is safe and keeps a
-            // denied or otherwise failed savepoint rollback from leaving partial writes behind.
-            if !caller_transaction && conn.execute_batch("ROLLBACK").is_ok() {
-                return Err(error);
-            }
+fn rollback_failed(conn: &Connection, caller_transaction: bool, error: StoreError) -> StoreError {
+    // SQLite may already have rolled back the whole transaction, leaving no savepoint to undo.
+    let rollback = conn.execute_batch(
+        "ROLLBACK TO SAVEPOINT brain_store_atomic_write;
+         RELEASE SAVEPOINT brain_store_atomic_write",
+    );
+    if rollback.is_ok() || conn.is_autocommit() {
+        return error;
+    }
 
-            Err(StoreError::AtomicWriteRollback {
-                operation: Box::new(error),
-                rollback: rollback.expect_err("checked above"),
-            })
-        }
+    // If this savepoint opened the transaction, a full rollback is safe and leaves no writer
+    // transaction behind when release or savepoint cleanup failed.
+    if !caller_transaction && conn.execute_batch("ROLLBACK").is_ok() {
+        return error;
+    }
+
+    StoreError::AtomicWriteRollback {
+        operation: Box::new(error),
+        rollback: rollback.expect_err("checked above"),
     }
 }
 

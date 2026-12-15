@@ -9,7 +9,7 @@
 use brain_core::error::ValidationError;
 
 use crate::archive::{Archiver, Reading, SourceFetch, SourceRef, SourcesResult};
-use crate::html::{html_to_text, HTML_EXTRACTOR_VERSION};
+use crate::html::{html_to_text, xhtml_to_text, HTML_EXTRACTOR_VERSION};
 
 /// Recorded with the fingerprint of text that is read as decoded: text files, pages that are
 /// not HTML and repository files.
@@ -65,9 +65,13 @@ fn archive(
         metadata.content_type = default_content_type.map(str::to_owned);
     }
     metadata.revision = None;
-    let html = is_html(metadata.content_type.as_deref());
+    let content_type = metadata.content_type.as_deref();
+    let html = is_html(content_type);
+    let xhtml = is_xhtml(content_type);
     let decoded = String::from_utf8_lossy(&retrieved.fetched.bytes);
-    let (text, extractor_version) = if html {
+    let (text, extractor_version) = if xhtml {
+        (xhtml_to_text(&decoded), "xhtml-text/1 (html5ever 0.39)")
+    } else if html {
         (html_to_text(&decoded), HTML_EXTRACTOR_VERSION)
     } else {
         (decoded.into_owned(), PLAIN_TEXT_EXTRACTOR_VERSION)
@@ -87,5 +91,16 @@ fn is_html(content_type: Option<&str>) -> bool {
         let essence = content_type.split(';').next().unwrap_or_default().trim();
         essence.eq_ignore_ascii_case("text/html")
             || essence.eq_ignore_ascii_case("application/xhtml+xml")
+    })
+}
+
+fn is_xhtml(content_type: Option<&str>) -> bool {
+    content_type.is_some_and(|content_type| {
+        content_type
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .eq_ignore_ascii_case("application/xhtml+xml")
     })
 }
