@@ -174,7 +174,7 @@ fn fetch_sources(
         }
         cited.push(Cited {
             request: quote.source.clone(),
-            source: fetch_and_record(conn, env, &quote.source)?,
+            source: fetch_and_record(conn, env, &quote.source, false)?,
             language: quote.language.clone(),
         });
     }
