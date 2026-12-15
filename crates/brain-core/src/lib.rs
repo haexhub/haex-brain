@@ -14,6 +14,7 @@ pub mod package;
 pub mod ports;
 pub mod ports_fakes;
 pub mod quote;
+pub mod recheck;
 pub mod search_rank;
 pub mod settings;
 pub mod validate;
