@@ -91,6 +91,51 @@ fn an_excerpt_of_another_span_is_refused() {
 }
 
 #[test]
+fn an_excerpt_whose_text_at_the_quote_offsets_is_not_the_quote_is_refused() {
+    let (mut conn, version) = seeded();
+    let proposal = proposal(version);
+    let mut evidence = evidence(&proposal);
+    let rules = &vocabulary().language("de").unwrap().sentences;
+    // The same quote span, cut from a text that states another mass at those offsets.
+    let altered = ExtractedText::new(SOURCE_TEXT.replace("0,50 kg", "0,75 kg"));
+    let span = evidence[0].excerpt.quote_span();
+    evidence[0].excerpt = evidence_excerpt(&altered, span, rules).unwrap();
+    let result = write(&mut conn, &proposal, &evidence);
+    assert!(
+        matches!(&result, Err(StoreError::Invalid { reason, .. }) if reason.contains("offsets")),
+        "{result:?}"
+    );
+    refused(result, "excerpt", &conn);
+}
+
+#[test]
+fn a_quote_ending_in_a_line_end_hyphen_is_compared_as_the_whole_text_normalizes_it() {
+    // Its exact text keeps the line break, which normalized alone would end the quote in a
+    // space; the whole extraction joins the hyphen to the next line instead.
+    const TEXT: &str = "Vorwort. Ein Pendel mit der Masse m = 0,50 kg wird ausgelenkt-\nbar. Ende.";
+    const HYPHEN_QUOTE: &str = "Ein Pendel mit der Masse m = 0,50 kg wird ausgelenkt-";
+    let mut conn = common::db();
+    seed_wiki(&mut conn);
+    let version = add_version(
+        &conn,
+        add_source(&conn, 10, "file:notes.txt"),
+        TEXT.as_bytes(),
+    );
+    let mut draft = draft(version, 100, Content::Structured(pendulum(0.5)));
+    draft.quotes[0].text = HYPHEN_QUOTE.to_owned();
+    let proposal = integrated_in(version, TEXT, draft, &[]);
+    let verified = &proposal.checked().unwrap().quotes[0].verified;
+    assert_ne!(
+        ExtractedText::new(verified.exact_text())
+            .normalized()
+            .as_str(),
+        verified.normalized_text()
+    );
+    write(&mut conn, &proposal, &evidence_in(TEXT, &proposal)).unwrap();
+    assert_eq!(stored(&conn).text, format!("{HYPHEN_QUOTE}\n"));
+}
+
+#[test]
 fn an_extraction_of_another_version_is_refused() {
     let (mut conn, version) = seeded();
     let other_source = add_source(&conn, 11, "file:other.txt");

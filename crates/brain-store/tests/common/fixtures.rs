@@ -196,7 +196,12 @@ pub fn add_extraction(
 /// The extraction, excerpt and page of every quote `proposal` accepted from `SOURCE_TEXT`, as
 /// [`add_version`] recorded its extraction.
 pub fn evidence(proposal: &Proposal) -> Vec<QuoteEvidence> {
-    let text = ExtractedText::new(SOURCE_TEXT);
+    evidence_in(SOURCE_TEXT, proposal)
+}
+
+/// [`evidence`] for quotes accepted from `source_text`.
+pub fn evidence_in(source_text: &str, proposal: &Proposal) -> Vec<QuoteEvidence> {
+    let text = ExtractedText::new(source_text);
     let fingerprint = extraction_fingerprint(&text, EXTRACTOR).unwrap();
     let rules = &vocabulary().language("de").unwrap().sentences;
     proposal
@@ -290,9 +295,19 @@ pub fn free_text_position(version: SourceVersionId, claim: u128) -> Draft {
 
 /// Runs the checks of `brain-core` against the archived text of `version`.
 pub fn check(version: SourceVersionId, draft: Draft, existing: &[ExistingClaim]) -> Proposal {
+    check_in(version, SOURCE_TEXT, draft, existing)
+}
+
+/// [`check`] against `text` as the archived text of `version`.
+pub fn check_in(
+    version: SourceVersionId,
+    text: &str,
+    draft: Draft,
+    existing: &[ExistingClaim],
+) -> Proposal {
     let sources = [SourceMaterial {
         version,
-        text: SOURCE_TEXT,
+        text,
         language: "de",
         origin: SourceOrigin::External,
     }];
@@ -308,7 +323,17 @@ pub fn check(version: SourceVersionId, draft: Draft, existing: &[ExistingClaim])
 
 /// A proposal that passed the checks and was integrated by the user.
 pub fn integrated(version: SourceVersionId, draft: Draft, existing: &[ExistingClaim]) -> Proposal {
-    let mut proposal = check(version, draft, existing);
+    integrated_in(version, SOURCE_TEXT, draft, existing)
+}
+
+/// [`integrated`] against `text` as the archived text of `version`.
+pub fn integrated_in(
+    version: SourceVersionId,
+    text: &str,
+    draft: Draft,
+    existing: &[ExistingClaim],
+) -> Proposal {
+    let mut proposal = check_in(version, text, draft, existing);
     assert_eq!(
         proposal.stage(),
         Stage::Checked,
