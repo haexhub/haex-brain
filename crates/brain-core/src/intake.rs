@@ -39,6 +39,17 @@ impl Stage {
             Stage::Rejected => "rejected",
         }
     }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        [
+            Self::Proposed,
+            Self::Checked,
+            Self::Integrated,
+            Self::Rejected,
+        ]
+        .into_iter()
+        .find(|stage| stage.as_str() == name)
+    }
 }
 
 /// How far one check got.
