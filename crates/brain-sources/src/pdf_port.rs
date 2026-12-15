@@ -68,6 +68,7 @@ impl PdfTextPort for NativePdfText {
             Ok(Ok(text)) => Ok(PdfText {
                 text,
                 extractor_version: NATIVE_EXTRACTOR_VERSION.to_owned(),
+                page_starts: None,
             }),
             Ok(Err(error)) => Err(failed(format!("cannot read the PDF: {error}"))),
             Err(_) => Err(failed(

@@ -1,12 +1,13 @@
-//! In-memory fakes of the ports for tests: a fixed clock, content-addressed memory blobs, a
-//! scripted fetch, a scripted PDF extractor, a permit list and a table of actors.
+//! In-memory fakes of the ports for tests: a fixed clock, content-addressed memory blobs that
+//! count their writes, a scripted fetch (including repository files at a revision), a scripted
+//! PDF extractor, a permit list and a table of actors.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::actor::Actor;
 use crate::error::PortError;
-use crate::ids::{normalize_locator, BlobId};
+use crate::ids::{normalize_locator, BlobId, RepositoryPath};
 use crate::ports::{
     ActorPort, BlobPort, ClockPort, FetchPort, Fetched, PdfText, PdfTextPort, PermitPort,
     PortResult, Timestamp,
@@ -42,15 +43,27 @@ impl ClockPort for FixedClock {
 }
 
 #[derive(Debug, Default)]
-pub struct MemoryBlobs(Mutex<BTreeMap<BlobId, Vec<u8>>>);
+struct BlobStore {
+    blobs: BTreeMap<BlobId, Vec<u8>>,
+    writes: usize,
+}
+
+#[derive(Debug, Default)]
+pub struct MemoryBlobs(Mutex<BlobStore>);
 
 impl MemoryBlobs {
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Every `put` so far, repeated ones included, so a test can assert that no full copy was
+    /// written.
+    pub fn writes(&self) -> usize {
+        locked(&self.0).writes
+    }
+
     pub fn len(&self) -> usize {
-        locked(&self.0).len()
+        locked(&self.0).blobs.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -68,34 +81,51 @@ fn blob_not_found(id: &BlobId) -> PortError {
 impl BlobPort for MemoryBlobs {
     fn put(&self, bytes: &[u8]) -> PortResult<BlobId> {
         let id = BlobId::of(bytes);
-        locked(&self.0).insert(id.clone(), bytes.to_vec());
+        let mut store = locked(&self.0);
+        store.writes += 1;
+        store.blobs.insert(id.clone(), bytes.to_vec());
         Ok(id)
     }
 
     fn get(&self, id: &BlobId) -> PortResult<Vec<u8>> {
         locked(&self.0)
+            .blobs
             .get(id)
             .cloned()
             .ok_or_else(|| blob_not_found(id))
     }
 
     fn exists(&self, id: &BlobId) -> PortResult<bool> {
-        Ok(locked(&self.0).contains_key(id))
+        Ok(locked(&self.0).blobs.contains_key(id))
     }
 
     fn delete(&self, id: &BlobId) -> PortResult<()> {
         locked(&self.0)
+            .blobs
             .remove(id)
             .map(|_| ())
             .ok_or_else(|| blob_not_found(id))
     }
 }
 
+/// Repository, revision and path of a file read.
+type FileKey = (String, String, String);
+
+fn file_key(repository: &str, revision: &str, path: &RepositoryPath) -> FileKey {
+    (
+        repository.to_owned(),
+        revision.to_owned(),
+        path.as_str().to_owned(),
+    )
+}
+
 #[derive(Debug, Default)]
 struct FetchScript {
     answers: BTreeMap<String, PortResult<Fetched>>,
+    files: BTreeMap<FileKey, PortResult<Fetched>>,
     revisions: BTreeMap<String, Vec<String>>,
     calls: Vec<String>,
+    file_calls: Vec<FileKey>,
 }
 
 /// A fetch that answers from a script and records every call, including the ones it cannot
@@ -127,9 +157,39 @@ impl ScriptedFetch {
             .insert(locator.to_owned(), revisions);
     }
 
-    /// Locators of every call so far, in order.
+    /// Sets (or replaces) the answer for one file of a repository at a revision.
+    pub fn respond_file(
+        &self,
+        repository: &str,
+        revision: &str,
+        path: &RepositoryPath,
+        fetched: Fetched,
+    ) {
+        locked(&self.0)
+            .files
+            .insert(file_key(repository, revision, path), Ok(fetched));
+    }
+
+    pub fn fail_file(
+        &self,
+        repository: &str,
+        revision: &str,
+        path: &RepositoryPath,
+        error: PortError,
+    ) {
+        locked(&self.0)
+            .files
+            .insert(file_key(repository, revision, path), Err(error));
+    }
+
+    /// Locators of every call so far, in order; a file read counts with its repository.
     pub fn calls(&self) -> Vec<String> {
         locked(&self.0).calls.clone()
+    }
+
+    /// Repository, revision and path of every file read so far, in order.
+    pub fn file_calls(&self) -> Vec<(String, String, String)> {
+        locked(&self.0).file_calls.clone()
     }
 }
 
@@ -159,6 +219,24 @@ impl FetchPort for ScriptedFetch {
             .get(locator)
             .cloned()
             .ok_or_else(|| fetch_not_found(locator))
+    }
+
+    fn fetch_file_at_revision(
+        &self,
+        repository: &str,
+        revision: &str,
+        path: &RepositoryPath,
+    ) -> PortResult<Fetched> {
+        let key = file_key(repository, revision, path);
+        let mut script = locked(&self.0);
+        script.calls.push(repository.to_owned());
+        script.file_calls.push(key.clone());
+        script.files.get(&key).cloned().unwrap_or_else(|| {
+            Err(fetch_not_found(&format!(
+                "{repository} at {revision}: {}",
+                path.as_str()
+            )))
+        })
     }
 }
 

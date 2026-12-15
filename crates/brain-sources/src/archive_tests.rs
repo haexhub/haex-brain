@@ -242,6 +242,7 @@ fn extracted_text_is_kept_next_to_the_original() {
     let text = PdfText {
         text: "Schwarzschild radius".into(),
         extractor_version: "pdf-extract 0.12".into(),
+        page_starts: None,
     };
     let version = new_version(
         world
@@ -297,6 +298,7 @@ fn a_blank_extractor_version_is_refused_before_anything_is_stored() {
     let text = PdfText {
         text: "words".into(),
         extractor_version: "".into(),
+        page_starts: None,
     };
     let error = world
         .archiver(DEVICE)
@@ -337,6 +339,7 @@ fn a_failing_text_put_yields_no_version_and_names_the_cause() {
     let text = PdfText {
         text: "words".into(),
         extractor_version: "v1".into(),
+        page_starts: None,
     };
     let error = world
         .archiver(DEVICE)

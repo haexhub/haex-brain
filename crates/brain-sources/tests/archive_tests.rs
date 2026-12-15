@@ -258,6 +258,7 @@ fn pdf_text(text: &str) -> PdfText {
     PdfText {
         text: text.to_owned(),
         extractor_version: "pdf-extract 0.12 (vault)".to_owned(),
+        page_starts: None,
     }
 }
 
