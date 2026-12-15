@@ -464,3 +464,27 @@ fn the_original_excerpt_keeps_ligatures_paragraph_breaks_and_windows_line_ends()
         "Wir \u{fb01}nden das.\r\n\r\nUnd mehr."
     );
 }
+
+#[test]
+fn a_word_cut_never_splits_the_expansion_of_one_source_character() {
+    // U+FDFA is one character that NFKC expands into four words; a word cut whose budget runs
+    // out inside that expansion must not start or end between those words.
+    for k in (190..230).chain(370..410) {
+        let words: Vec<String> = (0..600).map(|i| format!("wort{i}")).collect();
+        let text = words
+            .join(" ")
+            .replace(&format!(" {} ", words[k]), " \u{fdfa} ");
+        // `excerpt` also checks that the original slice normalizes to the excerpt text.
+        let found = excerpt(&text, "de", "wort300 wort301");
+        assert_eq!(found.cut(), ExcerptCut::Words);
+        let extracted = ExtractedText::new(text.as_str());
+        let normalized = extracted.normalized();
+        let (start, end) = (found.span().start() as usize, found.span().end() as usize);
+        let origin = normalized.original_range(start..end).unwrap();
+        assert_eq!(
+            normalized.normalized_range_for_original(origin),
+            Some(start..end),
+            "the cut near the ligature at word {k} lies inside its expansion"
+        );
+    }
+}
