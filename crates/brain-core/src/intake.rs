@@ -317,6 +317,8 @@ fn step<T>(result: Result<T, Rejection>, slot: &mut Check) -> Result<T, Rejectio
 #[cfg(test)]
 mod duplicate_frame_tests;
 #[cfg(test)]
+mod extraction_tests;
+#[cfg(test)]
 #[path = "intake_tests.rs"]
 mod intake_tests;
 #[cfg(test)]
