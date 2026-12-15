@@ -242,7 +242,7 @@ fn ordered(found: Vec<(u32, ClaimView)>) -> Vec<ClaimView> {
 }
 
 fn expert_wiki(conn: &Connection, expert: Option<&str>) -> KbResult<Option<Uuid>> {
-    let Some(name) = expert else {
+    let Some(name) = expert.map(str::trim) else {
         return Ok(None);
     };
     match wiki_repo::find_expert(conn, name)? {

@@ -3,11 +3,10 @@
 
 use brain_core::actor::Actor;
 use brain_core::claim::Claim;
-use brain_core::ids::PageId;
+use brain_core::ids::{derive_expert_id, derive_wiki_id, PageId};
 use brain_store::wiki_repo::{self, NewExpert, NewPage, PageKind, StoredExpert, StoredPage};
 use brain_store::StoreError;
 use rusqlite::Connection;
-use uuid::Uuid;
 
 use crate::access::{require_own, require_read};
 use crate::error::{KbError, KbResult};
@@ -20,7 +19,9 @@ pub struct PageView {
 }
 
 /// Adds a page to the wiki of `expert`. An expert that does not exist yet is created with its
-/// one wiki (FR-001); a title that the wiki already has is refused.
+/// one wiki (FR-001); a title that the wiki already has is refused. The ids of expert, wiki and
+/// page derive from the trimmed name and title, so two devices that add the same page offline
+/// create the same rows.
 pub fn add_page(
     conn: &mut Connection,
     actor: &Actor,
@@ -44,7 +45,7 @@ pub fn add_page(
             "the wiki of {expert} already has a page {title:?}"
         )));
     }
-    let id = PageId::new_random();
+    let id = PageId::derive(wiki_id, title);
     wiki_repo::add_page(
         conn,
         &NewPage {
@@ -58,11 +59,12 @@ pub fn add_page(
 }
 
 fn create_expert(conn: &mut Connection, name: &str) -> KbResult<StoredExpert> {
+    let expert_id = derive_expert_id(name);
     wiki_repo::create_expert_with_wiki(
         conn,
         &NewExpert {
-            expert_id: Uuid::new_v4(),
-            wiki_id: Uuid::new_v4(),
+            expert_id,
+            wiki_id: derive_wiki_id(expert_id),
             name,
             domain_description: "",
         },
@@ -75,7 +77,7 @@ fn create_expert(conn: &mut Connection, name: &str) -> KbResult<StoredExpert> {
     })
 }
 
-/// The page with this title in the wiki of `expert`.
+/// The page with this title in the wiki of `expert`, both trimmed as when the page was added.
 pub fn find_page(
     conn: &Connection,
     actor: &Actor,
@@ -83,6 +85,7 @@ pub fn find_page(
     title: &str,
 ) -> KbResult<StoredPage> {
     require_read(actor, "read a page")?;
+    let (expert, title) = (expert.trim(), title.trim());
     let missing = |what: &'static str, id: &str| {
         KbError::Store(StoreError::NotFound {
             what,

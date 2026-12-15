@@ -2,7 +2,9 @@
 //!
 //! Random UUIDs identify what a wiki creates itself. A source version, a source extraction, a
 //! quote and a model identity get UUIDs *derived* from their content, so the same inputs always
-//! give the same id.
+//! give the same id. Experts, wikis and pages, which two devices may create offline, get ids
+//! derived from their natural keys, so concurrent creation yields one row instead of a sync
+//! conflict.
 //! `source_id` is random per wiki; ids derived from it are therefore local to a wiki. Matching
 //! across wikis goes through [`CrossWikiKey`] (archive hash, normalised locator, normalised
 //! span) and never through these ids.
@@ -40,6 +42,18 @@ pub(crate) fn derive_id(kind: &str, parts: &[&[u8]]) -> Uuid {
         name.extend_from_slice(part);
     }
     Uuid::new_v5(&namespace, &name)
+}
+
+/// The id of the expert with this name, trimmed. Equal ids mean equal trimmed names, so two
+/// devices that add the same expert create the same row.
+pub fn derive_expert_id(name: &str) -> Uuid {
+    derive_id("expert", &[name.trim().as_bytes()])
+}
+
+/// The id of the one wiki of an expert (FR-001): equal ids mean the same expert, exactly as the
+/// `UNIQUE (expert_id)` of the wiki table.
+pub fn derive_wiki_id(expert: Uuid) -> Uuid {
+    derive_id("wiki", &[expert.as_bytes()])
 }
 
 macro_rules! uuid_newtype {
@@ -94,7 +108,7 @@ uuid_newtype!(
     ClaimId
 );
 uuid_newtype!(
-    /// Random id of a page; a frame is a page of kind `frame`.
+    /// Derived from the wiki id and the trimmed title; a frame is a page of kind `frame`.
     PageId
 );
 uuid_newtype!(
@@ -115,8 +129,14 @@ impl ClaimId {
 }
 
 impl PageId {
-    pub fn new_random() -> Self {
-        Self(new_id())
+    /// The id of the page with this title, trimmed, in a wiki: equal ids mean the same wiki and
+    /// the same trimmed title, exactly as the `UNIQUE (wiki_id, title)` of the page table for
+    /// titles stored trimmed.
+    pub fn derive(wiki: Uuid, title: &str) -> Self {
+        Self(derive_id(
+            "page",
+            &[wiki.as_bytes(), title.trim().as_bytes()],
+        ))
     }
 }
 
