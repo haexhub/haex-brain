@@ -1,0 +1,268 @@
+//! Reading the knowledge base without a model (FR-088): `ask`, `search` and `where_from` of
+//! contracts/knowledge-access.md. Results come in the order of `brain-core::search_rank`, so the
+//! same wiki and the same question always give the same answer (FR-042).
+//!
+//! `ask` uses claims for a task: an expired claim is revalidated by fetching its sources again
+//! when they are permitted, otherwise it is delivered with a visible warning (FR-049). `search`
+//! and `where_from` only read and show an expired claim with its warning.
+
+use std::collections::BTreeMap;
+
+use brain_core::actor::Actor;
+use brain_core::claim::Atom;
+use brain_core::freshness::Freshness;
+use brain_core::ids::{ClaimId, QuoteId};
+use brain_core::intake::Content;
+use brain_core::search_rank::{rank, Candidate};
+use brain_store::wiki_repo::{self, QuoteRef};
+use brain_store::{fts, StoreError};
+use rusqlite::Connection;
+use uuid::Uuid;
+
+use crate::access::require_read;
+use crate::env::Env;
+use crate::error::KbResult;
+use crate::recheck::{revalidate_claim, Revalidation};
+use crate::view::{claim_view, origin, ClaimView, QuoteView, Warning};
+
+/// Most hits read from the full-text index per word or query.
+const SEARCH_LIMIT: usize = 10_000;
+
+#[derive(Debug, Clone)]
+pub struct Answer {
+    /// Relevant claims, best first.
+    pub claims: Vec<ClaimView>,
+    /// What the wiki could not answer.
+    pub gaps: Vec<String>,
+}
+
+/// What `search` looks for.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Query {
+    /// Every word must occur in the claim.
+    Terms(String),
+    /// Structured claims about the subject, the property when given, and every scope atom.
+    Structured {
+        subject: Atom,
+        property: Option<Atom>,
+        scope: Vec<Atom>,
+    },
+}
+
+/// Claims relevant to a question: a claim is relevant by the number of the question's words it
+/// holds. Expired claims are revalidated or warned about (FR-049).
+pub fn ask(
+    conn: &mut Connection,
+    env: &Env<'_>,
+    actor: &Actor,
+    question: &str,
+    expert: Option<&str>,
+) -> KbResult<Answer> {
+    require_read(actor, "ask")?;
+    let wiki = expert_wiki(conn, expert)?;
+    let mut relevance: BTreeMap<ClaimId, u32> = BTreeMap::new();
+    for word in question_words(env, question)? {
+        for hit in fts::search(conn, env.device, &word, SEARCH_LIMIT)? {
+            *relevance.entry(hit.claim_id).or_default() += 1;
+        }
+    }
+    let mut found = Vec::new();
+    for (id, relevance) in relevance {
+        let view = claim_view(conn, env, id)?;
+        if wiki.is_some_and(|wiki| view.page.wiki_id != wiki) {
+            continue;
+        }
+        let view = if view.freshness.is_expired() {
+            use_expired(conn, env, view)?
+        } else {
+            view
+        };
+        found.push((relevance, view));
+    }
+    let claims = ordered(found);
+    let gaps = if claims.is_empty() {
+        vec![format!("the wiki holds no claim for: {}", question.trim())]
+    } else {
+        Vec::new()
+    };
+    Ok(Answer { claims, gaps })
+}
+
+/// Ranked claims for terms or a structured query, with the same fields as `ask`.
+pub fn search(
+    conn: &Connection,
+    env: &Env<'_>,
+    actor: &Actor,
+    query: &Query,
+    expert: Option<&str>,
+) -> KbResult<Vec<ClaimView>> {
+    require_read(actor, "search")?;
+    let wiki = expert_wiki(conn, expert)?;
+    let hits: Vec<(u32, ClaimId)> = match query {
+        Query::Terms(terms) => {
+            // The terms as written, then with controlled terms as their ids, as structured
+            // claims are indexed; a claim found both ways keeps its first place.
+            let mut ids: Vec<ClaimId> = Vec::new();
+            for query in [terms.clone(), with_term_ids(env, terms)?] {
+                for hit in fts::search(conn, env.device, &query, SEARCH_LIMIT)? {
+                    if !ids.contains(&hit.claim_id) {
+                        ids.push(hit.claim_id);
+                    }
+                }
+            }
+            let count = ids.len();
+            ids.into_iter()
+                .enumerate()
+                .map(|(index, id)| (relevance(count - index), id))
+                .collect()
+        }
+        Query::Structured {
+            subject,
+            property,
+            scope,
+        } => {
+            let mut hits = Vec::new();
+            for hit in fts::lookup_structured(conn, subject, property.as_ref())? {
+                if in_scope(conn, hit.claim_id, scope)? {
+                    hits.push((1, hit.claim_id));
+                }
+            }
+            hits
+        }
+    };
+    let mut found = Vec::new();
+    for (relevance, id) in hits {
+        let view = with_expiry_warning(claim_view(conn, env, id)?);
+        if wiki.is_none_or(|wiki| view.page.wiki_id == wiki) {
+            found.push((relevance, view));
+        }
+    }
+    Ok(ordered(found))
+}
+
+/// Where a claim comes from (FR-011): its quotes with evidence and provenance, the re-check
+/// state, credibility and, for a source with a full copy, where that copy is.
+pub fn where_from(
+    conn: &Connection,
+    env: &Env<'_>,
+    actor: &Actor,
+    claim: ClaimId,
+) -> KbResult<ClaimView> {
+    require_read(actor, "show where a claim comes from")?;
+    Ok(with_expiry_warning(claim_view(conn, env, claim)?))
+}
+
+/// One quote with its provenance and re-check state, as recorded.
+pub fn quote_origin(
+    conn: &Connection,
+    env: &Env<'_>,
+    actor: &Actor,
+    quote: QuoteId,
+) -> KbResult<QuoteView> {
+    require_read(actor, "show a quote")?;
+    Ok(match wiki_repo::quote(conn, quote)? {
+        QuoteRef::Present(quote) => QuoteView::Present(Box::new(origin(conn, env, *quote)?)),
+        QuoteRef::Removed(marker) => QuoteView::Removed(marker),
+    })
+}
+
+/// The words of a question, and the id of every controlled term it names in any language: a
+/// structured claim is indexed by its language-neutral term ids, not by the surface forms.
+fn question_words(env: &Env<'_>, question: &str) -> KbResult<Vec<String>> {
+    let mut words: Vec<String> = question
+        .split_whitespace()
+        .filter(|word| word.chars().any(char::is_alphanumeric))
+        .map(str::to_owned)
+        .collect();
+    for code in env.vocabulary.language_codes() {
+        let language = env.vocabulary.language(code)?;
+        let terms = language.terms.find_in(question, &language.sentences);
+        words.extend(terms.into_iter().map(|term| term.id));
+    }
+    words.sort_unstable();
+    words.dedup();
+    Ok(words)
+}
+
+/// The words of `terms`, each surface form of a controlled term replaced by the term's id.
+fn with_term_ids(env: &Env<'_>, terms: &str) -> KbResult<String> {
+    let mut words = Vec::new();
+    for word in terms.split_whitespace() {
+        let mut id = None;
+        for code in env.vocabulary.language_codes() {
+            let language = env.vocabulary.language(code)?;
+            if let [term] = &language.terms.find_in(word, &language.sentences)[..] {
+                id.get_or_insert(term.id.clone());
+            }
+        }
+        words.push(id.unwrap_or_else(|| word.to_owned()));
+    }
+    Ok(words.join(" "))
+}
+
+fn relevance(points: usize) -> u32 {
+    u32::try_from(points).unwrap_or(u32::MAX)
+}
+
+fn with_expiry_warning(mut view: ClaimView) -> ClaimView {
+    if let Freshness::Expired { since } = view.freshness {
+        view.warnings.push(Warning::Expired { since });
+    }
+    view
+}
+
+/// An expired claim used for a task: revalidated when its sources may be fetched, and read
+/// again afterwards; still expired, or not permitted, it carries the warning.
+fn use_expired(conn: &mut Connection, env: &Env<'_>, view: ClaimView) -> KbResult<ClaimView> {
+    match revalidate_claim(conn, env, view.claim.id)? {
+        Revalidation::NotPermitted { .. } => Ok(with_expiry_warning(view)),
+        Revalidation::Checked(_) => Ok(with_expiry_warning(claim_view(conn, env, view.claim.id)?)),
+    }
+}
+
+fn ordered(found: Vec<(u32, ClaimView)>) -> Vec<ClaimView> {
+    let candidates: Vec<Candidate> = found
+        .iter()
+        .map(|(relevance, view)| Candidate {
+            claim: view.claim.id,
+            relevance: *relevance,
+            credibility: view.credibility.level,
+            expired: view.freshness.is_expired(),
+            disagreement: None,
+        })
+        .collect();
+    let mut by_id: BTreeMap<ClaimId, ClaimView> = found
+        .into_iter()
+        .map(|(_, view)| (view.claim.id, view))
+        .collect();
+    rank(&candidates)
+        .into_iter()
+        .filter_map(|id| by_id.remove(&id))
+        .collect()
+}
+
+fn expert_wiki(conn: &Connection, expert: Option<&str>) -> KbResult<Option<Uuid>> {
+    let Some(name) = expert else {
+        return Ok(None);
+    };
+    match wiki_repo::find_expert(conn, name)? {
+        Some(expert) => Ok(Some(expert.wiki_id)),
+        None => Err(StoreError::NotFound {
+            what: "expert",
+            id: name.to_owned(),
+        }
+        .into()),
+    }
+}
+
+fn in_scope(conn: &Connection, claim: ClaimId, scope: &[Atom]) -> KbResult<bool> {
+    if scope.is_empty() {
+        return Ok(true);
+    }
+    Ok(
+        match wiki_repo::current_revision(conn, claim)?.map(|r| r.content) {
+            Some(Content::Structured(value)) => scope.iter().all(|atom| value.scope.contains(atom)),
+            _ => false,
+        },
+    )
+}
