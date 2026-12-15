@@ -1,6 +1,6 @@
 //! The source repository: sources with their license and full-copy request, version
 //! fingerprints derived from source and archive hash, extractions, full copies with shared blob
-//! rows, rating history and blob locations (T030, T048, T063g, FR-006, FR-007, FR-008, FR-096).
+//! rows and rating history (T030, T048, T063g, FR-006, FR-007, FR-008, FR-096).
 
 mod common;
 
@@ -12,7 +12,7 @@ use brain_store::source_repo::{
 };
 use brain_store::StoreError;
 use common::fixtures::*;
-use common::{count, db, rows, DEVICE, OTHER_DEVICE, UNKNOWN_DEVICE};
+use common::{count, db, rows, DEVICE};
 use rusqlite::Connection;
 
 fn version<'a>(source: SourceId, bytes: &[u8]) -> NewSourceVersion<'a> {
@@ -336,6 +336,32 @@ fn repository_source(conn: &Connection, n: u128, locator: &str) -> SourceId {
 }
 
 #[test]
+fn a_repository_version_gets_no_full_copy_even_when_one_is_requested() {
+    let conn = db();
+    let locator = "https://example.org/repo.git";
+    let source = repository_source(&conn, 1, locator);
+    source_repo::set_keep_full_copy(&conn, source, true).unwrap();
+    let new = repository_version(source, locator, COMMIT);
+    let added = source_repo::add_source_version(&conn, &new).unwrap();
+    let record = StoredBlob {
+        hash: new.archive_hash.clone(),
+        size: 1,
+    };
+    let result = full_copy(&conn, added.id, &record);
+    assert!(
+        matches!(
+            result,
+            Err(StoreError::Invalid {
+                field: "full copy",
+                ..
+            })
+        ),
+        "{result:?}"
+    );
+    assert_eq!((rows(&conn, "full_copy"), rows(&conn, "blob")), (0, 0));
+}
+
+#[test]
 fn a_version_of_an_unknown_source_is_refused() {
     let conn = db();
     let result = source_repo::add_source_version(&conn, &version(source_id(404), b"orphan"));
@@ -420,58 +446,4 @@ fn sources_that_rely_on_another_are_recorded_once() {
     );
     assert!(source_repo::relies_on(&conn, primary).unwrap().is_empty());
     assert!(source_repo::add_relies_on(&conn, primary, primary).is_err());
-}
-
-// ---- where files are held ----
-
-#[test]
-fn a_device_records_where_it_holds_a_file_and_when_it_no_longer_does() {
-    let conn = db();
-    let source = add_kept_source(&conn, 1, "file:a.txt");
-    let version = add_version(&conn, source, b"alpha");
-    let hash = add_full_copy(&conn, version, b"alpha");
-
-    assert_eq!(
-        source_repo::blob_location(&conn, DEVICE, &hash).unwrap(),
-        None
-    );
-    source_repo::record_blob_location(&conn, DEVICE, &hash, "al/pha").unwrap();
-    let location = source_repo::blob_location(&conn, DEVICE, &hash)
-        .unwrap()
-        .unwrap();
-    assert_eq!((location.path.as_str(), location.present), ("al/pha", true));
-    assert_eq!(
-        source_repo::blob_location(&conn, OTHER_DEVICE, &hash).unwrap(),
-        None
-    );
-
-    source_repo::mark_blob_absent(&conn, DEVICE, &hash).unwrap();
-    assert!(
-        !source_repo::blob_location(&conn, DEVICE, &hash)
-            .unwrap()
-            .unwrap()
-            .present
-    );
-    source_repo::record_blob_location(&conn, DEVICE, &hash, "al/pha").unwrap();
-    assert!(
-        source_repo::blob_location(&conn, DEVICE, &hash)
-            .unwrap()
-            .unwrap()
-            .present
-    );
-}
-
-#[test]
-fn a_location_needs_a_registered_device_and_a_known_blob() {
-    let conn = db();
-    let source = add_kept_source(&conn, 1, "file:a.txt");
-    let version = add_version(&conn, source, b"alpha");
-    let hash = add_full_copy(&conn, version, b"alpha");
-    assert!(source_repo::record_blob_location(&conn, UNKNOWN_DEVICE, &hash, "al/pha").is_err());
-    assert!(
-        source_repo::record_blob_location(&conn, DEVICE, &BlobId::of(b"never stored"), "x/y")
-            .is_err()
-    );
-    assert!(source_repo::record_blob_location(&conn, DEVICE, &hash, "/absolute").is_err());
-    assert_eq!(rows(&conn, "blob_location_no_sync"), 0);
 }

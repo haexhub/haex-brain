@@ -218,6 +218,14 @@ BEGIN
     SELECT RAISE(ABORT, 'full_copy: the original must be the bytes the version was fingerprinted from');
 END;
 
+CREATE TRIGGER full_copy_not_of_a_repository BEFORE INSERT ON full_copy
+WHEN EXISTS (
+    SELECT 1 FROM source_version v JOIN source s ON s.id = v.source_id
+    WHERE v.id = NEW.source_version_id AND s.type = 'repository')
+BEGIN
+    SELECT RAISE(ABORT, 'full_copy: a repository version has none, its commit can be fetched again');
+END;
+
 -- The extracted texts of a full copy that differ from its original, one per extraction, so an
 -- extractor or normalizer upgrade never overwrites an earlier one.
 CREATE TABLE full_copy_extraction (

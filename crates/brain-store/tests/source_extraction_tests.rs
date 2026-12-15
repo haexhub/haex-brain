@@ -1,7 +1,8 @@
 //! Extractions and full copies in the source repository (T063g, FR-006, FR-096, FR-097): a
 //! re-extraction is another extraction of the same version, recording one again changes nothing,
-//! and a full copy holds the fingerprinted bytes, shares blob rows and keeps one text per
-//! extraction. Whether a full copy is kept at all: `source_repo_tests`.
+//! and a full copy holds the fingerprinted bytes, shares blob rows, keeps one text per
+//! extraction, and each device records where it holds the files. Whether a full copy is kept at
+//! all: `source_repo_tests`.
 
 mod common;
 
@@ -14,7 +15,7 @@ use brain_store::history_removal::{remove_permanently, OwnerRemoval, RemovalTarg
 use brain_store::source_repo::{self, NewExtraction, NewFullCopy, NewSourceVersion, StoredBlob};
 use brain_store::StoreError;
 use common::fixtures::*;
-use common::{db, rows, DEVICE};
+use common::{db, rows, DEVICE, OTHER_DEVICE, UNKNOWN_DEVICE};
 use rusqlite::Connection;
 
 fn fingerprint(text: &str, extractor: &str) -> ExtractionFingerprint {
@@ -255,4 +256,58 @@ fn turning_the_request_off_keeps_the_full_copies_already_made() {
         source_repo::set_keep_full_copy(&conn, source_id(404), true),
         Err(StoreError::NotFound { what: "source", .. })
     ));
+}
+
+// ---- where files are held ----
+
+#[test]
+fn a_device_records_where_it_holds_a_file_and_when_it_no_longer_does() {
+    let conn = db();
+    let source = add_kept_source(&conn, 1, "file:a.txt");
+    let version = add_version(&conn, source, b"alpha");
+    let hash = add_full_copy(&conn, version, b"alpha");
+
+    assert_eq!(
+        source_repo::blob_location(&conn, DEVICE, &hash).unwrap(),
+        None
+    );
+    source_repo::record_blob_location(&conn, DEVICE, &hash, "al/pha").unwrap();
+    let location = source_repo::blob_location(&conn, DEVICE, &hash)
+        .unwrap()
+        .unwrap();
+    assert_eq!((location.path.as_str(), location.present), ("al/pha", true));
+    assert_eq!(
+        source_repo::blob_location(&conn, OTHER_DEVICE, &hash).unwrap(),
+        None
+    );
+
+    source_repo::mark_blob_absent(&conn, DEVICE, &hash).unwrap();
+    assert!(
+        !source_repo::blob_location(&conn, DEVICE, &hash)
+            .unwrap()
+            .unwrap()
+            .present
+    );
+    source_repo::record_blob_location(&conn, DEVICE, &hash, "al/pha").unwrap();
+    assert!(
+        source_repo::blob_location(&conn, DEVICE, &hash)
+            .unwrap()
+            .unwrap()
+            .present
+    );
+}
+
+#[test]
+fn a_location_needs_a_registered_device_and_a_known_blob() {
+    let conn = db();
+    let source = add_kept_source(&conn, 1, "file:a.txt");
+    let version = add_version(&conn, source, b"alpha");
+    let hash = add_full_copy(&conn, version, b"alpha");
+    assert!(source_repo::record_blob_location(&conn, UNKNOWN_DEVICE, &hash, "al/pha").is_err());
+    assert!(
+        source_repo::record_blob_location(&conn, DEVICE, &BlobId::of(b"never stored"), "x/y")
+            .is_err()
+    );
+    assert!(source_repo::record_blob_location(&conn, DEVICE, &hash, "/absolute").is_err());
+    assert_eq!(rows(&conn, "blob_location_no_sync"), 0);
 }

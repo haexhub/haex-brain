@@ -175,3 +175,18 @@ fn a_version_does_not_leave_while_its_full_copy_is_there() {
         .execute("DELETE FROM source_version WHERE id = 'v1'", [])
         .is_err());
 }
+
+#[test]
+fn a_repository_version_has_no_full_copy() {
+    let conn = seeded();
+    conn.execute_batch(&format!(
+        "INSERT INTO source (id, origin_id, locator, kind, type, license_status, keep_full_copy)
+         VALUES ('r1', 'r1', 'https://example.org/r.git', 'primary', 'repository', 'unknown', 1);
+         INSERT INTO source_version (id, source_id, archive_hash, revision, retrieved_at,
+                                     retrieved_from, acquired_on_device)
+         VALUES ('vr', 'r1', '{HASH_B}', '0f1e', 't', 'x', 'dev');"
+    ))
+    .unwrap();
+    let error = add_full_copy(&conn, "vr", HASH_B).unwrap_err().to_string();
+    assert!(error.contains("repository"), "{error}");
+}
