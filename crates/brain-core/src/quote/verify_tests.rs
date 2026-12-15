@@ -341,3 +341,30 @@ fn a_composed_character_split_by_a_removed_soft_hyphen_still_matches() {
     verify_in("Caf\u{e9}", "Cafe\u{ad}\u{301}", "de").unwrap();
     verify_in("Cafe\u{200b}\u{301}", "Caf\u{e9}", "en").unwrap();
 }
+
+#[test]
+fn the_normalized_text_is_the_slice_of_the_whole_normalized_text_at_the_normalized_span() {
+    for (archive, quote) in [
+        (SOURCE, "Energieerhaltung ist damit"),
+        (SOURCE, "Wir finden keinen Hinweis; g = 9,81 m/s2."),
+        // A quote ending in a line-end hyphen carries the line break; normalized alone, its
+        // exact text would end in a space, in the whole text it does not.
+        ("Die Ener-\ngie", "Die Ener-"),
+    ] {
+        let extracted = ExtractedText::new(archive);
+        let found = verify_in(archive, quote, "de").unwrap();
+        let span = found.normalized_span();
+        assert_eq!(
+            found.normalized_text(),
+            &extracted.normalized().as_str()[span.start() as usize..span.end() as usize],
+            "{quote}"
+        );
+    }
+    let found = verify_in("Die Ener-\ngie", "Die Ener-", "de").unwrap();
+    assert_eq!(found.exact_text(), "Die Ener-\n");
+    assert_eq!(found.normalized_text(), "Die Ener-");
+    assert_ne!(
+        ExtractedText::new(found.exact_text()).normalized().as_str(),
+        found.normalized_text()
+    );
+}
