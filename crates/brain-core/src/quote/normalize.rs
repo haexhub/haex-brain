@@ -22,15 +22,44 @@ pub const NORMALIZER_VERSION: &str = "quote-normalize/1";
 /// The fingerprint of an extracted text (FR-006): the sha256 of its normal form (the text that
 /// quote spans and excerpt offsets refer to), the extractor's version and [`NORMALIZER_VERSION`].
 pub fn extraction_fingerprint(
-    extracted: &str,
+    extracted: &ExtractedText,
     extractor_version: &str,
 ) -> Result<ExtractionFingerprint, ValidationError> {
-    let normalized = normalize(extracted, HyphenMode::Keep);
     ExtractionFingerprint::new(
-        BlobId::of(normalized.as_str().as_bytes()),
+        BlobId::of(extracted.normalized().as_str().as_bytes()),
         extractor_version,
         NORMALIZER_VERSION,
     )
+}
+
+/// An extracted text together with the normal form its quote spans and excerpt offsets refer
+/// to. It is normalized once when made, so the fingerprint, the quote check and the excerpt of
+/// one check share that work however large the source is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtractedText {
+    original: String,
+    normalized: NormalizedText,
+}
+
+impl ExtractedText {
+    pub fn new(original: impl Into<String>) -> Self {
+        let original = original.into();
+        let normalized = normalize(&original, HyphenMode::Keep);
+        Self {
+            original,
+            normalized,
+        }
+    }
+
+    /// The text as extracted, with its paragraph and line breaks.
+    pub fn original(&self) -> &str {
+        &self.original
+    }
+
+    /// Its normal form under [`HyphenMode::Keep`].
+    pub fn normalized(&self) -> &NormalizedText {
+        &self.normalized
+    }
 }
 
 /// How a hyphen at the end of a line followed by a lowercase letter is read. A line-end hyphen

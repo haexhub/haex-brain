@@ -11,7 +11,7 @@ pub use excerpt::{
 };
 pub use normalize::{
     extraction_fingerprint, normalize, normalize_for_reading, normalize_for_reading_with_choices,
-    normalize_for_reading_with_mode, HyphenMode, NormalizedText, NORMALIZER_VERSION,
+    normalize_for_reading_with_mode, ExtractedText, HyphenMode, NormalizedText, NORMALIZER_VERSION,
 };
 pub use verify::{
     verify_quote, QuoteSubmission, VerificationContext, VerifiedQuote, VERIFIER_VERSION,

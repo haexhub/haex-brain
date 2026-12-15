@@ -9,7 +9,9 @@ use crate::actor::Actor;
 use crate::claim::{duplicate_key, free_text_key, Claim, ClaimKind, FactRelease, StructuredValue};
 use crate::error::{ClaimKindError, IntakeError};
 use crate::ids::{ClaimId, PageId, QuoteId};
-use crate::quote::{verify_quote, QuoteSubmission, VerificationContext, VerifiedQuote};
+use crate::quote::{
+    verify_quote, ExtractedText, QuoteSubmission, VerificationContext, VerifiedQuote,
+};
 use crate::validate::{validate_with_hyphen_choices, ValidationFailure, ValidationFlag};
 
 fn reject(check: CheckName, error: IntakeError) -> Rejection {
@@ -68,11 +70,10 @@ pub(super) fn quotes(
                 text: &quote.text,
                 language: &quote.language,
             };
-            verify_quote(source.text, source.language, &submission, &context).map_err(|error| {
-                Rejection {
-                    check: CheckName::Quote,
-                    reason: Reason::Quote { index, error },
-                }
+            let text = ExtractedText::new(source.text);
+            verify_quote(&text, source.language, &submission, &context).map_err(|error| Rejection {
+                check: CheckName::Quote,
+                reason: Reason::Quote { index, error },
             })
         })
         .collect()
