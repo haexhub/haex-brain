@@ -373,11 +373,15 @@ fn a_directory_that_is_no_repository_is_refused() {
 }
 
 #[test]
-fn revisions_of_a_web_address_are_not_offered() {
+fn revisions_of_a_web_address_are_fetched_from_the_remote() {
+    // Nothing listens on port 1: the fetch is tried and fails without leaving the machine.
     let error = native(AccessRules::default())
-        .list_revisions("https://example.org/repo.git")
+        .list_revisions("http://127.0.0.1:1/repo.git")
         .unwrap_err();
-    assert!(matches!(error, PortError::Failed { .. }), "{error:?}");
+    assert!(
+        matches!(&error, PortError::Failed { detail, .. } if !detail.contains("clone it first")),
+        "{error:?}"
+    );
 }
 
 #[cfg(unix)]

@@ -6,9 +6,14 @@
 //! at that commit.
 //!
 //! The native reader ([`file_at_revision`], [`revisions`]) opens a local repository with
-//! pure-Rust `gix` (no git binary).
+//! pure-Rust `gix` (no git binary). A remote repository ([`remote_file_at_revision`],
+//! [`remote_revisions`]) is fetched with `gix` into a temporary directory that is removed again
+//! afterwards: for one file only the cited commit with its tree, no history (a shallow fetch of
+//! depth 1 by commit id, since `gix` cannot fetch a single file or leave out blobs).
 
-use std::path::Path;
+use std::num::NonZeroU32;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use brain_core::error::PortError;
 use brain_core::ids::{is_exact_commit_id, RepositoryPath};
@@ -74,6 +79,41 @@ pub fn file_at_revision(
     read_file(&open(repository)?, id, locator, path, max_bytes)
 }
 
+/// As [`file_at_revision`], for a remote repository at `url` (`http`, `https` or `file`): only
+/// that commit is fetched, into a directory under `scratch` that is gone again on return. A
+/// revision that is no full commit id is refused before anything is fetched, and so is a
+/// commit the remote does not hold.
+pub fn remote_file_at_revision(
+    url: &str,
+    revision: &str,
+    path: &RepositoryPath,
+    max_bytes: u64,
+    scratch: &Path,
+) -> PortResult<Fetched> {
+    let id = exact_commit(revision)?;
+    let fetched = fetch_remote(url, revision, true, scratch)?;
+    read_file(&fetched.repo, id, url, path, max_bytes)
+}
+
+/// As [`revisions`], for a remote repository at `url`: its `HEAD` and that commit's history are
+/// fetched into a directory under `scratch` that is gone again on return.
+pub fn remote_revisions(url: &str, scratch: &Path) -> PortResult<Vec<String>> {
+    let fetched = fetch_remote(url, "HEAD", false, scratch)?;
+    let head = fetched
+        .tip
+        .ok_or_else(|| failed(format!("{url} has no HEAD commit")))?;
+    let ids = fetched
+        .repo
+        .find_commit(head)
+        .map_err(failed)?
+        .ancestors()
+        .all()
+        .map_err(failed)?
+        .map(|info| info.map(|info| info.id.to_string()).map_err(failed))
+        .collect();
+    ids
+}
+
 fn exact_commit(revision: &str) -> PortResult<gix::ObjectId> {
     if !is_exact_commit_id(revision) {
         return Err(failed(format!("{revision} is not an exact commit id")));
@@ -124,6 +164,115 @@ fn read_file(
             content_type: None,
             revision: Some(commit.id().to_string()),
         },
+    })
+}
+
+/// An error with its causes, outermost first.
+fn chain(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut cause = error.source();
+    while let Some(next) = cause {
+        text.push_str(": ");
+        text.push_str(&next.to_string());
+        cause = next.source();
+    }
+    text
+}
+
+/// A directory of its own under a scratch directory, removed with all it holds when dropped.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(scratch: &Path) -> PortResult<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        loop {
+            let name = format!(
+                "brain-git-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            );
+            let path = scratch.join(name);
+            match std::fs::create_dir(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(failed(format!("{}: {error}", scratch.display()))),
+            }
+        }
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A repository fetched into a temporary directory. Fields drop in order, so the repository is
+/// closed before its directory is removed.
+struct FetchedRepository {
+    repo: gix::Repository,
+    /// The commit the refspec matched on the remote.
+    tip: Option<gix::ObjectId>,
+    _dir: TempDir,
+}
+
+/// Fetches `refspec` of `url` into a new bare repository in a temporary directory, isolated
+/// from the user's git configuration; with `depth_one`, without history.
+fn fetch_remote(
+    url: &str,
+    refspec: &str,
+    depth_one: bool,
+    scratch: &Path,
+) -> PortResult<FetchedRepository> {
+    let parsed = gix::url::parse(url).map_err(|error| failed(format!("{url}: {error}")))?;
+    if !matches!(
+        parsed.scheme,
+        gix::url::Scheme::Http | gix::url::Scheme::Https | gix::url::Scheme::File
+    ) {
+        return Err(failed(format!(
+            "{url}: only http, https and file repositories are fetched"
+        )));
+    }
+    let dir = TempDir::new(scratch)?;
+    let repo: gix::Repository = gix::ThreadSafeRepository::init_opts(
+        &dir.0,
+        gix::create::Kind::Bare,
+        gix::create::Options::default(),
+        gix::open::Options::isolated(),
+    )
+    .map_err(failed)?
+    .into();
+    let what =
+        |error: gix::Error| failed(format!("{url}: cannot fetch {refspec}: {}", chain(&error)));
+    let tip = {
+        let remote = repo
+            .remote_at(parsed)
+            .map_err(what)?
+            .with_refspecs([refspec], gix::remote::Direction::Fetch)
+            .map_err(what)?;
+        let connection = remote
+            .connect(gix::remote::Direction::Fetch)
+            .map_err(what)?;
+        let mut prepare = connection
+            .prepare_fetch(gix::progress::Discard, Default::default())
+            .map_err(what)?;
+        if depth_one {
+            prepare =
+                prepare.with_shallow(gix::remote::fetch::Shallow::DepthAtRemote(NonZeroU32::MIN));
+        }
+        let outcome = prepare
+            .receive(gix::progress::Discard, &AtomicBool::new(false))
+            .map_err(what)?;
+        outcome
+            .ref_map
+            .mappings
+            .iter()
+            .find_map(|mapping| mapping.remote.as_id().map(ToOwned::to_owned))
+    };
+    Ok(FetchedRepository {
+        repo,
+        tip,
+        _dir: dir,
     })
 }
 
