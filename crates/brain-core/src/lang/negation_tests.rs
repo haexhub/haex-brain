@@ -2,9 +2,9 @@ use crate::lang::Vocabulary;
 
 fn cues(language: &str, text: &str) -> Vec<(String, String)> {
     let vocabulary = Vocabulary::builtin().unwrap();
-    let rules = &vocabulary.language(language).unwrap().negation;
-    rules
-        .find(text)
+    let data = vocabulary.language(language).unwrap();
+    data.negation
+        .find(text, &data.sentences)
         .into_iter()
         .map(|cue| {
             (

@@ -1,8 +1,12 @@
 //! Words and clauses of a text, the shared ground of term, negation and hedge matching. Nothing
-//! here is specific to a language: what counts as a cue comes from the data files.
+//! here is specific to a language: what counts as a cue or a boundary comes from the data files
+//! (boundaries through [`SentenceRules`]).
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::ops::Range;
+
+use super::sentences::{BoundaryKind, SentenceRules};
 
 #[cfg(test)]
 #[path = "text_tests.rs"]
@@ -69,8 +73,12 @@ pub struct FormMatch<T> {
 }
 
 /// Finds the forms in `text` as whole words, case-insensitively. At each position the longest
-/// form wins and matches never overlap.
-pub fn find_forms<T: Copy>(text: &str, forms: &[(String, T)]) -> Vec<FormMatch<T>> {
+/// form wins and matches never overlap; a form never spans a sentence boundary.
+pub fn find_forms<T: Copy>(
+    text: &str,
+    forms: &[(String, T)],
+    rules: &SentenceRules,
+) -> Vec<FormMatch<T>> {
     let mut by_first: HashMap<String, Vec<(Vec<String>, T)>> = HashMap::new();
     for (form, payload) in forms {
         let tokens: Vec<String> = words(form).into_iter().map(|w| w.folded).collect();
@@ -79,6 +87,11 @@ pub fn find_forms<T: Copy>(text: &str, forms: &[(String, T)]) -> Vec<FormMatch<T
         }
     }
     let text_words = words(text);
+    let sentence_ranges = OnceCell::new();
+    let same_sentence = |a: usize, b: usize| {
+        let ranges = sentence_ranges.get_or_init(|| sentences(text, rules));
+        containing(ranges, text, a) == containing(ranges, text, b)
+    };
     let mut hits = Vec::new();
     let mut i = 0;
     while i < text_words.len() {
@@ -89,8 +102,11 @@ pub fn find_forms<T: Copy>(text: &str, forms: &[(String, T)]) -> Vec<FormMatch<T
             .filter(|(tokens, _)| {
                 text_words.get(i..i + tokens.len()).is_some_and(|slice| {
                     slice.iter().zip(tokens).all(|(w, t)| w.folded == *t)
-                        && sentence_range(text, slice[0].start)
-                            == sentence_range(text, slice.last().expect("non-empty form").start)
+                        && (slice.len() == 1
+                            || same_sentence(
+                                slice[0].start,
+                                slice.last().expect("non-empty form").start,
+                            ))
                 })
             })
             .max_by_key(|(tokens, _)| tokens.len());
@@ -110,75 +126,56 @@ pub fn find_forms<T: Copy>(text: &str, forms: &[(String, T)]) -> Vec<FormMatch<T
     hits
 }
 
-/// Quotation marks and brackets that close a sentence together with its final punctuation.
-const CLOSERS: [char; 10] = ['"', '\'', '”', '’', '“', '‘', '»', ')', ']', '}'];
-
-fn ends_sentence(rest: &str) -> bool {
-    let rest = rest.trim_start_matches(CLOSERS);
-    match rest.chars().next() {
-        None => true,
-        Some(c) if c.is_whitespace() => rest
-            .trim_start()
-            .chars()
-            .next()
-            .is_none_or(char::is_uppercase),
-        Some(_) => false,
-    }
-}
-
-fn followed_by_space_or_end(rest: &str) -> bool {
-    rest.chars().next().is_none_or(char::is_whitespace)
-}
-
-fn split(text: &str, break_on_comma: bool, protected: &[Range<usize>]) -> Vec<Range<usize>> {
+fn split(
+    text: &str,
+    rules: &SentenceRules,
+    break_on_comma: bool,
+    protected: &[Range<usize>],
+) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     let mut start = 0;
-    for (i, c) in text.char_indices() {
-        if protected.iter().any(|range| range.contains(&i)) {
+    for boundary in rules.boundaries(text, protected) {
+        if boundary.kind == BoundaryKind::Clause && !break_on_comma {
             continue;
         }
-        let rest = &text[i + c.len_utf8()..];
-        let boundary = match c {
-            '.' => ends_sentence(rest),
-            '!' | '?' => followed_by_space_or_end(rest.trim_start_matches(CLOSERS)),
-            ';' => followed_by_space_or_end(rest),
-            ',' => break_on_comma && followed_by_space_or_end(rest),
-            '\n' => rest.trim_start_matches([' ', '\t', '\r']).starts_with('\n'),
-            _ => false,
-        };
-        if boundary {
-            out.push(start..i);
-            start = i + c.len_utf8();
-        }
+        out.push(start..boundary.mark);
+        start = boundary.after_mark;
     }
     out.push(start..text.len());
     out
 }
 
-/// The clauses of a text. A clause ends at a sentence end (a period before a capital letter), at
-/// `!`, `?`, `;` or a comma before a space, and at a blank line. A decimal mark, a thousands
-/// separator and an abbreviation before a number do not end one.
-pub fn clauses(text: &str) -> Vec<Range<usize>> {
-    split(text, true, &[])
+/// The clauses of a text: ranges between the paragraph, sentence and clause boundaries of the
+/// language's data, each up to (not including) the mark that ends it.
+pub fn clauses(text: &str, rules: &SentenceRules) -> Vec<Range<usize>> {
+    split(text, rules, true, &[])
 }
 
 /// Like [`clauses`], but nothing inside a `protected` range (a date such as `12. März 2026` or
 /// `March 12, 2026`) ends a clause.
-pub fn clauses_protecting(text: &str, protected: &[Range<usize>]) -> Vec<Range<usize>> {
-    split(text, true, protected)
+pub fn clauses_protecting(
+    text: &str,
+    rules: &SentenceRules,
+    protected: &[Range<usize>],
+) -> Vec<Range<usize>> {
+    split(text, rules, true, protected)
 }
 
-/// The sentences of a text: like [`clauses`], but a comma does not end one.
-pub fn sentences(text: &str) -> Vec<Range<usize>> {
-    split(text, false, &[])
+/// The sentences of a text: like [`clauses`], but a clause separator does not end one.
+pub fn sentences(text: &str, rules: &SentenceRules) -> Vec<Range<usize>> {
+    split(text, rules, false, &[])
 }
 
 /// Like [`sentences`], with `protected` ranges that no boundary falls into.
-pub fn sentences_protecting(text: &str, protected: &[Range<usize>]) -> Vec<Range<usize>> {
-    split(text, false, protected)
+pub fn sentences_protecting(
+    text: &str,
+    rules: &SentenceRules,
+    protected: &[Range<usize>],
+) -> Vec<Range<usize>> {
+    split(text, rules, false, protected)
 }
 
-fn containing(ranges: Vec<Range<usize>>, text: &str, pos: usize) -> Range<usize> {
+fn containing(ranges: &[Range<usize>], text: &str, pos: usize) -> Range<usize> {
     ranges
         .iter()
         .find(|range| range.start <= pos && pos <= range.end)
@@ -188,11 +185,11 @@ fn containing(ranges: Vec<Range<usize>>, text: &str, pos: usize) -> Range<usize>
 }
 
 /// The clause that contains the byte offset `pos`.
-pub fn clause_range(text: &str, pos: usize) -> Range<usize> {
-    containing(clauses(text), text, pos)
+pub fn clause_range(text: &str, rules: &SentenceRules, pos: usize) -> Range<usize> {
+    containing(&clauses(text, rules), text, pos)
 }
 
 /// The sentence that contains the byte offset `pos`.
-pub fn sentence_range(text: &str, pos: usize) -> Range<usize> {
-    containing(sentences(text), text, pos)
+pub fn sentence_range(text: &str, rules: &SentenceRules, pos: usize) -> Range<usize> {
+    containing(&sentences(text, rules), text, pos)
 }

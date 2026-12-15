@@ -1,0 +1,36 @@
+# Paragraph, sentence and clause boundaries in English text (FR-094).
+#
+# With marks_need_space, a mark ends something only when whitespace or the end of the text
+# follows it, so a decimal number ("3.5") or a grouped one
+# ("1,000") never ends a sentence or a clause and needs no
+# entry here.
+
+# A paragraph ends where this many line breaks follow each other, with only spaces or tabs between
+# them.
+paragraph_line_breaks = 2
+# Whether a mark needs whitespace or the end of the text after it to end anything. Languages that
+# write no space between sentences set this to false.
+marks_need_space = true
+# Marks that end a sentence before whitespace or the end of the text, after any closing marks.
+terminators = ["!", "?", ";"]
+# Marks that end a sentence only when, after closing marks, whitespace and opening marks, an
+# uppercase letter or the end of the text follows: "e.g. the" ends nothing.
+capital_terminators = [".", "…"]
+# Marks that end a clause, but not a sentence, before whitespace.
+clause_separators = [","]
+# Quotation marks and brackets that close a sentence together with its final punctuation.
+closers = ["\"", "'", "”", "’", ")", "]", "}"]
+# Quotation marks and brackets that may open the next sentence.
+opening_marks = ["\"", "'", "“", "‘", "(", "["]
+# Abbreviations whose periods end no sentence. A space inside one may also be missing or be a
+# single line break; a form also matches with its first letter in uppercase at the start of a
+# sentence ("Cf.").
+# Words that often end a sentence ("no.", "Inc.", "p.m.") are left out on purpose.
+abbreviations = [
+  "e.g.", "i.e.", "cf.", "etc.", "vs.", "viz.", "approx.", "ca.", "et al.", "Dr.", "Prof.", "Mr.",
+  "Mrs.", "Ms.", "St.", "Jr.", "Sr.", "Fig.", "Figs.", "Eq.", "Eqs.", "Ref.", "Refs.", "Vol.",
+  "Ed.", "Eds.", "pp.", "p.", "ch.", "Sec.", "Jan.", "Feb.", "Mar.", "Apr.", "Jun.", "Jul.",
+  "Aug.", "Sep.", "Sept.", "Oct.", "Nov.", "Dec.", "U.S.", "U.K.",
+]
+# English writes ordinals with letters ("3rd"), so no word marks a number with a period as one.
+ordinal_followers = []

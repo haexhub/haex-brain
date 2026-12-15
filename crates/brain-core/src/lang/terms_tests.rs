@@ -2,11 +2,9 @@ use crate::lang::Vocabulary;
 
 fn matches(language: &str, text: &str) -> Vec<String> {
     let vocabulary = Vocabulary::builtin().unwrap();
-    vocabulary
-        .language(language)
-        .unwrap()
-        .terms
-        .find_in(text)
+    let data = vocabulary.language(language).unwrap();
+    data.terms
+        .find_in(text, &data.sentences)
         .into_iter()
         .map(|m| m.id)
         .collect()
@@ -41,12 +39,13 @@ fn text_without_a_controlled_term_matches_nothing() {
 #[test]
 fn the_text_of_a_match_is_reported_with_its_range() {
     let vocabulary = Vocabulary::builtin().unwrap();
-    let table = &vocabulary.language("de").unwrap().terms;
+    let data = vocabulary.language("de").unwrap();
+    let (table, sentences) = (&data.terms, &data.sentences);
     let text = "Die Gravitationskonstante G";
-    let hit = &table.find_in(text)[0];
+    let hit = &table.find_in(text, sentences)[0];
     assert_eq!(&text[hit.start..hit.end], "Gravitationskonstante");
-    assert!(table.contains(&hit.id, text));
-    assert!(!table.contains("mass", text));
+    assert!(table.contains(&hit.id, text, sentences));
+    assert!(!table.contains("mass", text, sentences));
 }
 
 #[test]

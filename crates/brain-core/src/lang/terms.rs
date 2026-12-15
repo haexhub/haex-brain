@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use serde::Deserialize;
 
+use super::sentences::SentenceRules;
 use super::text::find_forms;
 
 #[cfg(test)]
@@ -49,14 +50,14 @@ impl TermTable {
 
     /// The terms whose surface forms occur in `text`, as whole words in any letter case. A longer
     /// form (`kinetic energy`) hides the shorter one inside it (`energy`).
-    pub fn find_in(&self, text: &str) -> Vec<TermMatch> {
+    pub fn find_in(&self, text: &str, sentences: &SentenceRules) -> Vec<TermMatch> {
         let forms: Vec<(String, usize)> = self
             .terms
             .iter()
             .enumerate()
             .flat_map(|(index, term)| term.forms.iter().map(move |form| (form.clone(), index)))
             .collect();
-        find_forms(text, &forms)
+        find_forms(text, &forms, sentences)
             .into_iter()
             .map(|hit| TermMatch {
                 id: self.terms[hit.payload].id.clone(),
@@ -67,8 +68,8 @@ impl TermTable {
     }
 
     /// Whether `text` uses a surface form of the term with this id.
-    pub fn contains(&self, id: &str, text: &str) -> bool {
-        self.find_in(text).iter().any(|hit| hit.id == id)
+    pub fn contains(&self, id: &str, text: &str, sentences: &SentenceRules) -> bool {
+        self.find_in(text, sentences).iter().any(|hit| hit.id == id)
     }
 
     pub(super) fn validate(&self) -> Result<(), String> {

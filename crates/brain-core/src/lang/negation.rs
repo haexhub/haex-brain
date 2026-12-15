@@ -2,6 +2,7 @@
 
 use serde::Deserialize;
 
+use super::sentences::SentenceRules;
 use super::text::{clause_range, find_forms, words};
 
 #[cfg(test)]
@@ -27,8 +28,9 @@ pub struct NegationRules {
 }
 
 impl NegationRules {
-    /// The negation cues of `text`, in order. A phrase wins over the words inside it.
-    pub fn find(&self, text: &str) -> Vec<NegationCue> {
+    /// The negation cues of `text`, in order. A phrase wins over the words inside it; a cue's
+    /// scope ends with its clause, as the language's `sentences` rules draw it.
+    pub fn find(&self, text: &str, sentences: &SentenceRules) -> Vec<NegationCue> {
         let forms: Vec<(String, ())> = self
             .words
             .iter()
@@ -36,10 +38,10 @@ impl NegationRules {
             .map(|form| (form.clone(), ()))
             .collect();
         let text_words = words(text);
-        find_forms(text, &forms)
+        find_forms(text, &forms, sentences)
             .into_iter()
             .map(|hit| {
-                let clause_end = clause_range(text, hit.start).end;
+                let clause_end = clause_range(text, sentences, hit.start).end;
                 let scope_end = text_words
                     .iter()
                     .filter(|word| word.start >= hit.end && word.end <= clause_end)

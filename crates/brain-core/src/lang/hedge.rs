@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use super::sentences::SentenceRules;
 use super::text::find_forms;
 
 #[cfg(test)]
@@ -90,7 +91,7 @@ pub struct NeutralPhrase {
 
 impl HedgeRules {
     /// The hedging cues of `text`, in order. A longer cue wins over a shorter one inside it.
-    pub fn find(&self, text: &str) -> Vec<HedgeMatch> {
+    pub fn find(&self, text: &str, sentences: &SentenceRules) -> Vec<HedgeMatch> {
         type Payload = Option<(HedgeKind, Option<BoundRelation>, bool)>;
         let forms: Vec<(String, Payload)> = self
             .cues
@@ -102,7 +103,7 @@ impl HedgeRules {
                     .map(|phrase| (phrase.form.clone(), None)),
             )
             .collect();
-        find_forms(text, &forms)
+        find_forms(text, &forms, sentences)
             .into_iter()
             .filter_map(|hit| {
                 let (kind, bound, trailing) = hit.payload?;
