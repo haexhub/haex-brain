@@ -34,18 +34,25 @@ pub struct StoredFullCopy {
 }
 
 /// Records the files of a full copy in one step. Refused unless the version's source asks for a
-/// full copy. Recording it again adds texts of new extractions and leaves the rest as it is.
+/// full copy, and for a repository version. Recording it again adds texts of new extractions and
+/// leaves the rest as it is.
 pub fn add_full_copy(conn: &Connection, copy: &NewFullCopy<'_>) -> StoreResult<()> {
     let version = source_version(conn, copy.source_version)?;
-    let keep: bool = conn.query_row(
-        "SELECT keep_full_copy FROM source WHERE id = ?1",
+    let (keep, source_type): (bool, String) = conn.query_row(
+        "SELECT keep_full_copy, type FROM source WHERE id = ?1",
         [version.source_id.to_string()],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     if !keep {
         return Err(invalid(
             "full copy",
             "a full copy is kept only when the user asks for one",
+        ));
+    }
+    if source_type == "repository" {
+        return Err(invalid(
+            "full copy",
+            "a repository version has none, its commit can be fetched again",
         ));
     }
     let id = copy.source_version.to_string();
