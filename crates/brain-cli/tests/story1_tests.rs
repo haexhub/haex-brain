@@ -1,10 +1,11 @@
-//! Quickstart "Story 1", steps 1 to 4, end to end through the `brain` binary against a temporary
-//! data directory (T063; steps 5 to 7 follow with T063k).
+//! Quickstart "Story 1", steps 1 to 7, end to end through the `brain` binary against a temporary
+//! data directory (T063, T063k).
 
 mod common;
 
 use brain_core::ids::BlobId;
 use common::*;
+use rusqlite::Connection;
 use serde_json::Value;
 
 /// Steps 1 and 2: the page, then the proposal; returns the claim id.
@@ -133,4 +134,111 @@ fn wiki_show_on_a_page_lists_its_claims() {
     assert_eq!(view["page"]["title"], "Pendel");
     assert_eq!(view["claims"][0]["id"], claim.as_str());
     assert_eq!(view["claims"][0]["status"], "integrated");
+}
+
+/// The tool's database in the workspace, opened read-only.
+fn database(ws: &Workspace) -> Connection {
+    Connection::open_with_flags(
+        ws.path().join("data").join("brain.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap()
+}
+
+fn rows(ws: &Workspace, sql: &str, hash: &BlobId) -> i64 {
+    database(ws)
+        .query_row(sql, [hash.as_str()], |row| row.get(0))
+        .unwrap()
+}
+
+/// Steps 5 and 6 on one claim: the quote id and the claim id.
+fn quoted(ws: &Workspace) -> (String, String) {
+    let (claim, outcome) = integrated_claim(ws);
+    let quote = outcome["claim"]["quotes"][0]["id"].as_str().unwrap();
+    (claim, quote.to_owned())
+}
+
+#[test]
+fn step_5_a_changed_source_gives_a_second_version_and_marks_the_claim() {
+    let ws = Workspace::new("changed");
+    let (claim, quote) = quoted(&ws);
+    let original = BlobId::of(SOURCE.as_bytes());
+    let changed = SOURCE.replace("Nachwort.", "Anhang.");
+    std::fs::write(ws.path().join("pendel.txt"), &changed).unwrap();
+    let verified = ws.brain(&["sources", "verify", &quote]);
+    assert_eq!(verified.status.code(), Some(1), "{}", text(&verified));
+    let changed_hash = BlobId::of(changed.as_bytes());
+    let shown = text(&verified);
+    assert!(
+        shown.contains(&format!("source changed to version {changed_hash}")),
+        "{shown}"
+    );
+    let versions: i64 = database(&ws)
+        .query_row("SELECT count(*) FROM source_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(versions, 2);
+    let (_, view) = ws.json(&["wiki", "show", &claim]);
+    assert_eq!(view["recheck"], true);
+    assert!(view["warnings"]
+        .as_array()
+        .unwrap()
+        .contains(&Value::from("to be rechecked")));
+    let quote = &view["quotes"][0];
+    assert_eq!(quote["version"]["original_hash"], original.as_str());
+    assert_eq!(quote["version"]["byte_size"], SOURCE.len());
+    assert_eq!(quote["excerpt"]["text"], PARAGRAPH);
+}
+
+#[test]
+fn step_6_a_removed_source_shows_its_last_verification_and_keeps_the_excerpt() {
+    let ws = Workspace::new("removed");
+    let (claim, quote) = quoted(&ws);
+    let original = BlobId::of(SOURCE.as_bytes());
+    let (_, intake) = ws.json(&["wiki", "show", &claim]);
+    let intake_state = intake["quotes"][0]["recheck"].as_str().unwrap().to_owned();
+    std::fs::remove_file(ws.path().join("pendel.txt")).unwrap();
+    let verified = ws.brain(&["sources", "verify", &quote]);
+    assert_eq!(verified.status.code(), Some(1), "{}", text(&verified));
+    let shown = text(&verified);
+    let expected = format!("{intake_state}, original no longer reachable");
+    assert!(expected.contains(&format!("against version {original}")));
+    assert!(
+        shown.contains(&expected),
+        "missing {expected:?} in\n{shown}"
+    );
+    assert!(shown.contains(PARAGRAPH), "{shown}");
+    assert!(!shown.contains("verified on this device"), "{shown}");
+    let (_, view) = ws.json(&["sources", "verify", &quote]);
+    assert_eq!(view["verified"], false);
+    assert_eq!(view["excerpt"]["text"], PARAGRAPH);
+}
+
+#[test]
+fn step_7_only_a_source_added_with_keep_full_copy_has_a_copy_and_a_location_report() {
+    let ws = Workspace::new("full-copy");
+    let kept = "Der Wagen hat die Masse m = 2,00 kg.\n";
+    let plain = "Die Kugel hat die Masse m = 0,10 kg.\n";
+    std::fs::write(ws.path().join("wagen.txt"), kept).unwrap();
+    std::fs::write(ws.path().join("kugel.txt"), plain).unwrap();
+    std::fs::write(
+        ws.path().join("brain.toml"),
+        "[settings]\npermitted_sources = [\"wagen.txt\", \"kugel.txt\"]\n",
+    )
+    .unwrap();
+    let (code, added) = ws.json(&["sources", "add", "kugel.txt"]);
+    assert_eq!(code, 0, "{added}");
+    assert!(added["full_copy"].is_null());
+    assert!(!ws.path().join("data").join("brain").exists());
+    let (code, added) = ws.json(&["sources", "add", "wagen.txt", "--keep-full-copy"]);
+    assert_eq!(code, 0, "{added}");
+    assert_eq!(added["full_copy"]["made"], true);
+    let (kept, plain) = (BlobId::of(kept.as_bytes()), BlobId::of(plain.as_bytes()));
+    let brain = ws.path().join("data").join("brain");
+    assert!(brain.join(kept.as_str()).is_file());
+    assert!(!brain.join(plain.as_str()).exists());
+    let report = "SELECT count(*) FROM archive_location_report WHERE sha256 = ?1 AND present = 1";
+    assert_eq!(rows(&ws, report, &kept), 1);
+    assert_eq!(rows(&ws, report, &plain), 0);
+    let entries = std::fs::read_dir(&brain).unwrap().count();
+    assert_eq!(entries, 1, "only the kept source has a file under brain/");
 }
