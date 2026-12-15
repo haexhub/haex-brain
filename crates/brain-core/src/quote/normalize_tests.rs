@@ -103,3 +103,40 @@ fn the_reading_form_keeps_superscripts_and_still_joins_hyphenation() {
         "g = 9,81 m/s\u{b2}, Geschwindigkeit finden 10\u{207b}\u{b3}"
     );
 }
+
+#[test]
+fn mapping_an_original_range_agrees_with_a_search_over_every_character() {
+    // The binary search must find what a scan over every origin finds, also around ligatures,
+    // combining marks, invisible marks, whitespace runs and line-end hyphens.
+    let original = "Wir \u{fb01}nden  e\u{301}in Ge\u{ad}-\n schwindig-\nkeit\u{a0}\u{a0}9,81 m/s\u{b2} \u{a8}x. ";
+    for mode in [HyphenMode::Drop, HyphenMode::Keep] {
+        let normalised = normalize(original, mode);
+        let bounds: Vec<usize> = (0..=original.len())
+            .filter(|i| original.is_char_boundary(*i))
+            .collect();
+        for (i, start) in bounds.iter().enumerate() {
+            for end in &bounds[i + 1..] {
+                let scan = normalised
+                    .origins
+                    .iter()
+                    .position(|o| o.from.start < *end && *start < o.from.end)
+                    .zip(
+                        normalised
+                            .origins
+                            .iter()
+                            .rposition(|o| o.from.start < *end && *start < o.from.end),
+                    )
+                    .map(|(first, last)| {
+                        let last = &normalised.origins[last];
+                        let width = normalised.text[last.start..].chars().next().unwrap();
+                        normalised.origins[first].start..last.start + width.len_utf8()
+                    });
+                assert_eq!(
+                    normalised.normalized_range_for_original(*start..*end),
+                    scan,
+                    "{start}..{end} in {mode:?}"
+                );
+            }
+        }
+    }
+}

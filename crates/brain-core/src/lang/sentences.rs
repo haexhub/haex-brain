@@ -87,16 +87,19 @@ impl SentenceRules {
                 continue;
             }
             let rest = &text[after_mark..];
-            let closed = rest.trim_start_matches(&self.closers[..]);
-            let ends_sentence = if self.terminators.contains(&c) {
-                self.ends_after(closed)
-            } else {
-                self.capital_terminators.contains(&c)
-                    && self.ends_before_capital(closed)
-                    && !self.in_abbreviation(text, i, &abbreviations, max_parts)
-                    && !self.is_ordinal(text, i)
-            };
-            let (kind, end) = if ends_sentence {
+            let terminator = self.terminators.contains(&c);
+            let (kind, end) = if terminator || self.capital_terminators.contains(&c) {
+                let closed = rest.trim_start_matches(&self.closers[..]);
+                let ends_sentence = if terminator {
+                    self.ends_after(closed)
+                } else {
+                    self.ends_before_capital(closed)
+                        && !self.in_abbreviation(text, i, &abbreviations, max_parts)
+                        && !self.is_ordinal(text, i)
+                };
+                if !ends_sentence {
+                    continue;
+                }
                 (BoundaryKind::Sentence, text.len() - closed.len())
             } else if self.clause_separators.contains(&c) && self.ends_after(rest) {
                 (BoundaryKind::Clause, after_mark)

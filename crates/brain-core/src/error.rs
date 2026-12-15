@@ -36,6 +36,8 @@ pub enum QuoteError {
     Empty,
     #[error("quote is in language {found}, the source is in {expected}")]
     WrongLanguage { expected: String, found: String },
+    #[error("the span does not lie on the normalized text of the source")]
+    InvalidSpan,
 }
 
 /// A proposal that intake refuses or cannot move forward.
