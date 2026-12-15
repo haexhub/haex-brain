@@ -178,3 +178,47 @@ fn unclosed_and_misnested_markup_still_yields_its_text() {
 fn the_extractor_version_names_the_tokenizer() {
     assert!(HTML_EXTRACTOR_VERSION.contains("html5ever"));
 }
+
+#[test]
+fn a_self_closing_raw_element_in_xhtml_does_not_swallow_the_text_after_it() {
+    assert_eq!(
+        xhtml_to_text("<p>Eins<script src=\"a.js\"/> zwei<style/> drei<title/> vier.</p>"),
+        "Eins zwei drei vier."
+    );
+    assert_eq!(
+        xhtml_to_text("<p>Eins<script>var x = 1;</script> zwei.</p>"),
+        "Eins zwei."
+    );
+}
+
+#[test]
+fn a_self_closing_script_in_html_still_opens_raw_text_as_browsers_do() {
+    assert_eq!(
+        html_to_text("<p>Eins<script/>var x = \"versteckt\";</script> zwei.</p>"),
+        "Eins zwei."
+    );
+}
+
+#[test]
+fn the_fallback_text_of_an_iframe_is_dropped() {
+    let page = "<p>Vorher.</p><iframe>Kein <b>Rahmen</b>.</iframe><p>Nachher.</p>";
+    assert_eq!(html_to_text(page), "Vorher.\n\nNachher.");
+}
+
+#[test]
+fn textarea_and_xmp_text_stays_visible_as_written() {
+    for element in ["textarea", "xmp"] {
+        let page = format!("<p>Vorher.</p><{element}>a <b>fett</b></{element}><p>Nachher.</p>");
+        assert_eq!(
+            html_to_text(&page),
+            "Vorher.\n\na <b>fett</b>\n\nNachher.",
+            "{element}"
+        );
+    }
+}
+
+#[test]
+fn a_raw_element_inside_a_template_does_not_hide_the_text_after_the_template() {
+    let page = "<template><script>var t = \"<template>\";</script></template><p>Danach.</p>";
+    assert_eq!(html_to_text(page), "Danach.");
+}

@@ -82,6 +82,45 @@ fn a_page_served_as_plain_text_is_read_as_it_is() {
     );
 }
 
+/// A self-closing script: XML closes it on the spot, HTML reads everything after it as script.
+const XHTML: &[u8] = b"<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>Vorher<script src=\"a.js\"/> nachher.</p></body></html>";
+
+fn read_as(content_type: &str) -> (String, String) {
+    let world = World::new();
+    world.permit.allow(PAGE);
+    world
+        .fetch
+        .respond(PAGE, fetched(PAGE, XHTML, Some(content_type)));
+    let fetch = archive_web_page(&world.archiver(), &source(PAGE, &[])).unwrap();
+    (
+        fetch.extraction.text.original().to_owned(),
+        fetch.extraction.fingerprint.extractor_version().to_owned(),
+    )
+}
+
+#[test]
+fn a_page_served_as_xhtml_is_read_by_the_xhtml_extractor_whatever_its_type_parameters() {
+    for content_type in [
+        "application/xhtml+xml",
+        "Application/XHTML+XML; charset=utf-8",
+    ] {
+        let (text, version) = read_as(content_type);
+        assert_eq!(text, "Vorher nachher.", "{content_type}");
+        assert!(
+            version.starts_with("xhtml-text/"),
+            "{content_type}: {version}"
+        );
+        assert_ne!(version, HTML_EXTRACTOR_VERSION);
+    }
+}
+
+#[test]
+fn the_same_markup_served_as_html_is_read_by_the_html_extractor() {
+    let (text, version) = read_as("text/html; charset=utf-8");
+    assert_eq!(text, "Vorher");
+    assert_eq!(version, HTML_EXTRACTOR_VERSION);
+}
+
 #[test]
 fn a_local_text_file_is_read_as_decoded_and_recorded_as_plain_text() {
     let world = World::new();
