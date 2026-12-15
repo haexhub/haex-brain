@@ -12,3 +12,9 @@ workspace = true
 brain-core.workspace = true
 brain-store.workspace = true
 brain-sources.workspace = true
+rusqlite.workspace = true
+uuid.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

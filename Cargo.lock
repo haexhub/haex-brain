@@ -248,6 +248,10 @@ dependencies = [
  "brain-core",
  "brain-sources",
  "brain-store",
+ "rusqlite",
+ "serde_json",
+ "thiserror",
+ "uuid",
 ]
 
 [[package]]

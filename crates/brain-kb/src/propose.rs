@@ -1,0 +1,244 @@
+//! Proposing knowledge (contracts/knowledge-access.md, `propose`): from any actor, structured or
+//! as free text, through the same model-free intake of `brain-core` (contract rules 2 and 3).
+//!
+//! Each cited source is fetched again, with permission asked first, so every quote is verified
+//! against the full extracted text in memory (FR-037); that text is used for the evidence excerpt
+//! (FR-094) and then dropped. The proposal is attributed to its actor (FR-091). A proposal from
+//! another agent is checked like any other and stays `checked`: only the user and the assistant
+//! integrate (FR-090). The decision, with the extractions and verified quotes it rests on, is
+//! recorded for offline replay (SC-014); upkeep runs after every intake (FR-048).
+
+use brain_core::actor::Actor;
+use brain_core::claim::{ClaimType, FactRelease, Position};
+use brain_core::ids::{ClaimId, PageId, QuoteId, SourceExtractionId};
+use brain_core::intake::{
+    intake, AcceptedQuote, Checks, Content, Context, Draft, FrameLink, QuoteDraft, SourceMaterial,
+    SourceOrigin, Stage,
+};
+use brain_core::quote::{evidence_excerpt, repository_excerpt};
+use brain_store::fts;
+use brain_store::wiki_repo::{self, IntakeRecord, QuoteEvidence, Recorded};
+use rusqlite::Connection;
+use uuid::Uuid;
+
+use crate::access::require_propose;
+use crate::env::Env;
+use crate::error::{KbError, KbResult};
+use crate::sources::{fetch_and_record, FetchedSource, SourceRequest};
+use crate::upkeep;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct QuoteInput {
+    pub source: SourceRequest,
+    /// Exactly as in the source, in the source's language.
+    pub text: String,
+    pub language: String,
+}
+
+/// A claim draft as any caller offers it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProposalInput {
+    pub page: PageId,
+    pub ty: ClaimType,
+    /// Structured, or free text that nobody structured (contract rule 3).
+    pub content: Content,
+    pub position: Option<Position>,
+    pub quotes: Vec<QuoteInput>,
+    pub frame_independent: bool,
+    pub frames: Vec<FrameLink>,
+    pub derived: bool,
+    pub derived_from: Vec<ClaimId>,
+    /// Honoured only for the user (FR-058).
+    pub release: FactRelease,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProposalOutcome {
+    pub proposal_id: Uuid,
+    pub stage: Stage,
+    pub recorded: Recorded,
+    pub checks: Checks,
+    /// Set exactly when the stage is `rejected`.
+    pub rejection: Option<String>,
+    /// Why a checked proposal was not integrated, when the actor may integrate.
+    pub not_integrated: Option<String>,
+    /// The quotes the checks accepted, in proposal order.
+    pub quotes: Vec<QuoteId>,
+}
+
+/// Runs a proposal through intake and records the decision.
+pub fn propose(
+    conn: &mut Connection,
+    env: &Env<'_>,
+    actor: &Actor,
+    input: ProposalInput,
+) -> KbResult<ProposalOutcome> {
+    require_propose(actor, "propose")?;
+    let page = wiki_repo::page(conn, input.page)?;
+    for quote in &input.quotes {
+        env.vocabulary.language(&quote.language)?;
+    }
+    let cited = fetch_sources(conn, env, &input.quotes)?;
+    let materials: Vec<SourceMaterial<'_>> = cited
+        .iter()
+        .map(|c| SourceMaterial {
+            version: c.source.version.id,
+            text: c.source.extraction.text.original(),
+            language: &c.language,
+            origin: SourceOrigin::External,
+        })
+        .collect();
+    let draft = draft(actor, &input, &cited);
+    let existing = wiki_repo::existing_claims(conn, page.wiki_id)?;
+    let now = env.clock.now();
+    let ctx = Context {
+        vocabulary: env.vocabulary,
+        sources: &materials,
+        existing: &existing,
+        now,
+        device: env.device,
+    };
+    let mut proposal = intake(&ctx, draft);
+    let mut not_integrated = None;
+    if proposal.stage() == Stage::Checked && !matches!(actor, Actor::Agent { .. }) {
+        if let Err(error) = proposal.integrate(actor, now) {
+            not_integrated = Some(error.to_string());
+        }
+    }
+    let accepted: Vec<AcceptedQuote> = proposal
+        .checked()
+        .map(|checked| checked.quotes.clone())
+        .unwrap_or_default();
+    let evidence = accepted
+        .iter()
+        .map(|quote| quote_evidence(env, quote, &cited))
+        .collect::<KbResult<Vec<_>>>()?;
+    let mut extractions: Vec<SourceExtractionId> = Vec::new();
+    for c in &cited {
+        if !extractions.contains(&c.source.extraction.id) {
+            extractions.push(c.source.extraction.id);
+        }
+    }
+    let proposal_id = Uuid::new_v4();
+    let recorded = wiki_repo::record_decision(
+        conn,
+        env.vocabulary.units(),
+        &IntakeRecord {
+            proposal_id,
+            revision_id: Uuid::new_v4(),
+            proposal: &proposal,
+            evidence: &evidence,
+            extractions: &extractions,
+            at: now,
+        },
+    )?;
+    if let Recorded::NewClaim(claim) = recorded {
+        fts::reindex_claim(conn, env.device, claim)?;
+    }
+    upkeep::run(conn, env)?;
+    Ok(ProposalOutcome {
+        proposal_id,
+        stage: proposal.stage(),
+        recorded,
+        checks: *proposal.checks(),
+        rejection: proposal.rejection().map(|rejection| rejection.describe()),
+        not_integrated,
+        quotes: accepted.iter().map(|quote| quote.id).collect(),
+    })
+}
+
+/// A source cited by the proposal, fetched once for all quotes that cite it.
+struct Cited {
+    request: SourceRequest,
+    source: FetchedSource,
+    /// The language of the first quote that cites it.
+    language: String,
+}
+
+fn fetch_sources(
+    conn: &mut Connection,
+    env: &Env<'_>,
+    quotes: &[QuoteInput],
+) -> KbResult<Vec<Cited>> {
+    let mut cited: Vec<Cited> = Vec::new();
+    for quote in quotes {
+        if cited.iter().any(|c| c.request.same_text(&quote.source)) {
+            continue;
+        }
+        cited.push(Cited {
+            request: quote.source.clone(),
+            source: fetch_and_record(conn, env, &quote.source)?,
+            language: quote.language.clone(),
+        });
+    }
+    Ok(cited)
+}
+
+fn draft(actor: &Actor, input: &ProposalInput, cited: &[Cited]) -> Draft {
+    let quotes = input
+        .quotes
+        .iter()
+        .map(|quote| {
+            let source = cited
+                .iter()
+                .find(|c| c.request.same_text(&quote.source))
+                .expect("every cited source was fetched");
+            QuoteDraft {
+                source_version: source.source.version.id,
+                text: quote.text.clone(),
+                language: quote.language.clone(),
+            }
+        })
+        .collect();
+    Draft {
+        claim_id: ClaimId::new_random(),
+        page_id: input.page,
+        actor: actor.clone(),
+        ty: input.ty,
+        content: input.content.clone(),
+        position: input.position.clone(),
+        quotes,
+        frame_independent: input.frame_independent,
+        frames: input.frames.clone(),
+        derived: input.derived,
+        derived_from: input.derived_from.clone(),
+        release: input.release,
+    }
+}
+
+/// The extraction, evidence excerpt and page of an accepted quote, from the text in memory.
+fn quote_evidence(
+    env: &Env<'_>,
+    quote: &AcceptedQuote,
+    cited: &[Cited],
+) -> KbResult<QuoteEvidence> {
+    let cited = cited
+        .iter()
+        .find(|c| c.source.version.id == quote.source_version)
+        .ok_or_else(|| KbError::Invalid("an accepted quote names no fetched source".into()))?;
+    let extraction = &cited.source.extraction;
+    let span = quote.verified.normalized_span();
+    let excerpt = match &extraction.path {
+        Some(_) => repository_excerpt(&extraction.text, span)?,
+        None => {
+            let rules = &env.vocabulary.language(&quote.language)?.sentences;
+            evidence_excerpt(&extraction.text, span, rules)?
+        }
+    };
+    let start = quote.verified.archived_span().start;
+    let page = extraction
+        .page_starts
+        .as_ref()
+        .filter(|starts| !starts.is_empty())
+        .map(|starts| {
+            starts
+                .partition_point(|page_start| *page_start <= start)
+                .max(1)
+        });
+    Ok(QuoteEvidence {
+        quote: quote.id,
+        extraction: extraction.id,
+        excerpt,
+        page,
+    })
+}
