@@ -5,6 +5,15 @@ holds no domain logic; it embeds the crates of this workspace and supplies what 
 
 ## Migrations
 
+The vault feeds the numbered migrations of `brain_store::migrate::shared_migrations()` into its
+haex-crdt migration engine; its ledger `haex_app_migrations_no_sync` is authoritative there, and
+brain's own ledger `brain_schema_migrations` exists only in the CLI (task T066).
+
+Device-local `_no_sync` tables carry a hard foreign key to `known_devices` (ADR-0018), with one
+exception: `claim_fts_no_sync` is an FTS5 virtual table, which cannot carry a foreign key. Its
+device scope is a code-side check instead: every write in `crates/brain-store/src/fts.rs` first
+checks `vault_device_uuid` against `known_devices`.
+
 ## Ports
 
 The crates need these ports from the program that embeds them; the vault implements them over
@@ -15,12 +24,12 @@ live in `brain-core::ports`, except `ModelPort`, which belongs to `brain-run` al
 | Port | Purpose | Operations | haex-vault implementation | CLI implementation |
 |---|---|---|---|---|
 | `Db` | A SQLite connection with the migrations of `brain-store` applied | open, transaction, run migration | The vault database connection, CRDT-tracked; the migration is applied by the vault's own migration mechanism from the numbered SQL files shipped here | Plain SQLite file; the CLI first applies `cli_known_devices.sql`, a minimal `known_devices` stub, so the shared SQL files carry the same foreign keys as in the vault |
-| `BlobPort` | Content-addressed files of full copies (FR-096) only, local to the device; nothing else is written through it | put (bytes to sha256), get, exists, delete | Files under `brain/` of the vault folder, path built only through `VaultPaths`; presence recorded in a `_no_sync` table; synchronised across devices only if the user creates a sync rule | Directory chosen by argument |
+| `BlobPort` | Content-addressed files of full copies (FR-096) only, local to the device; nothing else is written through it | put (bytes to sha256), get, exists, delete | Files under `brain/` of the vault folder, path built only through `VaultPaths`; the adapter writes files only, while `brain-store` records their presence in `blob_location_no_sync`; synchronised across devices only if the user creates a sync rule | Directory chosen by argument |
 | `PdfTextPort` | Text, extractor version and, where known, page boundaries from a PDF (FR-052) | extract(bytes) to text, extractor_version and page boundaries (optional: byte offset of each page start in the text) | `files/extract/pdf.rs` (`pdf-extract` on `lopdf`), extended to return its version and, where it can report them, page boundaries | The same two crates at the vault's versions |
 | `FetchPort` | Retrieve a web page, a file, or a file of a repository at an exact revision | fetch(locator) to bytes and metadata; list revisions; fetch file at revision (repository, exact commit id, path) to bytes and metadata | The vault's networking; allowed only when the active profile grants network access (FR-028) | `reqwest` and `gix` |
 | `ModelPort` | One structured request to a language model | complete(request) to text and `ModelIdentity` | `llm` and `model_jobs`; identity read from the loaded model and, later, the adapter | OpenAI-compatible endpoint; scripted fake in tests |
 | `ClockPort` | Current time | now() | System clock | System clock; fixed clock in tests |
-| `PermitPort` | Whether a source is permitted for this project (FR-028) | is_permitted(locator) | Project setting stored in the vault | Config file argument |
+| `PermitPort` | Whether a source is permitted for this project (FR-028) | is_permitted(locator) | Vault-wide setting; the project is the vault (spec Assumptions) | Config file argument |
 | `ActorPort` | Who is calling and what they may do (FR-090, FR-091) | resolve(caller) to `Actor` and granted level (`off`, `read`, `read_propose`) | Agent profile rights group `knowledge`; the vault's own agents and the user resolve to their own levels | Fixed actor from the command line |
 
 Rules that bind every implementation:
