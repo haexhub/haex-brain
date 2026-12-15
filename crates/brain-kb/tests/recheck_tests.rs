@@ -303,6 +303,28 @@ fn a_new_version_gets_a_full_copy_only_while_the_source_keeps_one() {
     );
 }
 
+#[test]
+fn a_full_copy_of_a_later_version_does_not_stand_in_for_the_quotes_version() {
+    let (mut conn, world) = (db(), World::new());
+    let (claim, quote) = claim_and_quote(&mut conn, &world);
+    let source = origin(&conn, &world, claim).source.id;
+    source_repo::set_keep_full_copy(&conn, source, true).unwrap();
+    world.serve(LOCATOR, CHANGED);
+    decision(&mut conn, &world.env(), quote);
+    assert_eq!(
+        count(&conn, "SELECT count(*) FROM full_copy"),
+        1,
+        "of the new version"
+    );
+    world.advance_days(1);
+    unreachable(&world);
+    let decision = decision(&mut conn, &world.env(), quote);
+    assert!(
+        matches!(decision, RecheckDecision::Unreachable { .. }),
+        "{decision:?}"
+    );
+}
+
 // ---- a new claim from a source already known (FR-097) ----
 
 #[test]
