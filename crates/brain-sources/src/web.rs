@@ -70,7 +70,7 @@ fn archive(
     let xhtml = is_xhtml(content_type);
     let decoded = String::from_utf8_lossy(&retrieved.fetched.bytes);
     let (text, extractor_version) = if xhtml {
-        (xhtml_to_text(&decoded), "xhtml-text/1 (html5ever 0.39)")
+        (xhtml_to_text(&decoded), "xhtml-text/2 (html5ever 0.39)")
     } else if html {
         (html_to_text(&decoded), HTML_EXTRACTOR_VERSION)
     } else {

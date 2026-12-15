@@ -23,7 +23,7 @@ mod html_tests;
 
 /// Recorded with the fingerprint of every text this module extracts; changes whenever its
 /// output for the same page can change.
-pub const HTML_EXTRACTOR_VERSION: &str = "html-text/2 (html5ever 0.39)";
+pub const HTML_EXTRACTOR_VERSION: &str = "html-text/3 (html5ever 0.39)";
 
 /// The text of an HTML page, with block elements as paragraph breaks.
 pub fn html_to_text(html: &str) -> String {
@@ -163,7 +163,10 @@ impl PageText {
             if let Some(kind) = raw_kind(name) {
                 if !xhtml || !tag.self_closing {
                     self.raw_open = true;
-                    self.suppress_raw = matches!(name, "script" | "style" | "title" | "iframe");
+                    self.suppress_raw = matches!(
+                        name,
+                        "script" | "style" | "title" | "iframe" | "noembed" | "noframes"
+                    );
                     return TokenSinkResult::RawData(kind);
                 }
             }
