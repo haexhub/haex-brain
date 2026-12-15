@@ -312,8 +312,18 @@ pub fn check_in(
     draft: Draft,
     existing: &[ExistingClaim],
 ) -> Proposal {
-    // The draft's quotes are taken from this text of `version`.
-    let extraction = extraction_of(version, text);
+    check_against(version, extraction_of(version, text), text, draft, existing)
+}
+
+/// [`check_in`] with the draft's quotes taken from `text` as the extraction `extraction` of
+/// `version`.
+pub fn check_against(
+    version: SourceVersionId,
+    extraction: SourceExtractionId,
+    text: &str,
+    draft: Draft,
+    existing: &[ExistingClaim],
+) -> Proposal {
     let mut draft = draft;
     for quote in &mut draft.quotes {
         quote.source_extraction = extraction;

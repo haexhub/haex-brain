@@ -73,8 +73,8 @@ fn to_i64(value: u64, field: &'static str) -> StoreResult<i64> {
 
 /// Writes an accepted quote with its evidence. The same quote span of the same source version is
 /// one row, however many claims cite it; the first verification is kept. The extraction must be
-/// one of the quote's version, and the excerpt must hold the verified span; a repository quote
-/// records its file and lines, any other quote none.
+/// one of the quote's version and the one the quote was verified in, and the excerpt must hold
+/// the verified span; a repository quote records its file and lines, any other quote none.
 pub(crate) fn insert_accepted(
     conn: &Connection,
     quote: &AcceptedQuote,
@@ -99,6 +99,12 @@ pub(crate) fn insert_accepted(
         return Err(invalid(
             "source extraction",
             "the extraction belongs to another source version than the quote",
+        ));
+    }
+    if evidence.extraction != quote.source_extraction {
+        return Err(invalid(
+            "evidence",
+            "the excerpt comes from another extraction than the one the quote was verified in",
         ));
     }
     let verified = &quote.verified;

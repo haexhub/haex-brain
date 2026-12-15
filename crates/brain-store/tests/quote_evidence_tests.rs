@@ -152,6 +152,27 @@ fn an_extraction_of_another_version_is_refused() {
 }
 
 #[test]
+fn an_excerpt_of_another_extraction_of_the_same_version_is_refused() {
+    let (mut conn, version) = seeded();
+    let proposal = proposal(version);
+    let mut evidence = evidence(&proposal);
+    // A re-extraction of the same version under another extractor is another extraction.
+    let other = add_extraction(&conn, version, "Vorwort. Ein anderer Text.");
+    assert_ne!(
+        other,
+        proposal.checked().unwrap().quotes[0].source_extraction
+    );
+    evidence[0].extraction = other;
+    let result = write(&mut conn, &proposal, &evidence);
+    assert!(
+        matches!(&result, Err(StoreError::Invalid { reason, .. }) if reason.contains("extraction")),
+        "{result:?}"
+    );
+    refused(result, "evidence", &conn);
+    assert_eq!(rows(&conn, "proposal"), 0, "nothing of the decision stays");
+}
+
+#[test]
 fn a_pdf_quote_keeps_its_page() {
     let (mut conn, version) = seeded();
     let proposal = proposal(version);
@@ -231,11 +252,22 @@ fn repository(conn: &Connection) -> (brain_core::ids::SourceVersionId, SourceExt
     (version, extraction)
 }
 
+/// The proposal of [`proposal`], its quote verified in the file's `extraction`.
+fn repository_proposal(
+    version: brain_core::ids::SourceVersionId,
+    extraction: SourceExtractionId,
+) -> Proposal {
+    let draft = draft(version, 100, Content::Structured(pendulum(0.5)));
+    let mut proposal = check_against(version, extraction, SOURCE_TEXT, draft, &[]);
+    proposal.integrate(&Actor::User, now()).unwrap();
+    proposal
+}
+
 #[test]
 fn a_repository_quote_records_its_file_and_lines() {
     let (mut conn, _) = seeded();
     let (version, extraction) = repository(&conn);
-    let proposal = proposal(version);
+    let proposal = repository_proposal(version, extraction);
     let quote = &proposal.checked().unwrap().quotes[0];
     let excerpt = repository_excerpt(
         &ExtractedText::new(SOURCE_TEXT),
@@ -260,7 +292,7 @@ fn a_repository_quote_records_its_file_and_lines() {
 fn lines_belong_to_a_repository_quote_and_only_to_one() {
     let (mut conn, _) = seeded();
     let (version, extraction) = repository(&conn);
-    let proposal = proposal(version);
+    let proposal = repository_proposal(version, extraction);
     let mut document = evidence(&proposal);
     document[0].extraction = extraction;
     refused(write(&mut conn, &proposal, &document), "excerpt", &conn);
