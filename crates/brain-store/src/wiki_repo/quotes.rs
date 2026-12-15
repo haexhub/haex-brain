@@ -126,7 +126,7 @@ pub(crate) fn insert_accepted(
     if quote_end > excerpt_normalized.len()
         || !excerpt_normalized.is_char_boundary(quote_start)
         || !excerpt_normalized.is_char_boundary(quote_end)
-        || excerpt_normalized[quote_start..quote_end] != quote_text.normalized().as_str()
+        || excerpt_normalized.get(quote_start..quote_end) != Some(quote_text.normalized().as_str())
     {
         return Err(invalid(
             "excerpt",
