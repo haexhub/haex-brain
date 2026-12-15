@@ -88,9 +88,9 @@ pub fn find_forms<T: Copy>(
     }
     let text_words = words(text);
     let sentence_ranges = OnceCell::new();
-    let same_sentence = |a: usize, b: usize| {
+    let same_sentence = |start: usize, end: usize| {
         let ranges = sentence_ranges.get_or_init(|| sentences(text, rules));
-        containing(ranges, text, a) == containing(ranges, text, b)
+        containing(ranges, text, start) == containing(ranges, text, end - 1)
     };
     let mut hits = Vec::new();
     let mut i = 0;
@@ -102,11 +102,7 @@ pub fn find_forms<T: Copy>(
             .filter(|(tokens, _)| {
                 text_words.get(i..i + tokens.len()).is_some_and(|slice| {
                     slice.iter().zip(tokens).all(|(w, t)| w.folded == *t)
-                        && (slice.len() == 1
-                            || same_sentence(
-                                slice[0].start,
-                                slice.last().expect("non-empty form").start,
-                            ))
+                        && same_sentence(slice[0].start, slice.last().expect("non-empty form").end)
                 })
             })
             .max_by_key(|(tokens, _)| tokens.len());

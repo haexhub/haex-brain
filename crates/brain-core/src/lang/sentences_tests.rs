@@ -52,6 +52,37 @@ fn an_abbreviation_matches_without_its_inner_space_across_one_line_break_and_cap
 }
 
 #[test]
+fn abbreviation_neighbor_scans_stop_at_the_configured_paragraph_boundary() {
+    let text = "z.\nB. Wert";
+    let mut german = rules("de");
+    german.paragraph_line_breaks = 1;
+    assert_eq!(
+        german
+            .sentence_spans(text)
+            .into_iter()
+            .map(|range| &text[range])
+            .collect::<Vec<_>>(),
+        vec!["z.", "B.", "Wert"]
+    );
+
+    let german = rules("de");
+    assert_eq!(
+        german
+            .sentence_spans(text)
+            .into_iter()
+            .map(|range| &text[range])
+            .collect::<Vec<_>>(),
+        vec![text]
+    );
+}
+
+#[test]
+fn abbreviation_token_search_stops_at_the_token_length_limit() {
+    let text = format!("A.{}", "x".repeat(10_000));
+    assert!(super::tokens_around(&rules("en"), &text, 1, 1).is_none());
+}
+
+#[test]
 fn english_abbreviations_end_no_sentence() {
     let text = "Use a solvent, e.g. Water, i.e. H2O. Then ask Dr. Smith.";
     assert_eq!(

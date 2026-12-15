@@ -222,7 +222,7 @@ impl SentenceRules {
         if max_parts == 0 {
             return false;
         }
-        let Some(tokens) = tokens_around(text, i, max_parts - 1) else {
+        let Some(tokens) = tokens_around(self, text, i, max_parts - 1) else {
             return false;
         };
         let at = tokens.at;
@@ -245,7 +245,7 @@ impl SentenceRules {
         if self.ordinal_followers.is_empty() {
             return false;
         }
-        let Some(tokens) = tokens_around(text, i, 1) else {
+        let Some(tokens) = tokens_around(self, text, i, 1) else {
             return false;
         };
         let number = tokens.list[tokens.at]
@@ -339,34 +339,24 @@ struct Tokens<'a> {
     at: usize,
 }
 
-fn tokens_around(text: &str, i: usize, reach: usize) -> Option<Tokens<'_>> {
-    let start = text[..i]
-        .char_indices()
-        .rev()
-        .find(|(_, c)| c.is_whitespace())
-        .map_or(0, |(offset, c)| offset + c.len_utf8());
-    let end = text[i..]
-        .char_indices()
-        .find(|(_, c)| c.is_whitespace())
-        .map_or(text.len(), |(offset, _)| i + offset);
-    if end - start > MAX_TOKEN_BYTES {
-        return None;
-    }
+fn tokens_around<'a>(
+    rules: &SentenceRules,
+    text: &'a str,
+    i: usize,
+    reach: usize,
+) -> Option<Tokens<'a>> {
+    let start = token_start(text, i)?;
+    let end = token_end(text, i)?;
     let mut before = Vec::new();
     let mut cursor = start;
     while before.len() < reach {
         let gap_start = text[..cursor].trim_end().len();
-        if gap_start == 0 || text[gap_start..cursor].matches('\n').count() > 1 {
+        if gap_start == 0 || rules.crosses_paragraph_break(text, gap_start, cursor) {
             break;
         }
-        let token_start = text[..gap_start]
-            .char_indices()
-            .rev()
-            .find(|(_, c)| c.is_whitespace())
-            .map_or(0, |(offset, c)| offset + c.len_utf8());
-        if gap_start - token_start > MAX_TOKEN_BYTES {
+        let Some(token_start) = token_start(text, gap_start) else {
             break;
-        }
+        };
         before.push(&text[token_start..gap_start]);
         cursor = token_start;
     }
@@ -378,18 +368,43 @@ fn tokens_around(text: &str, i: usize, reach: usize) -> Option<Tokens<'_>> {
     while list.len() - at - 1 < reach {
         let rest = &text[cursor..];
         let token_start = cursor + (rest.len() - rest.trim_start().len());
-        if token_start == text.len() || text[cursor..token_start].matches('\n').count() > 1 {
+        if token_start == text.len() || rules.crosses_paragraph_break(text, cursor, token_start) {
             break;
         }
-        let token_end = text[token_start..]
-            .char_indices()
-            .find(|(_, c)| c.is_whitespace())
-            .map_or(text.len(), |(offset, _)| token_start + offset);
-        if token_end - token_start > MAX_TOKEN_BYTES {
+        let Some(token_end) = token_end(text, token_start) else {
             break;
-        }
+        };
         list.push(&text[token_start..token_end]);
         cursor = token_end;
     }
     Some(Tokens { list, at })
+}
+
+/// Finds a token start by looking back at most the maximum accepted token length.
+fn token_start(text: &str, end: usize) -> Option<usize> {
+    text[..end]
+        .char_indices()
+        .rev()
+        .take_while(|(offset, _)| end - offset <= MAX_TOKEN_BYTES)
+        .find(|(_, c)| c.is_whitespace())
+        .map(|(offset, c)| offset + c.len_utf8())
+        .or_else(|| (end <= MAX_TOKEN_BYTES).then_some(0))
+}
+
+/// Finds a token end by looking ahead at most the maximum accepted token length.
+fn token_end(text: &str, start: usize) -> Option<usize> {
+    text[start..]
+        .char_indices()
+        .take_while(|(offset, _)| *offset <= MAX_TOKEN_BYTES)
+        .find(|(_, c)| c.is_whitespace())
+        .map(|(offset, _)| start + offset)
+        .or_else(|| (text.len() - start <= MAX_TOKEN_BYTES).then_some(text.len()))
+}
+
+impl SentenceRules {
+    fn crosses_paragraph_break(&self, text: &str, start: usize, end: usize) -> bool {
+        text[start..end]
+            .match_indices('\n')
+            .any(|(offset, _)| self.paragraph_break(text, start + offset).is_some())
+    }
 }
