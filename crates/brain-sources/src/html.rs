@@ -163,7 +163,7 @@ impl PageText {
             if let Some(kind) = raw_kind(name) {
                 if !xhtml || !tag.self_closing {
                     self.raw_open = true;
-                    self.suppress_raw = matches!(name, "script" | "style" | "title");
+                    self.suppress_raw = matches!(name, "script" | "style" | "title" | "iframe");
                     return TokenSinkResult::RawData(kind);
                 }
             }
