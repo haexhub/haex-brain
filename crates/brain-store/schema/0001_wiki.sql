@@ -281,6 +281,12 @@ CREATE TABLE quote_check (
 CREATE INDEX quote_check_quote ON quote_check (quote_id);
 
 CREATE TRIGGER quote_check_append_only BEFORE UPDATE ON quote_check
+WHEN NEW.id IS NOT OLD.id OR NEW.quote_id IS NOT OLD.quote_id
+  OR NEW.checked_at IS NOT OLD.checked_at OR NEW.checked_on_device IS NOT OLD.checked_on_device
+  OR NEW.outcome IS NOT OLD.outcome
+  OR NEW.observed_source_version_id IS NOT OLD.observed_source_version_id
+  OR NEW.observed_source_extraction_id IS NOT OLD.observed_source_extraction_id
+  OR NEW.verifier_version IS NOT OLD.verifier_version
 BEGIN
     SELECT RAISE(ABORT, 'quote_check: append-only');
 END;
@@ -301,6 +307,7 @@ CREATE TABLE claim_quote (
 CREATE INDEX claim_quote_quote ON claim_quote (quote_id);
 
 CREATE TRIGGER claim_quote_append_only BEFORE UPDATE ON claim_quote
+WHEN NEW.claim_id IS NOT OLD.claim_id OR NEW.quote_id IS NOT OLD.quote_id
 BEGIN
     SELECT RAISE(ABORT, 'claim_quote: append-only');
 END;
@@ -324,6 +331,8 @@ BEGIN
 END;
 
 CREATE TRIGGER claim_frame_append_only BEFORE UPDATE ON claim_frame
+WHEN NEW.claim_id IS NOT OLD.claim_id OR NEW.frame_id IS NOT OLD.frame_id
+  OR NEW.basis IS NOT OLD.basis
 BEGIN
     SELECT RAISE(ABORT, 'claim_frame: append-only');
 END;
@@ -341,6 +350,7 @@ CREATE TABLE claim_derivation (
 );
 
 CREATE TRIGGER claim_derivation_append_only BEFORE UPDATE ON claim_derivation
+WHEN NEW.claim_id IS NOT OLD.claim_id OR NEW.from_claim_id IS NOT OLD.from_claim_id
 BEGIN
     SELECT RAISE(ABORT, 'claim_derivation: append-only');
 END;
@@ -380,6 +390,8 @@ CREATE TABLE proposal_payload_removal (
 );
 
 CREATE TRIGGER proposal_payload_removal_append_only BEFORE UPDATE ON proposal_payload_removal
+WHEN NEW.proposal_id IS NOT OLD.proposal_id
+  OR NEW.removed_content_id IS NOT OLD.removed_content_id
 BEGIN
     SELECT RAISE(ABORT, 'proposal_payload_removal: append-only');
 END;
@@ -417,6 +429,8 @@ END;
 
 -- Removal records of 0000_base never change and are never deleted (FR-061).
 CREATE TRIGGER removed_content_append_only BEFORE UPDATE ON removed_content
+WHEN NEW.id IS NOT OLD.id OR NEW.kind IS NOT OLD.kind OR NEW.removed_at IS NOT OLD.removed_at
+  OR NEW.reason IS NOT OLD.reason
 BEGIN
     SELECT RAISE(ABORT, 'removed_content: append-only');
 END;
@@ -427,6 +441,7 @@ BEGIN
 END;
 
 CREATE TRIGGER removed_content_blob_append_only BEFORE UPDATE ON removed_content_blob
+WHEN NEW.removed_content_id IS NOT OLD.removed_content_id OR NEW.sha256 IS NOT OLD.sha256
 BEGIN
     SELECT RAISE(ABORT, 'removed_content_blob: append-only');
 END;

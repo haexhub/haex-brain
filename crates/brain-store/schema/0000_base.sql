@@ -6,6 +6,9 @@
 --     foreign key to `known_devices(vault_device_uuid)`, and never synchronise. The vault owns
 --     `known_devices`; the CLI host creates a stub of it (`cli_known_devices.sql`) so that these
 --     files are identical in every host.
+--   * An append-only trigger names the columns it guards (`WHEN NEW.x IS NOT OLD.x OR ...`) and
+--     never aborts every UPDATE: haex-crdt adds metadata columns to each synchronised table and
+--     writes them in place, from its insert trigger and its apply step.
 --   * Numbers of migration files follow build order and are final once merged.
 
 -- Permanent removal of content (FR-061). The row stays so that references show "removed".

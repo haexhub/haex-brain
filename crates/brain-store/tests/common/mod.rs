@@ -43,4 +43,6 @@ pub fn failure(conn: &Connection, sql: &str, params: &[&dyn ToSql]) -> String {
         .to_string()
 }
 
+pub mod crdt;
 pub mod fixtures;
+pub mod synced_rows;

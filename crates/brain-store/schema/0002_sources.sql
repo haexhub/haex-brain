@@ -26,6 +26,7 @@ CREATE TABLE blob (
 );
 
 CREATE TRIGGER blob_append_only BEFORE UPDATE ON blob
+WHEN NEW.sha256 IS NOT OLD.sha256 OR NEW.size IS NOT OLD.size
 BEGIN
     SELECT RAISE(ABORT, 'blob: append-only');
 END;
@@ -244,11 +245,17 @@ BEGIN
 END;
 
 CREATE TRIGGER full_copy_append_only BEFORE UPDATE ON full_copy
+WHEN NEW.source_version_id IS NOT OLD.source_version_id
+  OR NEW.original_blob IS NOT OLD.original_blob OR NEW.requested_at IS NOT OLD.requested_at
+  OR NEW.made_on_device IS NOT OLD.made_on_device
 BEGIN
     SELECT RAISE(ABORT, 'full_copy: append-only');
 END;
 
 CREATE TRIGGER full_copy_extraction_append_only BEFORE UPDATE ON full_copy_extraction
+WHEN NEW.source_version_id IS NOT OLD.source_version_id
+  OR NEW.source_extraction_id IS NOT OLD.source_extraction_id
+  OR NEW.text_blob IS NOT OLD.text_blob
 BEGIN
     SELECT RAISE(ABORT, 'full_copy_extraction: append-only');
 END;
@@ -314,6 +321,9 @@ CREATE TABLE credibility_rating (
 CREATE INDEX credibility_rating_source ON credibility_rating (source_id);
 
 CREATE TRIGGER credibility_rating_append_only BEFORE UPDATE ON credibility_rating
+WHEN NEW.id IS NOT OLD.id OR NEW.source_id IS NOT OLD.source_id OR NEW.level IS NOT OLD.level
+  OR NEW.reasons IS NOT OLD.reasons OR NEW.set_by IS NOT OLD.set_by
+  OR NEW.rule_id IS NOT OLD.rule_id OR NEW.at IS NOT OLD.at
 BEGIN
     SELECT RAISE(ABORT, 'credibility_rating: append-only history');
 END;
@@ -332,6 +342,7 @@ CREATE TABLE relies_on (
 );
 
 CREATE TRIGGER relies_on_append_only BEFORE UPDATE ON relies_on
+WHEN NEW.source_id IS NOT OLD.source_id OR NEW.primary_source_id IS NOT OLD.primary_source_id
 BEGIN
     SELECT RAISE(ABORT, 'relies_on: append-only');
 END;
