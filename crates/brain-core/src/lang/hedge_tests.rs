@@ -2,11 +2,9 @@ use crate::lang::{HedgeKind, Vocabulary};
 
 fn hedges(language: &str, text: &str) -> Vec<(String, HedgeKind)> {
     let vocabulary = Vocabulary::builtin().unwrap();
-    vocabulary
-        .language(language)
-        .unwrap()
-        .hedges
-        .find(text)
+    let data = vocabulary.language(language).unwrap();
+    data.hedges
+        .find(text, &data.sentences)
         .into_iter()
         .map(|m| (text[m.start..m.end].to_owned(), m.kind))
         .collect()
@@ -78,11 +76,9 @@ fn bound_cues(
     text: &str,
 ) -> Vec<(String, Option<crate::lang::BoundRelation>, bool)> {
     let vocabulary = Vocabulary::builtin().unwrap();
-    vocabulary
-        .language(language)
-        .unwrap()
-        .hedges
-        .find(text)
+    let data = vocabulary.language(language).unwrap();
+    data.hedges
+        .find(text, &data.sentences)
         .into_iter()
         .filter(|m| m.kind == HedgeKind::Bound)
         .map(|m| (text[m.start..m.end].to_owned(), m.bound, m.trailing))
@@ -133,6 +129,7 @@ fn only_a_bound_cue_can_trail_the_number_and_neutral_phrases_must_not_be_blank()
         hedge: Some(hedge),
         negation: Some(include_str!("../../../../data/vocab/en/negation.toml")),
         numbers: Some(include_str!("../../../../data/vocab/en/numbers.toml")),
+        sentences: Some(include_str!("../../../../data/vocab/en/sentences.toml")),
     };
     let broken = "[[cue]]\nform = \"maybe\"\nkind = \"epistemic\"\ntrailing = true\n";
     assert!(Vocabulary::from_sources(units, &[sources(broken)]).is_err());

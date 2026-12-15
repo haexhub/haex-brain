@@ -9,6 +9,7 @@ const NUMBERS: &str = "decimal_separator = \",\"\ngroup_separators = [\".\"]\nmi
 const NEGATION: &str = "scope_tokens = 3\nwords = [\"pas\"]\nphrases = []\n";
 const HEDGE: &str = "[[cue]]\nform = \"peut-etre\"\nkind = \"epistemic\"\n";
 const TERMS: &str = "[[term]]\nid = \"mass\"\ndomain = \"physics\"\nforms = [\"masse\"]\n";
+const SENTENCES: &str = "paragraph_line_breaks = 2\nmarks_need_space = true\nterminators = [\"!\"]\ncapital_terminators = [\".\"]\nclause_separators = [\",\"]\nclosers = []\nopening_marks = []\nabbreviations = []\nordinal_followers = []\n";
 const UNITS: &str = "dimensions = [\"length\", \"mass\"]\n[[unit]]\nsymbol = \"m\"\ndimension = [1, 0]\nfactor = 1.0\n";
 
 fn sources<'a>(code: &'a str) -> LanguageSources<'a> {
@@ -18,6 +19,7 @@ fn sources<'a>(code: &'a str) -> LanguageSources<'a> {
         negation: Some(NEGATION),
         hedge: Some(HEDGE),
         terms: Some(TERMS),
+        sentences: Some(SENTENCES),
     }
 }
 

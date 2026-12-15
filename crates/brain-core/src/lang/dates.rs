@@ -110,7 +110,7 @@ impl Vocabulary {
                 end: end_span.end(),
             });
         }
-        for hit in data.terms.find_in(text) {
+        for hit in data.terms.find_in(text, &data.sentences) {
             let Some(month) = hit
                 .id
                 .strip_prefix("month_")

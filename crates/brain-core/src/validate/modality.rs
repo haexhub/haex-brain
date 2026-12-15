@@ -40,7 +40,7 @@ fn check_negation(
     let relevant: Vec<Range<usize>> =
         view.language
             .negation
-            .find(&view.text)
+            .find(&view.text, &view.language.sentences)
             .into_iter()
             .filter(|cue| {
                 let span = cue.start..cue.end;
@@ -90,7 +90,11 @@ fn check_hedges(
     let mut present: BTreeSet<HedgeKind> = BTreeSet::new();
     let mut present_bounds: BTreeSet<BoundRelation> = BTreeSet::new();
     let mut dropped: Vec<(Range<usize>, HedgeKind)> = Vec::new();
-    for cue in view.language.hedges.find(&view.text) {
+    for cue in view
+        .language
+        .hedges
+        .find(&view.text, &view.language.sentences)
+    {
         let span = cue.start..cue.end;
         if !inside(&span, &anchors.region) {
             continue;

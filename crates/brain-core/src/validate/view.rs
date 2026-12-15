@@ -56,8 +56,8 @@ impl<'a> QuoteView<'a> {
         let quantities = vocabulary.scan_quantities(language_code, &text)?;
         let dates = vocabulary.scan_dates(language_code, &text)?;
         let protected: Vec<Range<usize>> = dates.iter().map(|d| d.start..d.end).collect();
-        let clauses = clauses_protecting(&text, &protected);
-        let sentences = sentences_protecting(&text, &protected);
+        let clauses = clauses_protecting(&text, &language.sentences, &protected);
+        let sentences = sentences_protecting(&text, &language.sentences, &protected);
         Ok(Self {
             text,
             vocabulary,
@@ -88,9 +88,13 @@ impl<'a> QuoteView<'a> {
 
     /// Where the words of `phrase` occur in the quote, as whole words in any letter case.
     pub fn phrase(&self, phrase: &str) -> Vec<Range<usize>> {
-        find_forms(&self.text, &[(phrase.to_owned(), ())])
-            .into_iter()
-            .map(|hit| hit.start..hit.end)
-            .collect()
+        find_forms(
+            &self.text,
+            &[(phrase.to_owned(), ())],
+            &self.language.sentences,
+        )
+        .into_iter()
+        .map(|hit| hit.start..hit.end)
+        .collect()
     }
 }

@@ -25,7 +25,7 @@ fn cues(view: &QuoteView<'_>, relation: OrderRelation) -> Vec<Range<usize>> {
     };
     view.language
         .terms
-        .find_in(&view.text)
+        .find_in(&view.text, &view.language.sentences)
         .into_iter()
         .filter(|hit| {
             hit.id == id && !(id == "order_after" && view.text[hit.end..].starts_with(':'))

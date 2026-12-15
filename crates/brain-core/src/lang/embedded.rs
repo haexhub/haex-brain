@@ -23,6 +23,7 @@ pub(super) const LANGUAGES: [LanguageSources<'static>; 2] = [
         negation: Some(vocab_file!("de/negation.toml")),
         hedge: Some(vocab_file!("de/hedge.toml")),
         terms: Some(vocab_file!("de/terms.toml")),
+        sentences: Some(vocab_file!("de/sentences.toml")),
     },
     LanguageSources {
         code: "en",
@@ -30,5 +31,6 @@ pub(super) const LANGUAGES: [LanguageSources<'static>; 2] = [
         negation: Some(vocab_file!("en/negation.toml")),
         hedge: Some(vocab_file!("en/hedge.toml")),
         terms: Some(vocab_file!("en/terms.toml")),
+        sentences: Some(vocab_file!("en/sentences.toml")),
     },
 ];

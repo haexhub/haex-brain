@@ -44,7 +44,7 @@ pub fn mentions(
             Ok(view
                 .language
                 .terms
-                .find_in(&view.text)
+                .find_in(&view.text, &view.language.sentences)
                 .into_iter()
                 .filter(|hit| hit.id == *id)
                 .map(|hit| hit.start..hit.end)

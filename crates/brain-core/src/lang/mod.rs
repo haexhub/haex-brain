@@ -1,4 +1,5 @@
-//! Language data: number notation, units, negation, hedges and controlled terms, read from TOML
+//! Language data: number notation, units, negation, hedges, controlled terms and sentence
+//! boundaries, read from TOML
 //! into typed rules. The crate does no file access; the text comes from the embedded data
 //! ([`Vocabulary::builtin`]) or from the host ([`Vocabulary::from_sources`]). A language the
 //! data does not know is an error, never a default.
@@ -15,6 +16,7 @@ pub mod hedge;
 pub mod negation;
 pub mod numbers;
 mod quantity;
+pub mod sentences;
 pub mod terms;
 pub mod text;
 pub mod units;
@@ -24,6 +26,7 @@ pub use hedge::{BoundRelation, HedgeCue, HedgeKind, HedgeMatch, HedgeRules, Neut
 pub use negation::{NegationCue, NegationRules};
 pub use numbers::{NumberFormat, NumberToken};
 pub use quantity::Quantity;
+pub use sentences::{Boundary, BoundaryKind, SentenceRules};
 pub use terms::{Term, TermMatch, TermTable};
 pub use units::{ParsedUnit, Prefix, UnitDef, UnitTable};
 
@@ -38,6 +41,7 @@ pub struct LanguageSources<'a> {
     pub negation: Option<&'a str>,
     pub hedge: Option<&'a str>,
     pub terms: Option<&'a str>,
+    pub sentences: Option<&'a str>,
 }
 
 /// Everything the data says about one language.
@@ -48,6 +52,7 @@ pub struct LanguageData {
     pub negation: NegationRules,
     pub hedges: HedgeRules,
     pub terms: TermTable,
+    pub sentences: SentenceRules,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -123,12 +128,14 @@ fn load_language(sources: &LanguageSources<'_>) -> Result<LanguageData, LangErro
     let (negation_file, negation) = file("negation.toml", sources.negation)?;
     let (hedge_file, hedge) = file("hedge.toml", sources.hedge)?;
     let (terms_file, terms) = file("terms.toml", sources.terms)?;
+    let (sentences_file, sentences) = file("sentences.toml", sources.sentences)?;
     Ok(LanguageData {
         code: code.to_owned(),
         numbers: parse(&numbers_file, &numbers, NumberFormat::validate)?,
         negation: parse(&negation_file, &negation, NegationRules::validate)?,
         hedges: parse(&hedge_file, &hedge, HedgeRules::validate)?,
         terms: parse(&terms_file, &terms, TermTable::validate)?,
+        sentences: parse(&sentences_file, &sentences, SentenceRules::validate)?,
     })
 }
 

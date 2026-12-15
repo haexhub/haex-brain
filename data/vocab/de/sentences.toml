@@ -1,0 +1,41 @@
+# Paragraph, sentence and clause boundaries in German text (FR-094).
+#
+# With marks_need_space, a mark ends something only when whitespace or the end of the text
+# follows it, so a decimal number ("3,5", "3.5")
+# or a grouped one ("1.000") never ends a sentence or a clause and needs no
+# entry here.
+
+# A paragraph ends where this many line breaks follow each other, with only spaces or tabs between
+# them.
+paragraph_line_breaks = 2
+# Whether a mark needs whitespace or the end of the text after it to end anything. Languages that
+# write no space between sentences set this to false.
+marks_need_space = true
+# Marks that end a sentence before whitespace or the end of the text, after any closing marks.
+terminators = ["!", "?", ";"]
+# Marks that end a sentence only when, after closing marks, whitespace and opening marks, an
+# uppercase letter or the end of the text follows: "ca. 4,2" ends nothing.
+capital_terminators = [".", "…"]
+# Marks that end a clause, but not a sentence, before whitespace.
+clause_separators = [","]
+# Quotation marks and brackets that close a sentence together with its final punctuation.
+closers = ["\"", "'", "“", "”", "‘", "’", "»", "«", ")", "]", "}"]
+# Quotation marks and brackets that may open the next sentence.
+opening_marks = ["\"", "'", "„", "“", "‚", "‘", "»", "«", "(", "["]
+# Abbreviations whose periods end no sentence. A space inside one may also be missing or be a
+# single line break ("z. B." matches "z.B."); a form also matches with its first letter in
+# uppercase at the start of a sentence ("Vgl.").
+abbreviations = [
+  "z. B.", "d. h.", "u. a.", "o. Ä.", "s. o.", "s. u.", "u. U.", "v. a.", "z. T.", "i. d. R.",
+  "u. v. m.", "Dr.", "Prof.", "Hr.", "Fr.", "St.", "bzw.", "ca.", "usw.", "etc.", "vgl.", "Nr.",
+  "S.", "Abb.", "Tab.", "Kap.", "Bd.", "Hrsg.", "evtl.", "ggf.", "inkl.", "exkl.", "zzgl.",
+  "sog.", "bspw.", "Jh.", "Mio.", "Mrd.", "Tsd.", "max.", "min.", "Std.", "geb.", "gest.",
+  "Anm.", "Aufl.", "insb.", "zit.", "Str.",
+]
+# Words that, after a number with a period, show that the number is an ordinal and the period
+# ends no sentence ("am 3. Oktober", "im 19. Jahrhundert").
+ordinal_followers = [
+  "Januar", "Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September",
+  "Oktober", "November", "Dezember", "Jahrhundert", "Jahrtausend", "Jahrhunderts", "Auflage",
+  "Ausgabe", "Kapitel", "Klasse", "Mal", "Platz", "Stock", "Lebensjahr", "Weltkrieg", "Grades",
+]
