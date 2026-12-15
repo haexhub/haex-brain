@@ -72,6 +72,20 @@ fn stages_have_names() {
     assert_eq!(Stage::Rejected.as_str(), "rejected");
 }
 
+#[test]
+fn a_stage_is_parsed_back_from_its_name_only() {
+    for stage in [
+        Stage::Proposed,
+        Stage::Checked,
+        Stage::Integrated,
+        Stage::Rejected,
+    ] {
+        assert_eq!(Stage::parse(stage.as_str()), Some(stage));
+    }
+    assert_eq!(Stage::parse("Checked"), None);
+    assert_eq!(Stage::parse("accepted"), None);
+}
+
 // Only through the checks
 
 #[test]

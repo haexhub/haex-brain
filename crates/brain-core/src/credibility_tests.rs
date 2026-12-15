@@ -125,6 +125,27 @@ fn an_override_needs_a_stated_reason() {
     assert_eq!(history.entries().len(), 1);
 }
 
+#[test]
+fn a_user_rating_keeps_its_reasons_trimmed_and_needs_each_one_stated() {
+    let reasons = [" peer reviewed ".to_owned(), "known author".to_owned()];
+    let rating = Rating::by_user(Level::High, &reasons, at(5)).unwrap();
+    assert_eq!(
+        rating,
+        Rating {
+            level: Level::High,
+            at: at(5),
+            set_by: RatedBy::User,
+            reasons: vec!["peer reviewed".into(), "known author".into()],
+        }
+    );
+    for reasons in [vec![], vec!["ok".to_owned(), " ".to_owned()]] {
+        assert_eq!(
+            Rating::by_user(Level::Low, &reasons, at(5)).unwrap_err(),
+            ValidationError::EmptyField("reasons")
+        );
+    }
+}
+
 // Independence
 
 #[test]

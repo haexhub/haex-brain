@@ -62,6 +62,27 @@ pub struct Rating {
     pub reasons: Vec<String>,
 }
 
+impl Rating {
+    /// A rating the user sets (FR-009): every reason is stated, kept trimmed, and there is at
+    /// least one.
+    pub fn by_user(
+        level: Level,
+        reasons: &[String],
+        at: Timestamp,
+    ) -> Result<Self, ValidationError> {
+        let reasons: Vec<String> = reasons.iter().map(|r| r.trim().to_owned()).collect();
+        if reasons.is_empty() || reasons.iter().any(String::is_empty) {
+            return Err(ValidationError::EmptyField("reasons"));
+        }
+        Ok(Self {
+            level,
+            at,
+            set_by: RatedBy::User,
+            reasons,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Corroboration {
     pub min_independent_sources: usize,
@@ -194,15 +215,8 @@ impl RatingHistory {
         reason: &str,
         at: Timestamp,
     ) -> Result<(), ValidationError> {
-        if reason.trim().is_empty() {
-            return Err(ValidationError::EmptyField("reasons"));
-        }
-        self.entries.push(Rating {
-            level,
-            at,
-            set_by: RatedBy::User,
-            reasons: vec![reason.trim().to_owned()],
-        });
+        self.entries
+            .push(Rating::by_user(level, &[reason.to_owned()], at)?);
         Ok(())
     }
 }
