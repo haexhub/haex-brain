@@ -11,6 +11,10 @@ use uuid::Uuid;
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::time;
 
+#[cfg(test)]
+#[path = "codec_tests.rs"]
+mod codec_tests;
+
 pub(crate) fn enum_text<T: Serialize>(value: &T) -> String {
     match serde_json::to_value(value) {
         Ok(serde_json::Value::String(text)) => text,
