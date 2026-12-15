@@ -200,9 +200,12 @@ fn a_self_closing_script_in_html_still_opens_raw_text_as_browsers_do() {
 }
 
 #[test]
-fn the_fallback_text_of_an_iframe_is_dropped() {
-    let page = "<p>Vorher.</p><iframe>Kein <b>Rahmen</b>.</iframe><p>Nachher.</p>";
-    assert_eq!(html_to_text(page), "Vorher.\n\nNachher.");
+fn the_fallback_text_of_iframe_noembed_and_noframes_is_dropped() {
+    for element in ["iframe", "noembed", "noframes"] {
+        let page =
+            format!("<p>Vorher.</p><{element}>Kein <b>Rahmen</b>.</{element}><p>Nachher.</p>");
+        assert_eq!(html_to_text(&page), "Vorher.\n\nNachher.", "{element}");
+    }
 }
 
 #[test]
