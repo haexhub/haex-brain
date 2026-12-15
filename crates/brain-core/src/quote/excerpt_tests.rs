@@ -320,3 +320,41 @@ fn a_very_long_paragraph_is_handled_in_one_pass() {
     let found = excerpt(&text, "en", "Sample 2500 showed");
     assert_longest_whole_run(&found, &all, "Sample ", "counts.");
 }
+
+#[test]
+fn a_quote_of_exactly_the_bound_is_kept_and_one_character_more_is_its_own_excerpt() {
+    let text: String = (0..900)
+        .map(|i| format!("w{i:03}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let middle: Vec<String> = (101..400).map(|i| format!("w{i:03}")).collect();
+    // Starts inside "w100" and ends inside "w400": 4 + 1494 + 2 characters.
+    let at_bound = format!("100 {} w", middle.join(" "));
+    assert_eq!(chars(&at_bound), EXCERPT_MAX_CHARS);
+    let found = excerpt(&text, "de", &at_bound);
+    assert_eq!(found.cut(), ExcerptCut::Words);
+    assert_eq!(found.text(), at_bound);
+
+    let over = format!("{at_bound}4");
+    let found = excerpt(&text, "de", &over);
+    assert_eq!(found.cut(), ExcerptCut::QuoteOnly);
+    assert_eq!(found.text(), over);
+}
+
+#[test]
+fn a_repository_quote_ending_in_a_line_end_hyphen_stays_on_its_line() {
+    // The hyphen's original range includes the line break after it.
+    let file = "let x = alpha-\nbeta;\nnext();\n";
+    let found = repository_excerpt(file, span_of(file, "en", "x = alpha-")).unwrap();
+    checked(file, &found);
+    assert_eq!(found.lines(), Some(LineSpan { first: 1, last: 1 }));
+    assert_eq!(found.text(), "let x = alpha-");
+}
+
+#[test]
+fn ligatures_invisible_marks_and_windows_line_ends_are_read_like_the_quote_check() {
+    let text = "Vorher.\r\n\r\nWir \u{fb01}nden die Ge\u{ad}schwindigkeit.\r\n\r\nNachher.";
+    let found = excerpt(text, "de", "finden die Geschwindigkeit");
+    assert_eq!(found.cut(), ExcerptCut::Paragraph);
+    assert_eq!(found.text(), "Wir finden die Geschwindigkeit.");
+}
