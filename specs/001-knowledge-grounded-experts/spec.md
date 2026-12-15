@@ -364,10 +364,10 @@ The knowledge base is not tied to the assistant's own language model. Other agen
 
 **Seeding from public sources**
 
-- **FR-072**: The system MUST be able to seed a wiki from permitted public sources in limited slices (for example a set of topics or categories); every seeded item MUST pass the same intake as any other proposal, and seeding MUST NOT bypass any check.
-- **FR-073**: Seeded content MUST be pinned to the exact revision of the source it was taken from, and later revisions MUST arrive as updates through intake.
-- **FR-074**: Acquisition from a public source MUST follow the source's published access rules (terms of use, rate limits) and MUST prefer an official bulk export over fetching page by page where one is offered; it is allowed only from sources the project has permitted (FR-028).
-- **FR-075**: Claims seeded from a secondary source (such as an encyclopedia) MUST keep the credibility rating of that secondary source, MUST record the chain to the sources it cites where available, and MUST NOT be presented as verified against those cited sources unless that has been checked.
+- **FR-072**: The system MUST be able to seed a wiki from permitted public sources in limited slices (for example a set of topics or categories); every seeded item MUST pass the same intake as any other proposal, and seeding MUST NOT bypass any check. *(deferred to a later milestone with Story 7; this milestone provides only the data-model constraints; revised 2026-12-15)*
+- **FR-073**: Seeded content MUST be pinned to the exact revision of the source it was taken from, and later revisions MUST arrive as updates through intake. *(deferred to a later milestone with Story 7; this milestone provides only the data-model constraints; revised 2026-12-15)*
+- **FR-074**: Acquisition from a public source MUST follow the source's published access rules (terms of use, rate limits) and MUST prefer an official bulk export over fetching page by page where one is offered; it is allowed only from sources the project has permitted (FR-028). *(deferred to a later milestone with Story 7; this milestone provides only the data-model constraints; revised 2026-12-15)*
+- **FR-075**: Claims seeded from a secondary source (such as an encyclopedia) MUST keep the credibility rating of that secondary source, MUST record the chain to the sources it cites where available, and MUST NOT be presented as verified against those cited sources unless that has been checked. *(deferred to a later milestone with Story 7; this milestone provides only the data-model constraints; revised 2026-12-15)*
 
 **Sharing**
 
