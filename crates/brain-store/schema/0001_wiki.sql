@@ -223,7 +223,8 @@ CREATE TABLE quote (
     CHECK (excerpt_start <= normalized_start AND normalized_end <= excerpt_end),
     CHECK (
         (path IS NULL AND line_start IS NULL AND line_end IS NULL)
-        OR (path IS NOT NULL AND line_start IS NOT NULL AND line_end >= line_start)
+        OR (path IS NOT NULL AND line_start IS NOT NULL AND line_end IS NOT NULL
+            AND line_end >= line_start)
     ),
     CHECK (excerpt_cut <> 'lines' OR path IS NOT NULL)
 );
