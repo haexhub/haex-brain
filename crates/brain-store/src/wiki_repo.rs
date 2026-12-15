@@ -5,6 +5,7 @@
 //! also runs inside a transaction the caller owns; the one entry point that opens its own is
 //! [`record_decision`], which writes everything of one intake decision atomically.
 
+mod browse;
 mod intake;
 mod quote_checks;
 mod quotes;
@@ -23,6 +24,10 @@ use crate::codec::{enum_text, optional_timestamp, parse_enum, uuid};
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::time;
 
+pub use browse::{
+    claims_citing_quote, claims_of_page, experts, find_expert, frames_of_claim, inbound_links,
+    page, pages_of_wiki, quote, StoredExpert, StoredPage,
+};
 pub use intake::{record_decision, IntakeRecord, Recorded};
 pub use quote_checks::{add_quote_check, quote_checks, NewQuoteCheck, StoredQuoteCheck};
 pub use quotes::{quotes_of_claim, QuoteEvidence, QuoteRef, StoredExcerpt, StoredQuote};
