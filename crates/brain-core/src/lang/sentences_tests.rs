@@ -306,3 +306,30 @@ fn inconsistent_sentence_data_is_refused() {
         );
     }
 }
+
+#[test]
+fn windows_line_ends_make_paragraph_breaks_too() {
+    let text = "Erster Absatz.\r\n\r\nZweiter Absatz.\r\nGleicher Absatz.";
+    assert_eq!(
+        paragraphs("de", text),
+        vec!["Erster Absatz.", "Zweiter Absatz.\r\nGleicher Absatz."]
+    );
+}
+
+#[test]
+fn a_very_long_token_before_a_period_is_not_taken_for_an_abbreviation() {
+    // Tokens longer than any abbreviation are not compared at all, and end their sentence.
+    let long = "x".repeat(200);
+    let text = format!("Wert {long}. Danach mehr.");
+    let found = sentences("de", &text);
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[1], "Danach mehr.");
+}
+
+#[test]
+fn sentence_rules_of_an_unknown_language_are_a_typed_error() {
+    assert_eq!(
+        Vocabulary::builtin().unwrap().language("fr").unwrap_err(),
+        LangError::UnknownLanguage("fr".into())
+    );
+}
