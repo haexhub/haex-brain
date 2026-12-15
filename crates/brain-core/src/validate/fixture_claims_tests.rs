@@ -8,7 +8,7 @@ use crate::claim::{ClaimType, Polarity, StructuredValue};
 use crate::error::QuoteError;
 use crate::lang::HedgeKind;
 use crate::ports::Timestamp;
-use crate::quote::{verify_quote, QuoteSubmission, VerificationContext};
+use crate::quote::{verify_quote, ExtractedText, QuoteSubmission, VerificationContext};
 use crate::validate::test_helpers_tests::*;
 use crate::validate::ValidationFailure;
 
@@ -22,7 +22,7 @@ fn archived_quote(path: &str, language: &str, quote: &str) -> String {
     let text = source(path);
     let context = VerificationContext::new(Timestamp::from_unix_seconds(0), "fixture");
     verify_quote(
-        &text,
+        &ExtractedText::new(&text),
         language,
         &QuoteSubmission {
             text: quote,

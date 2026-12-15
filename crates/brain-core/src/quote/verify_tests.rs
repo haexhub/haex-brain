@@ -6,6 +6,7 @@ use serde::Deserialize;
 use super::*;
 use crate::error::QuoteError;
 use crate::ports::Timestamp;
+use crate::quote::ExtractedText;
 
 const SOURCE: &str = "Die Ener-\ngieerhaltung ist damit eine Eigenschaft des Verfahrens.\n\
 Wir \u{fb01}nden keinen Hinweis; g = 9,81\u{a0}m/s\u{b2}. Euler-\nVerfahren, closed-\nform.";
@@ -16,7 +17,7 @@ fn context() -> VerificationContext<'static> {
 
 fn verify(quote: &str, language: &str) -> Result<VerifiedQuote, QuoteError> {
     verify_quote(
-        SOURCE,
+        &ExtractedText::new(SOURCE),
         "de",
         &QuoteSubmission {
             text: quote,
@@ -69,13 +70,25 @@ fn composed_and_decomposed_accents_match() {
         text: "Die Caf\u{e9}s",
         language: "de",
     };
-    verify_quote(decomposed_source, "de", &composed_quote, &context()).unwrap();
+    verify_quote(
+        &ExtractedText::new(decomposed_source),
+        "de",
+        &composed_quote,
+        &context(),
+    )
+    .unwrap();
     let composed_source = "Die Caf\u{e9}s";
     let decomposed_quote = QuoteSubmission {
         text: "Die Caf\u{65}\u{301}s",
         language: "de",
     };
-    verify_quote(composed_source, "de", &decomposed_quote, &context()).unwrap();
+    verify_quote(
+        &ExtractedText::new(composed_source),
+        "de",
+        &decomposed_quote,
+        &context(),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -121,7 +134,7 @@ fn the_leftmost_occurrence_is_reported() {
         text: "alpha beta",
         language: "de",
     };
-    let found = verify_quote(source, "de", &quote, &context()).unwrap();
+    let found = verify_quote(&ExtractedText::new(source), "de", &quote, &context()).unwrap();
     assert_eq!(found.archived_span(), 0..10);
 }
 
@@ -169,7 +182,7 @@ fn crlf_line_endings_in_the_source_do_not_matter() {
         text: "erster Teil zweiter Teil, Geschwindigkeit",
         language: "de",
     };
-    verify_quote(source, "de", &quote, &context()).unwrap();
+    verify_quote(&ExtractedText::new(source), "de", &quote, &context()).unwrap();
 }
 
 // The fixtures and their manifest are the ground truth: every quote must behave as the manifest
@@ -210,7 +223,7 @@ fn every_fixture_quote_is_verified_as_the_manifest_expects() {
             .unwrap();
         let archived = fs::read_to_string(root.join(&source.path)).unwrap();
         let result = verify_quote(
-            &archived,
+            &ExtractedText::new(&archived),
             &source.language,
             &QuoteSubmission {
                 text: &quote.text,
@@ -242,7 +255,7 @@ fn every_fixture_quote_is_verified_as_the_manifest_expects() {
 
 fn verify_in(archive: &str, quote: &str, language: &str) -> Result<VerifiedQuote, QuoteError> {
     verify_quote(
-        archive,
+        &ExtractedText::new(archive),
         language,
         &QuoteSubmission {
             text: quote,

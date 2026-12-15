@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use brain_core::error::QuoteError;
 use brain_core::ports::Timestamp;
-use brain_core::quote::{verify_quote, QuoteSubmission, VerificationContext};
+use brain_core::quote::{verify_quote, ExtractedText, QuoteSubmission, VerificationContext};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -119,7 +119,7 @@ fn every_quote_behaves_as_its_expectation_says() {
         let raw = read(&source.path);
         let verbatim = raw.contains(&quote.text);
         let result = verify_quote(
-            &raw,
+            &ExtractedText::new(&raw),
             &source.language,
             &QuoteSubmission {
                 text: &quote.text,

@@ -10,7 +10,7 @@
 
 use std::ops::Range;
 
-use super::normalize::{normalize, HyphenMode, NormalizedText};
+use super::normalize::{ExtractedText, NormalizedText};
 use crate::error::QuoteError;
 use crate::ids::NormalizedSpan;
 use crate::lang::SentenceRules;
@@ -96,14 +96,15 @@ impl Excerpt {
     }
 }
 
-/// The evidence excerpt of the quote at the normalized span `quote` of `extracted_text`, with the
-/// paragraph and sentence boundaries of the source's language.
+/// The evidence excerpt of the quote at the normalized span `quote` of the extracted text, with
+/// the paragraph and sentence boundaries of the source's language.
 pub fn evidence_excerpt(
-    extracted_text: &str,
+    extracted: &ExtractedText,
     quote: NormalizedSpan,
     rules: &SentenceRules,
 ) -> Result<Excerpt, QuoteError> {
-    let located = Located::new(extracted_text, quote)?;
+    let extracted_text = extracted.original();
+    let located = Located::new(extracted, quote)?;
     let paragraphs = rules.paragraphs(extracted_text);
     let first = paragraphs.partition_point(|p| p.end <= located.original.start);
     let after = paragraphs.partition_point(|p| p.start < located.original.end);
@@ -140,8 +141,12 @@ pub fn evidence_excerpt(
 /// The evidence excerpt of a quote from a repository file (FR-053): the whole lines that hold
 /// it, with their numbers. Lines longer than the bound are cut at words around the quote; a
 /// quote longer than the bound is its own excerpt. The line numbers are kept in every case.
-pub fn repository_excerpt(file_text: &str, quote: NormalizedSpan) -> Result<Excerpt, QuoteError> {
-    let located = Located::new(file_text, quote)?;
+pub fn repository_excerpt(
+    file: &ExtractedText,
+    quote: NormalizedSpan,
+) -> Result<Excerpt, QuoteError> {
+    let file_text = file.original();
+    let located = Located::new(file, quote)?;
     let quote_original = located.original.clone();
     // A quote ending in a line-end hyphen carries the line break in its original range.
     let content_end = quote_original.start + file_text[quote_original.clone()].trim_end().len();
@@ -170,15 +175,15 @@ pub fn repository_excerpt(file_text: &str, quote: NormalizedSpan) -> Result<Exce
 
 /// A quote located in its text: the normalized text, the quote's normalized range and the
 /// original byte range it came from.
-struct Located {
-    text: NormalizedText,
+struct Located<'a> {
+    text: &'a NormalizedText,
     quote: Range<usize>,
     original: Range<usize>,
 }
 
-impl Located {
-    fn new(extracted_text: &str, quote: NormalizedSpan) -> Result<Self, QuoteError> {
-        let text = normalize(extracted_text, HyphenMode::Keep);
+impl<'a> Located<'a> {
+    fn new(extracted: &'a ExtractedText, quote: NormalizedSpan) -> Result<Self, QuoteError> {
+        let text = extracted.normalized();
         let n = text.as_str();
         let start = usize::try_from(quote.start()).map_err(|_| QuoteError::InvalidSpan)?;
         let end = usize::try_from(quote.end()).map_err(|_| QuoteError::InvalidSpan)?;
@@ -187,9 +192,8 @@ impl Located {
         // expand one source character into an edge space and a mark; that space belongs to the
         // quote when both normalized characters share the same source origin.
         if !on_text
-            || (n[start..end].starts_with(' ')
-                && !edge_space_shares_origin(&text, start, end, true))
-            || (n[start..end].ends_with(' ') && !edge_space_shares_origin(&text, start, end, false))
+            || (n[start..end].starts_with(' ') && !edge_space_shares_origin(text, start, end, true))
+            || (n[start..end].ends_with(' ') && !edge_space_shares_origin(text, start, end, false))
         {
             return Err(QuoteError::InvalidSpan);
         }

@@ -3,7 +3,10 @@ use crate::error::QuoteError;
 use crate::ids::NormalizedSpan;
 use crate::lang::{SentenceRules, Vocabulary};
 use crate::ports::Timestamp;
-use crate::quote::{normalize, verify_quote, HyphenMode, QuoteSubmission, VerificationContext};
+use crate::quote::{
+    extraction_fingerprint, normalize, verify_quote, ExtractedText, HyphenMode, QuoteSubmission,
+    VerificationContext,
+};
 
 fn rules(language: &str) -> SentenceRules {
     Vocabulary::builtin()
@@ -20,7 +23,7 @@ fn span_of(text: &str, language: &str, quote: &str) -> NormalizedSpan {
         text: quote,
         language,
     };
-    verify_quote(text, language, &submission, &context)
+    verify_quote(&ExtractedText::new(text), language, &submission, &context)
         .expect("the quote occurs in the text")
         .normalized_span()
 }
@@ -49,7 +52,12 @@ fn checked(text: &str, excerpt: &Excerpt) {
 }
 
 fn excerpt(text: &str, language: &str, quote: &str) -> Excerpt {
-    let found = evidence_excerpt(text, span_of(text, language, quote), &rules(language)).unwrap();
+    let found = evidence_excerpt(
+        &ExtractedText::new(text),
+        span_of(text, language, quote),
+        &rules(language),
+    )
+    .unwrap();
     checked(text, &found);
     found
 }
@@ -90,11 +98,11 @@ fn verifier_spans_with_a_shared_origin_edge_space_work_for_both_excerpt_apis() {
     let text = "¨";
     let span = span_of(text, "de", "¨");
 
-    let found = evidence_excerpt(text, span, &rules("de")).unwrap();
+    let found = evidence_excerpt(&ExtractedText::new(text), span, &rules("de")).unwrap();
     checked(text, &found);
     assert_eq!(found.quote_span(), span);
 
-    let found = repository_excerpt(text, span).unwrap();
+    let found = repository_excerpt(&ExtractedText::new(text), span).unwrap();
     checked(text, &found);
     assert_eq!(found.quote_span(), span);
 }
@@ -260,14 +268,14 @@ fn the_bound_is_measured_on_the_normalized_text() {
 fn a_repository_quote_takes_the_whole_lines_that_hold_it() {
     let file = "fn main() {\n    let c = 299_792_458;\n    println!(\"{c}\");\n}\n";
     let span = span_of(file, "en", "c = 299_792_458;");
-    let found = repository_excerpt(file, span).unwrap();
+    let found = repository_excerpt(&ExtractedText::new(file), span).unwrap();
     checked(file, &found);
     assert_eq!(found.cut(), ExcerptCut::Lines);
     assert_eq!(found.text(), "let c = 299_792_458;");
     assert_eq!(found.lines(), Some(LineSpan { first: 2, last: 2 }));
 
     let span = span_of(file, "en", "299_792_458; println!");
-    let found = repository_excerpt(file, span).unwrap();
+    let found = repository_excerpt(&ExtractedText::new(file), span).unwrap();
     checked(file, &found);
     assert_eq!(found.text(), "let c = 299_792_458; println!(\"{c}\");");
     assert_eq!(found.lines(), Some(LineSpan { first: 2, last: 3 }));
@@ -281,7 +289,7 @@ fn a_long_repository_line_is_cut_at_words_and_keeps_its_line_number() {
         .join(" ");
     let file = format!("// header\n{long_line}\n// end\n");
     let span = span_of(&file, "en", "v350 v351");
-    let found = repository_excerpt(&file, span).unwrap();
+    let found = repository_excerpt(&ExtractedText::new(&file), span).unwrap();
     checked(&file, &found);
     assert_eq!(found.cut(), ExcerptCut::Words);
     assert_eq!(found.lines(), Some(LineSpan { first: 2, last: 2 }));
@@ -290,7 +298,8 @@ fn a_long_repository_line_is_cut_at_words_and_keeps_its_line_number() {
         .map(|i| format!("v{i}"))
         .collect::<Vec<_>>()
         .join(" ");
-    let found = repository_excerpt(&file, span_of(&file, "en", &quote)).unwrap();
+    let found =
+        repository_excerpt(&ExtractedText::new(&file), span_of(&file, "en", &quote)).unwrap();
     checked(&file, &found);
     assert_eq!(found.cut(), ExcerptCut::QuoteOnly);
     assert_eq!(found.lines(), Some(LineSpan { first: 2, last: 2 }));
@@ -304,11 +313,14 @@ fn a_span_that_does_not_lie_on_the_normalized_text_is_refused() {
     // Beyond the text, inside a multibyte character, and ending on a space.
     for bad in [span(0, 1000), span(1, 3), span(5, 7), span(6, 8)] {
         assert_eq!(
-            evidence_excerpt(text, bad, &rules),
+            evidence_excerpt(&ExtractedText::new(text), bad, &rules),
             Err(QuoteError::InvalidSpan),
             "{bad:?}"
         );
-        assert_eq!(repository_excerpt(text, bad), Err(QuoteError::InvalidSpan));
+        assert_eq!(
+            repository_excerpt(&ExtractedText::new(text), bad),
+            Err(QuoteError::InvalidSpan)
+        );
     }
 }
 
@@ -372,7 +384,8 @@ fn a_quote_of_exactly_the_bound_is_kept_and_one_character_more_is_its_own_excerp
 fn a_repository_quote_ending_in_a_line_end_hyphen_stays_on_its_line() {
     // The hyphen's original range includes the line break after it.
     let file = "let x = alpha-\nbeta;\nnext();\n";
-    let found = repository_excerpt(file, span_of(file, "en", "x = alpha-")).unwrap();
+    let found =
+        repository_excerpt(&ExtractedText::new(file), span_of(file, "en", "x = alpha-")).unwrap();
     checked(file, &found);
     assert_eq!(found.lines(), Some(LineSpan { first: 1, last: 1 }));
     assert_eq!(found.text(), "let x = alpha-");
@@ -384,4 +397,37 @@ fn ligatures_invisible_marks_and_windows_line_ends_are_read_like_the_quote_check
     let found = excerpt(text, "de", "finden die Geschwindigkeit");
     assert_eq!(found.cut(), ExcerptCut::Paragraph);
     assert_eq!(found.text(), "Wir finden die Geschwindigkeit.");
+}
+
+#[test]
+fn one_prepared_text_serves_the_quote_check_the_fingerprint_and_the_excerpt() {
+    let text = format!(
+        "{}\n\nDie Masse betr\u{e4}gt 5 kg, gemessen am 3. Oktober. {}\n\n{}",
+        german(1),
+        german(2),
+        german(3)
+    );
+    let context = VerificationContext::new(Timestamp::from_unix_seconds(0), "test-device");
+    let submission = QuoteSubmission {
+        text: "Die Masse betr\u{e4}gt 5 kg",
+        language: "de",
+    };
+    let shared = ExtractedText::new(text.as_str());
+    let verified = verify_quote(&shared, "de", &submission, &context).unwrap();
+    let fingerprint = extraction_fingerprint(&shared, "test/1").unwrap();
+    let excerpt = evidence_excerpt(&shared, verified.normalized_span(), &rules("de")).unwrap();
+
+    let fresh = || ExtractedText::new(text.as_str());
+    assert_eq!(
+        verify_quote(&fresh(), "de", &submission, &context).unwrap(),
+        verified
+    );
+    assert_eq!(
+        extraction_fingerprint(&fresh(), "test/1").unwrap(),
+        fingerprint
+    );
+    assert_eq!(
+        evidence_excerpt(&fresh(), verified.normalized_span(), &rules("de")).unwrap(),
+        excerpt
+    );
 }

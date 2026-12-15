@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use super::normalize::{normalize, HyphenMode, NormalizedText};
+use super::normalize::{normalize, ExtractedText, HyphenMode, NormalizedText};
 use crate::error::QuoteError;
 use crate::ids::NormalizedSpan;
 use crate::lang::primary_subtag;
@@ -97,12 +97,12 @@ impl VerifiedQuote {
     }
 }
 
-/// Finds the quote in `archived_text`, which is in `source_language`. The quote must be in that
-/// language, non-empty, and occur after normalisation; the leftmost occurrence is reported. Each
-/// line-end hyphen before a lowercase letter can independently be read as a word break or a
+/// Finds the quote in the extracted text, which is in `source_language`. The quote must be in
+/// that language, non-empty, and occur after normalisation; the leftmost occurrence is reported.
+/// Each line-end hyphen before a lowercase letter can independently be read as a word break or a
 /// compound hyphen.
 pub fn verify_quote(
-    archived_text: &str,
+    extracted: &ExtractedText,
     source_language: &str,
     quote: &QuoteSubmission<'_>,
     context: &VerificationContext<'_>,
@@ -114,8 +114,9 @@ pub fn verify_quote(
     if expected != found {
         return Err(QuoteError::WrongLanguage { expected, found });
     }
-    let haystack = normalize(archived_text, HyphenMode::Keep);
-    let canonical = &haystack;
+    let archived_text = extracted.original();
+    let haystack = extracted.normalized();
+    let canonical = haystack;
     let mut candidates = Vec::new();
     for mode in [HyphenMode::Drop, HyphenMode::Keep] {
         let needle = normalize(quote.text, mode);
@@ -123,7 +124,7 @@ pub fn verify_quote(
         if needle.is_empty() {
             return Err(QuoteError::Empty);
         }
-        for (start, end, decisions) in flexible_matches(&haystack, needle) {
+        for (start, end, decisions) in flexible_matches(haystack, needle) {
             let Some(archived) = haystack.original_range(start..end) else {
                 continue;
             };

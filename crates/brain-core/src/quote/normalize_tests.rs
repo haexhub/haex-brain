@@ -144,8 +144,10 @@ fn mapping_an_original_range_agrees_with_a_search_over_every_character() {
 
 #[test]
 fn the_extraction_fingerprint_hashes_the_normal_form_under_the_named_versions() {
-    let a = extraction_fingerprint("Die  Masse\nist 5\u{a0}kg.", "pdf/1").unwrap();
-    let b = extraction_fingerprint("Die Masse ist 5 kg.", "pdf/1").unwrap();
+    let fingerprint =
+        |text: &str, version: &str| extraction_fingerprint(&ExtractedText::new(text), version);
+    let a = fingerprint("Die  Masse\nist 5\u{a0}kg.", "pdf/1").unwrap();
+    let b = fingerprint("Die Masse ist 5 kg.", "pdf/1").unwrap();
     assert_eq!(a, b, "texts with the same normal form share the text hash");
     assert_eq!(
         a.text_hash(),
@@ -158,9 +160,20 @@ fn the_extraction_fingerprint_hashes_the_normal_form_under_the_named_versions() 
     assert_eq!(a.normalizer_version(), NORMALIZER_VERSION);
     assert_ne!(
         a.text_hash(),
-        extraction_fingerprint("Die Masse ist 6 kg.", "pdf/1")
+        fingerprint("Die Masse ist 6 kg.", "pdf/1")
             .unwrap()
             .text_hash()
     );
-    assert!(extraction_fingerprint("x", "").is_err());
+    assert!(fingerprint("x", "").is_err());
+}
+
+#[test]
+fn an_extracted_text_keeps_its_original_next_to_its_keep_mode_normal_form() {
+    let original = "Die Ge-\nschwindigkeit\r\n\r\nist \u{fb01}x.";
+    let extracted = ExtractedText::new(original);
+    assert_eq!(extracted.original(), original);
+    assert_eq!(
+        extracted.normalized(),
+        &normalize(original, HyphenMode::Keep)
+    );
 }
