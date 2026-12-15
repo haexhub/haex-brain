@@ -116,6 +116,22 @@ impl Drop for Workspace {
     }
 }
 
+/// Waits until the system clock shows a later second. Times are stored to the second, and checks
+/// recorded within one second are ordered by kind, not by when they were made, so a test that
+/// wants the latest check to win starts it in a later second.
+pub fn next_second() {
+    let second = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    };
+    let start = second();
+    while second() == start {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 pub fn text(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
