@@ -161,6 +161,22 @@ fn a_pdf_quote_keeps_its_page() {
     assert_eq!(stored(&conn).page, Some(2));
 }
 
+#[test]
+fn the_quotes_of_a_source_are_found_through_their_versions() {
+    let (mut conn, version) = seeded();
+    let proposal = proposal(version);
+    write(&mut conn, &proposal, &evidence(&proposal)).unwrap();
+    let source = source_repo::source_version(&conn, version)
+        .unwrap()
+        .source_id;
+    let other = add_source(&conn, 9, "notes/anderes.txt");
+    let quotes = wiki_repo::quotes_of_source(&conn, source).unwrap();
+    assert_eq!(quotes, [stored(&conn)]);
+    assert!(wiki_repo::quotes_of_source(&conn, other)
+        .unwrap()
+        .is_empty());
+}
+
 // ---- repository quotes ----
 
 const COMMIT: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f001122334";
