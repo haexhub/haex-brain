@@ -1,7 +1,7 @@
-//! Permanent removal of history (T031, T050, FR-061, SC-006): an explicit owner action that
-//! leaves a `removed_content` row, records the archived-byte hashes before the source-version
-//! rows go, deletes local files through `BlobPort`, and makes every reference read "removed".
-//! No routine deletion exists.
+//! Permanent removal of history (T031, T050, T063g, FR-061, SC-006): an explicit owner action
+//! that leaves `removed_content` rows, records the hashes of the full-copy files before the
+//! full-copy rows go, deletes local files through `BlobPort`, and makes every reference read
+//! "removed". No routine deletion exists.
 
 mod common;
 
@@ -29,10 +29,12 @@ struct World {
     hash: BlobId,
 }
 
-/// A claim citing a quote of an archived version that this device holds.
+/// A claim citing a quote of a version whose full copy this device holds.
 fn world() -> World {
     let (mut conn, version) = seeded();
     add_structured_claim(&mut conn, version, 100, 0.5);
+    source_repo::set_keep_full_copy(&conn, source_id(10), true).unwrap();
+    add_full_copy(&conn, version, SOURCE_TEXT.as_bytes());
     let blobs = MemoryBlobs::new();
     let hash = blobs.put(SOURCE_TEXT.as_bytes()).unwrap();
     let clock = FixedClock::new(at(2_000_000));
@@ -77,9 +79,18 @@ fn removing_a_source_version_leaves_removal_rows_and_takes_the_history_rows() {
     };
     let outcome = remove_version(&mut w, "license withdrawn").unwrap();
 
-    assert_eq!(rows(&w.conn, "source_version"), 0);
-    assert_eq!(rows(&w.conn, "quote"), 0);
+    for table in ["source_version", "source_extraction", "quote", "full_copy"] {
+        assert_eq!(rows(&w.conn, table), 0, "{table}");
+    }
     assert_eq!(rows(&w.conn, "claim_quote"), 1, "the claim still cites it");
+    let extraction: String = w
+        .conn
+        .query_row(
+            "SELECT id FROM removed_content WHERE kind = 'source_extraction'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
     let kinds: Vec<(String, String, String)> = w
         .conn
         .prepare("SELECT id, kind, reason FROM removed_content ORDER BY kind")
@@ -97,13 +108,18 @@ fn removing_a_source_version_leaves_removal_rows_and_takes_the_history_rows() {
                 "license withdrawn".to_owned()
             ),
             (
+                extraction,
+                "source_extraction".to_owned(),
+                "license withdrawn".to_owned()
+            ),
+            (
                 w.version.to_string(),
                 "source_version".to_owned(),
                 "license withdrawn".to_owned()
             ),
         ]
     );
-    assert_eq!(outcome.removed.len(), 2);
+    assert_eq!(outcome.removed.len(), 3);
     let removed_at: String = w
         .conn
         .query_row(
@@ -116,7 +132,7 @@ fn removing_a_source_version_leaves_removal_rows_and_takes_the_history_rows() {
 }
 
 #[test]
-fn the_archived_byte_hashes_are_persisted_with_the_removal() {
+fn the_full_copy_hashes_are_persisted_with_the_removal() {
     let mut w = world();
     remove_version(&mut w, "privacy").unwrap();
     let recorded: Vec<(String, String)> = w
@@ -154,10 +170,11 @@ fn the_local_file_is_deleted_through_the_blob_port_and_the_report_follows() {
 }
 
 #[test]
-fn bytes_that_another_source_still_holds_keep_their_file_and_hash_row() {
+fn bytes_that_another_full_copy_still_holds_keep_their_file_and_hash_row() {
     let mut w = world();
-    let other = add_source(&w.conn, 11, "file:copy.txt");
+    let other = add_kept_source(&w.conn, 11, "file:copy.txt");
     let kept = add_version(&w.conn, other, SOURCE_TEXT.as_bytes());
+    add_full_copy(&w.conn, kept, SOURCE_TEXT.as_bytes());
     let outcome = remove_version(&mut w, "one source only").unwrap();
 
     assert!(
@@ -167,9 +184,10 @@ fn bytes_that_another_source_still_holds_keep_their_file_and_hash_row() {
     assert_eq!(rows(&w.conn, "removed_content_blob"), 0);
     assert_eq!(outcome.files.kept, vec![w.hash.clone()]);
     assert_eq!(
-        source_repo::source_version(&w.conn, kept)
+        source_repo::full_copy(&w.conn, kept)
             .unwrap()
-            .archive_hash,
+            .unwrap()
+            .original,
         w.hash
     );
     assert_eq!(rows(&w.conn, "blob_location_no_sync"), 1);

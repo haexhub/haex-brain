@@ -1,5 +1,6 @@
 //! The wiki tables as SQL: one wiki per expert, many-to-many claim and quote, append-only
-//! revisions and the columns that may change in place (T030, T046, FR-058).
+//! revisions and the columns that may change in place (T030, T046, FR-058). Quote evidence and
+//! quote checks: `quote_schema_tests`.
 
 mod common;
 
@@ -20,7 +21,17 @@ fn seed(conn: &Connection) {
                  'single_source', 'none', 1, 0, 0);
          INSERT INTO claim_revision (id, claim_id, parent_revision_id, text, duplicate_key,
                                      author_kind, author_ref, reason, at)
-         VALUES ('r1', 'c1', NULL, 'Masse 0,5 kg', 'k1', 'user', 'user', 'intake', '2026-01-01T00:00:00Z');",
+         VALUES ('r1', 'c1', NULL, 'Masse 0,5 kg', 'k1', 'user', 'user', 'intake', '2026-01-01T00:00:00Z');
+         INSERT INTO source (id, origin_id, locator, kind, type, license_status)
+         VALUES ('s1', 's1', 'file:notes.txt', 'primary', 'text_file', 'unknown');
+         INSERT INTO source_version (id, source_id, archive_hash, byte_size, retrieved_at,
+                                     retrieved_from, acquired_on_device)
+         VALUES ('sv1', 's1', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 12,
+                 '2026-01-01T00:00:00Z', 'file:notes.txt', 'dev');
+         INSERT INTO source_extraction (id, source_version_id, text_hash, extractor_version,
+                                        normalizer_version)
+         VALUES ('x1', 'sv1', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                 'plain-text/1', 'quote-normalize/1');",
     )
     .unwrap();
 }
@@ -33,10 +44,12 @@ fn seeded() -> Connection {
 
 fn add_quote(conn: &Connection, id: &str) {
     conn.execute(
-        "INSERT INTO quote (id, source_version_id, text, language, span_start, span_end,
-                            normalized_start, normalized_end, verified_at, verified_on_device,
+        "INSERT INTO quote (id, source_extraction_id, text, language, span_start, span_end,
+                            normalized_start, normalized_end, excerpt_text, excerpt_start,
+                            excerpt_end, excerpt_cut, verified_at, verified_on_device,
                             verifier_version)
-         VALUES (?1, 'sv1', 'Masse 0,5 kg', 'de', 0, 12, 0, 12, '2026-01-01T00:00:00Z', 'dev', 'quote-verify/1')",
+         VALUES (?1, 'x1', 'Masse 0,5 kg', 'de', 0, 12, 0, 12, 'Masse 0,5 kg', 0, 12, 'paragraph',
+                 '2026-01-01T00:00:00Z', 'dev', 'quote-verify/1')",
         [id],
     )
     .unwrap();
@@ -229,12 +242,22 @@ fn a_quote_is_immutable() {
     add_quote(&conn, "q1");
     for column in [
         "text",
-        "source_version_id",
+        "source_extraction_id",
         "span_start",
+        "excerpt_text",
+        "excerpt_start",
+        "excerpt_end",
+        "excerpt_cut",
+        "page",
         "verified_at",
         "verified_on_device",
     ] {
-        let value = if column == "span_start" { "1" } else { "'x'" };
+        let value = match column {
+            "span_start" | "excerpt_start" => "1",
+            "excerpt_end" | "page" => "13",
+            "excerpt_cut" => "'words'",
+            _ => "'x'",
+        };
         let error = failure(
             &conn,
             &format!("UPDATE quote SET {column} = {value} WHERE id = 'q1'"),

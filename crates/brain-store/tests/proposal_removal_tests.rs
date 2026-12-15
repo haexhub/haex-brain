@@ -52,7 +52,8 @@ fn identity(conn: &Connection, proposal: Uuid) -> (String, String, Option<String
 fn removing_a_source_version_removes_the_quotes_its_proposals_still_hold() {
     let (mut conn, version) = seeded();
     let other_source = add_source(&conn, 11, "file:other.txt");
-    let other_version = add_version(&conn, other_source, b"other bytes");
+    // Intake checks every quote against `SOURCE_TEXT`, so the other version holds it too.
+    let other_version = add_version(&conn, other_source, SOURCE_TEXT.as_bytes());
     // An integrated proposal, one that only waits as checked, and one of another version.
     add_structured_claim(&mut conn, version, 100, 0.5);
     let waiting = check(

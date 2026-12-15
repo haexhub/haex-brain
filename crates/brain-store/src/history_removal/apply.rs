@@ -10,14 +10,14 @@ use crate::archive_report::mark_reported_absent;
 use crate::codec::{exists, require_device};
 use crate::error::{StoreError, StoreResult};
 
-/// What applying removals did on this device, per archived-byte hash.
+/// What applying removals did on this device, per full-copy file hash.
 #[derive(Debug, Default, PartialEq)]
 pub struct ApplyReport {
     /// The file was here and is deleted now.
     pub deleted: Vec<BlobId>,
     /// This device had no file: only the location row and the report were brought up to date.
     pub recorded_only: Vec<BlobId>,
-    /// A live source version still holds these bytes, so the file stays.
+    /// A full copy of a live source version still holds these bytes, so the file stays.
     pub kept: Vec<BlobId>,
     /// The file could not be deleted; its location row stays so that the next run retries.
     pub failed: Vec<(BlobId, PortError)>,
@@ -58,7 +58,8 @@ pub(super) fn apply_hashes(
         seen.push(hash);
         let held = exists(
             conn,
-            "SELECT 1 FROM source_version WHERE archive_hash = ?1 OR original_blob = ?1 OR text_blob = ?1",
+            "SELECT 1 FROM full_copy WHERE original_blob = ?1
+             UNION ALL SELECT 1 FROM full_copy_extraction WHERE text_blob = ?1",
             &[&hash.as_str()],
         )?;
         if held {

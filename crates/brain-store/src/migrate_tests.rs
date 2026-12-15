@@ -389,3 +389,44 @@ fn the_first_numbered_files_are_base_wiki_and_sources() {
         ["0000_base.sql", "0001_wiki.sql", "0002_sources.sql"]
     );
 }
+
+#[test]
+fn the_evidence_tables_are_shipped_synchronised_and_versions_hold_no_content() {
+    let conn = cli_connection();
+    for table in [
+        "source_extraction",
+        "full_copy",
+        "full_copy_extraction",
+        "quote_check",
+    ] {
+        assert!(has_table(&conn, table), "{table}");
+    }
+    for (table, gone) in [
+        ("source_version", "original_blob"),
+        ("source_version", "text_blob"),
+        ("source_version", "extractor_version"),
+        ("quote", "source_version_id"),
+    ] {
+        let present: bool = conn
+            .query_row(
+                "SELECT count(*) > 0 FROM pragma_table_info(?1) WHERE name = ?2",
+                [table, gone],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!present, "{table}.{gone}");
+    }
+    let triggers: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name IN (
+                 'source_extraction_append_only', 'source_extraction_removal_only',
+                 'full_copy_append_only', 'full_copy_removal_only',
+                 'full_copy_extraction_append_only', 'full_copy_extraction_removal_only',
+                 'full_copy_removal_records_hashes', 'full_copy_extraction_removal_records_hashes',
+                 'quote_check_append_only', 'quote_check_removal_only')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(triggers, 10);
+}

@@ -6,7 +6,7 @@ mod common;
 
 use brain_core::actor::Actor;
 use brain_core::claim::Atom;
-use brain_core::ids::{ClaimId, SourceVersionId};
+use brain_core::ids::{BlobId, ClaimId, SourceVersionId};
 use brain_core::intake::Content;
 use brain_core::ports_fakes::MemoryBlobs;
 use brain_store::fts;
@@ -217,18 +217,18 @@ fn remove_version(conn: &mut Connection, version: SourceVersionId) {
 }
 
 fn import(conn: &Connection, bytes: &[u8]) -> Result<SourceVersionId, StoreError> {
-    let (_, original) = blob_of(bytes);
     source_repo::add_source_version(
         conn,
         &NewSourceVersion {
             source_id: source_id(10),
-            original,
-            text: None,
+            archive_hash: BlobId::of(bytes),
+            byte_size: Some(bytes.len() as u64),
+            content_type: None,
             retrieved_at: at(500_000),
             retrieved_from: "file:notes.txt",
             acquired_on_device: DEVICE,
             revision: None,
-            extractor_version: None,
+            page_count: None,
         },
     )
     .map(|added| added.id)
