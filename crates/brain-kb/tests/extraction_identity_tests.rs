@@ -5,8 +5,9 @@
 mod common;
 
 use brain_core::actor::Actor;
+use brain_core::claim::{Atom, Measure, StructuredValue, Value as ClaimValue};
 use brain_core::ids::{QuoteId, RepositoryPath};
-use brain_core::intake::Stage;
+use brain_core::intake::{Content, Stage};
 use brain_core::ports::{FetchMetadata, Fetched};
 use brain_kb::propose::{propose, ProposalInput, QuoteInput};
 use brain_kb::read::where_from;
@@ -158,4 +159,36 @@ fn the_replay_record_keeps_the_extraction_of_every_quote_of_one_version() {
             extraction_of(text).as_str()
         );
     }
+}
+
+#[test]
+fn a_new_claim_from_one_file_rechecks_only_the_quotes_of_that_file() {
+    let (mut conn, world) = (db(), World::new());
+    let page = seed(&mut conn);
+    serve_file(&world, "a.txt", SOURCE_TEXT);
+    serve_file(&world, "b.txt", OTHER_FILE_QUOTE);
+    let input = quoting(page, &[("a.txt", QUOTE), ("b.txt", OTHER_FILE_QUOTE)]);
+    propose(&mut conn, &world.env(), &Actor::User, input).unwrap();
+    let mut again = quoting(page, &[("a.txt", QUOTE)]);
+    again.content = Content::Structured(StructuredValue::new(
+        Atom::Surface("Pendel".into()),
+        Some(Atom::Surface("Länge".into())),
+        ClaimValue::Measure(Measure {
+            value: 1.0,
+            unit: "m".into(),
+            uncertainty: None,
+        }),
+    ));
+    let outcome = propose(&mut conn, &world.env(), &Actor::User, again).unwrap();
+    assert_eq!(outcome.stage, Stage::Integrated, "{:?}", outcome.rejection);
+    let checked: Vec<String> = {
+        let mut stmt = conn
+            .prepare("SELECT q.path FROM quote_check c JOIN quote q ON q.id = c.quote_id")
+            .unwrap();
+        stmt.query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    assert_eq!(checked, ["a.txt"]);
 }

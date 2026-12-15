@@ -8,6 +8,7 @@ use brain_core::ids::{normalize_locator, RepositoryPath, SourceId, SourceVersion
 use brain_core::package::license::LicenseStatus;
 use brain_sources::archive::{Archived, Extraction, SourceFetch, SourceRef};
 use brain_sources::{git, pdf_port, web};
+use brain_store::archive_report;
 use brain_store::source_repo::{
     self, NewExtraction, NewFullCopy, NewSource, NewSourceVersion, SourceKind, SourceType,
     StoredBlob, StoredSource, StoredSourceVersion,
@@ -201,6 +202,10 @@ pub(crate) fn record_version(
                 made_on_device: env.device,
             },
         )?;
+        // This device now holds the files; `BlobPort` files each one under its hash.
+        for file in std::iter::once(&copy.original).chain(&copy.text) {
+            archive_report::file_added(tx, env.device, &file.hash, file.hash.as_str(), env.clock)?;
+        }
     }
     Ok((version, new_version))
 }

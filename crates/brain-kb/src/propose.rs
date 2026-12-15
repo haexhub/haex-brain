@@ -24,6 +24,7 @@ use uuid::Uuid;
 use crate::access::require_propose;
 use crate::env::Env;
 use crate::error::{KbError, KbResult};
+use crate::recheck::recheck_against;
 use crate::sources::{fetch_and_record, FetchedSource, SourceRequest};
 use crate::upkeep;
 
@@ -79,6 +80,9 @@ pub fn propose(
         env.vocabulary.language(&quote.language)?;
     }
     let cited = fetch_sources(conn, env, &input.quotes)?;
+    for c in cited.iter().filter(|c| !c.source.new_source) {
+        recheck_against(conn, env, &c.source)?;
+    }
     let materials: Vec<SourceMaterial<'_>> = cited
         .iter()
         .map(|c| SourceMaterial {
