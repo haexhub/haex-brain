@@ -1,5 +1,6 @@
 //! The native `FetchPort` of the command-line tool (FR-074): web pages over `reqwest`, local
-//! files from disk, one file of a local repository at an exact commit through [`crate::git`]. In the vault the port is the
+//! files from disk, one file of a local or remote repository at an exact commit through
+//! [`crate::git`]. In the vault the port is the
 //! vault's own networking; permission (FR-028) is checked by the archiver before this port is
 //! called, in both hosts.
 //!
@@ -286,17 +287,17 @@ impl<C: ClockPort> FetchPort for NativeFetch<C> {
         }
     }
 
-    /// Revisions of a local repository; remote repositories are not read by this tool.
+    /// Revisions of a local repository, or of a remote one at an `http` or `https` address,
+    /// fetched into the system's temporary directory and removed again.
     fn list_revisions(&self, locator: &str) -> PortResult<Vec<String>> {
         if is_web_address(locator) {
-            return Err(failed(format!(
-                "{locator}: only local repositories are read; clone it first"
-            )));
+            return git::remote_revisions(locator.trim(), &std::env::temp_dir());
         }
         git::revisions(&local_path(locator)?)
     }
 
-    /// One file of a local repository; remote repositories are not read by this tool.
+    /// One file of a local repository, or of a remote one at an `http` or `https` address,
+    /// fetched at that commit into the system's temporary directory and removed again.
     fn fetch_file_at_revision(
         &self,
         repository: &str,
@@ -304,9 +305,13 @@ impl<C: ClockPort> FetchPort for NativeFetch<C> {
         path: &RepositoryPath,
     ) -> PortResult<Fetched> {
         if is_web_address(repository) {
-            return Err(failed(format!(
-                "{repository}: only local repositories are read; clone it first"
-            )));
+            return git::remote_file_at_revision(
+                repository.trim(),
+                revision,
+                path,
+                self.max_bytes,
+                &std::env::temp_dir(),
+            );
         }
         git::file_at_revision(
             &local_path(repository)?,

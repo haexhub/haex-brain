@@ -1,6 +1,7 @@
 //! The native repository reader over small repositories the tests create themselves with `gix`;
-//! no network, no git binary. One file is read at an exact commit; the tree as a whole never is
-//! (FR-053, T063f).
+//! no network. One file is read at an exact commit; the tree as a whole never is (FR-053, T063f).
+//! A remote repository is a bare one reached through the `gix` transport at a `file://` URL
+//! (T063o); on that transport `gix` starts the local `git-upload-pack` as the serving side.
 
 mod common;
 
@@ -13,7 +14,9 @@ use brain_core::ports::{FetchPort, Timestamp};
 use brain_core::ports_fakes::FixedClock;
 use brain_sources::archive::{Archived, SourcesError};
 use brain_sources::fetch::{AccessRules, NativeFetch};
-use brain_sources::git::{archive_repository_file, file_at_revision, revisions};
+use brain_sources::git::{
+    archive_repository_file, file_at_revision, remote_file_at_revision, remote_revisions, revisions,
+};
 use common::{kept, new_version, source, World};
 use gix::objs::tree::{Entry, EntryKind};
 use gix::ObjectId;
@@ -190,16 +193,8 @@ fn a_file_above_the_size_limit_is_refused() {
 }
 
 #[test]
-fn a_remote_repository_or_a_plain_directory_is_not_read() {
+fn a_plain_directory_is_not_read() {
     let fetch = native();
-    assert!(matches!(
-        fetch.fetch_file_at_revision(
-            "https://example.org/repo.git",
-            &"a".repeat(40),
-            &path("README.md")
-        ),
-        Err(PortError::Failed { .. })
-    ));
     let plain = TempDir::new("plain");
     std::fs::write(plain.0.join("file.txt"), b"x").unwrap();
     assert!(matches!(
@@ -276,4 +271,206 @@ fn archiving_a_file_across_two_commits_keeps_both_versions_and_copies_nothing() 
         archive_repository_file(&archiver, &source(&locator, &[]), "HEAD", &lib),
         Err(SourcesError::NotExactRevision { .. })
     ));
+}
+
+/// A port that nothing listens on: a fetch from it fails at once, without leaving the machine.
+const UNREACHABLE: &str = "http://127.0.0.1:1/repo.git";
+const LIMIT: u64 = 1024;
+
+fn file_url(dir: &TempDir) -> String {
+    format!("file://{}", dir.locator())
+}
+
+/// Whether nothing was left behind in `scratch`.
+fn is_empty(scratch: &TempDir) -> bool {
+    std::fs::read_dir(&scratch.0).unwrap().next().is_none()
+}
+
+/// A bare repository with two commits of `src/lib.rs`, a branch `main` at the second and a tag
+/// `v1` at the first; returns both commit ids.
+fn remote(dir: &TempDir) -> (ObjectId, ObjectId) {
+    let repo = gix::init_bare(&dir.0).unwrap();
+    let one = commit(
+        &repo,
+        &[
+            ("src/lib.rs", b"pub const C: u32 = 1;\n"),
+            ("README.md", b"# Demo\n"),
+        ],
+        &[],
+        1_700_000_000,
+    );
+    let two = commit(
+        &repo,
+        &[("src/lib.rs", b"pub const C: u32 = 2;\n")],
+        &[one],
+        1_700_000_100,
+    );
+    repo.tag_reference("v1", one, gix::refs::transaction::PreviousValue::Any)
+        .unwrap();
+    (one, two)
+}
+
+#[test]
+fn a_remote_file_is_read_at_the_given_commit_and_the_temporary_directory_is_removed() {
+    let (dir, scratch) = (TempDir::new("remote"), TempDir::new("remote-scratch"));
+    let (one, two) = remote(&dir);
+    let url = file_url(&dir);
+    for (id, content) in [(one, "1"), (two, "2")] {
+        let fetched = remote_file_at_revision(
+            &url,
+            &id.to_string(),
+            &path("src/lib.rs"),
+            LIMIT,
+            &scratch.0,
+        )
+        .unwrap();
+        assert_eq!(
+            fetched.bytes,
+            format!("pub const C: u32 = {content};\n").as_bytes()
+        );
+        assert_eq!(fetched.metadata.revision, Some(id.to_string()));
+        assert_eq!(fetched.metadata.retrieved_from, url);
+        assert!(
+            is_empty(&scratch),
+            "the temporary directory is gone afterwards"
+        );
+    }
+}
+
+#[test]
+fn a_branch_a_tag_or_an_abbreviated_id_is_refused_as_not_exact_before_any_fetch() {
+    let (dir, scratch) = (
+        TempDir::new("remote-inexact"),
+        TempDir::new("inexact-scratch"),
+    );
+    let (one, _) = remote(&dir);
+    let id = one.to_string();
+    for url in [file_url(&dir), UNREACHABLE.to_owned()] {
+        for revision in ["main", "v1", "HEAD", &id[..12], &id.to_uppercase()] {
+            let error =
+                remote_file_at_revision(&url, revision, &path("README.md"), LIMIT, &scratch.0)
+                    .unwrap_err();
+            assert!(
+                error.to_string().contains("is not an exact commit id"),
+                "{url} {revision}: {error}"
+            );
+        }
+    }
+    assert!(is_empty(&scratch));
+}
+
+#[test]
+fn an_unknown_commit_a_missing_file_or_a_large_file_is_refused_and_nothing_is_left() {
+    let (dir, scratch) = (
+        TempDir::new("remote-refusals"),
+        TempDir::new("refusals-scratch"),
+    );
+    let (one, _) = remote(&dir);
+    let url = file_url(&dir);
+    let read = |revision: &str, file: &str, limit: u64| {
+        remote_file_at_revision(&url, revision, &path(file), limit, &scratch.0)
+    };
+    let unknown = "0123456789abcdef0123456789abcdef01234567";
+    assert!(matches!(
+        read(unknown, "README.md", LIMIT),
+        Err(PortError::Failed { detail, .. }) if detail.contains(unknown)
+    ));
+    let tree = gix::open(&dir.0)
+        .unwrap()
+        .find_commit(one)
+        .unwrap()
+        .tree_id()
+        .unwrap()
+        .to_string();
+    assert!(matches!(
+        read(&tree, "README.md", LIMIT),
+        Err(PortError::Failed { .. })
+    ));
+    assert!(is_empty(&scratch));
+    assert!(matches!(
+        read(&one.to_string(), "src/missing.rs", LIMIT),
+        Err(PortError::NotFound { .. })
+    ));
+    assert!(matches!(
+        read(&one.to_string(), "src", LIMIT),
+        Err(PortError::Failed { .. })
+    ));
+    assert!(matches!(
+        read(&one.to_string(), "README.md", 3),
+        Err(PortError::Failed { .. })
+    ));
+    assert!(is_empty(&scratch));
+}
+
+#[test]
+fn an_unreachable_remote_fails_and_nothing_is_left() {
+    let scratch = TempDir::new("unreachable-scratch");
+    let missing = TempDir::new("missing-remote");
+    for url in [UNREACHABLE.to_owned(), file_url(&missing)] {
+        let id = "a".repeat(40);
+        assert!(matches!(
+            remote_file_at_revision(&url, &id, &path("README.md"), LIMIT, &scratch.0),
+            Err(PortError::Failed { .. })
+        ));
+        assert!(matches!(
+            remote_revisions(&url, &scratch.0),
+            Err(PortError::Failed { .. })
+        ));
+    }
+    assert!(is_empty(&scratch));
+    let fetch = native();
+    assert!(matches!(
+        fetch.fetch_file_at_revision(UNREACHABLE, &"a".repeat(40), &path("README.md")),
+        Err(PortError::Failed { detail, .. }) if !detail.contains("clone it first")
+    ));
+}
+
+#[test]
+fn a_remote_on_another_transport_is_refused_before_any_fetch() {
+    let scratch = TempDir::new("scheme-scratch");
+    for url in ["ssh://example.org/repo.git", "git://example.org/repo.git"] {
+        let error =
+            remote_file_at_revision(url, &"a".repeat(40), &path("README.md"), LIMIT, &scratch.0)
+                .unwrap_err();
+        assert!(
+            error.to_string().contains("only http, https and file"),
+            "{error}"
+        );
+    }
+    assert!(is_empty(&scratch));
+}
+
+#[test]
+fn remote_revisions_list_every_commit_from_head() {
+    let (dir, scratch) = (
+        TempDir::new("remote-revisions"),
+        TempDir::new("revisions-scratch"),
+    );
+    let (one, two) = remote(&dir);
+    assert_eq!(
+        remote_revisions(&file_url(&dir), &scratch.0).unwrap(),
+        vec![two.to_string(), one.to_string()]
+    );
+    assert!(is_empty(&scratch));
+}
+
+#[test]
+fn an_unpermitted_remote_fails_before_any_fetch() {
+    let world = World::new();
+    let fetch = native();
+    let mut archiver = world.archiver();
+    archiver.fetch = &fetch;
+    let error = archive_repository_file(
+        &archiver,
+        &source(UNREACHABLE, &[]),
+        &"a".repeat(40),
+        &path("README.md"),
+    )
+    .unwrap_err();
+    assert_eq!(
+        error,
+        SourcesError::Port(PortError::NotPermitted {
+            locator: UNREACHABLE.into()
+        })
+    );
 }

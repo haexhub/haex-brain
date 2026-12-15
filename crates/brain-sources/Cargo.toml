@@ -11,7 +11,7 @@ workspace = true
 [dependencies]
 brain-core.workspace = true
 reqwest = { workspace = true, features = ["blocking"] }
-gix.workspace = true
+gix = { workspace = true, features = ["blocking-http-transport-reqwest-rust-tls"] }
 pdf-extract.workspace = true
 lopdf.workspace = true
 html5ever.workspace = true
