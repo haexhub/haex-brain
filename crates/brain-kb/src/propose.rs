@@ -132,15 +132,17 @@ pub fn propose(
             at: now,
         },
     )?;
-    if let Recorded::NewClaim(claim) = recorded {
-        fts::reindex_claim(conn, env.device, claim)?;
+    match &recorded {
+        Recorded::NewClaim(claim) => fts::reindex_claim(conn, env.device, *claim)?,
+        Recorded::AttachedSupport { to } => fts::reindex_claim(conn, env.device, *to)?,
+        Recorded::Rejected | Recorded::Pending | Recorded::ReleasedExisting { .. } => {}
     }
     upkeep::run(conn, env)?;
     Ok(ProposalOutcome {
         proposal_id,
         stage: proposal.stage(),
         recorded,
-        checks: *proposal.checks(),
+        checks: proposal.checks().clone(),
         rejection: proposal.rejection().map(|rejection| rejection.describe()),
         not_integrated,
         quotes: accepted.iter().map(|quote| quote.id).collect(),

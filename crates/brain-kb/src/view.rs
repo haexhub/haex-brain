@@ -10,7 +10,7 @@ use brain_core::intake::{Content, FrameLink};
 use brain_core::ports::Timestamp;
 use brain_core::recheck::{recheck_state, CheckResult, QuoteRecord, RecheckState, RecordedCheck};
 use brain_store::archive_report::{location_of, ArchiveLocation};
-use brain_store::history_removal::RemovedMarker;
+use brain_store::history_removal::{removal_marker, Reference, RemovedKind, RemovedMarker};
 use brain_store::source_repo::{self, StoredExtraction, StoredSource, StoredSourceVersion};
 use brain_store::wiki_repo::{self, QuoteRef, StoredPage, StoredQuote, StoredQuoteCheck};
 use rusqlite::Connection;
@@ -43,6 +43,8 @@ pub struct QuoteOrigin {
     pub rating: Rating,
     /// The sources this one repeats, towards the primary source.
     pub relies_on: Vec<SourceId>,
+    /// Source versions observed by later checks and since permanently removed.
+    pub removed_observations: Vec<RemovedMarker>,
     /// Only for a source version with a full copy.
     pub full_copy: Option<FullCopyState>,
 }
@@ -102,17 +104,27 @@ pub fn claim_view(conn: &Connection, env: &Env<'_>, id: ClaimId) -> KbResult<Cla
             QuoteRef::Removed(marker) => Ok(QuoteView::Removed(marker)),
         })
         .collect::<KbResult<Vec<_>>>()?;
-    let nodes: Vec<SourceNode> = quotes
-        .iter()
-        .filter_map(|quote| match quote {
-            QuoteView::Present(origin) => Some(SourceNode {
-                id: origin.source.id,
-                relies_on: origin.relies_on.clone(),
-                rating: origin.rating.clone(),
-            }),
-            QuoteView::Removed(_) => None,
-        })
-        .collect();
+    let mut nodes = Vec::new();
+    for quote in &quotes {
+        let QuoteView::Present(origin) = quote else {
+            continue;
+        };
+        let mut dependencies = origin.relies_on.clone();
+        let mut next = 0;
+        while next < dependencies.len() {
+            for dependency in source_repo::relies_on(conn, dependencies[next])? {
+                if dependency != origin.source.id && !dependencies.contains(&dependency) {
+                    dependencies.push(dependency);
+                }
+            }
+            next += 1;
+        }
+        nodes.push(SourceNode {
+            id: origin.source.id,
+            relies_on: dependencies,
+            rating: origin.rating.clone(),
+        });
+    }
     let credibility = claim_credibility(env.rules, &nodes);
     let confirmed_at = confirmed_at(&claim, &quotes);
     let freshness = env.freshness.assess(
@@ -166,6 +178,16 @@ pub(crate) fn origin(
         &quote_record(&quote, &version),
         &recorded_checks(conn, &quote)?,
     );
+    let mut removed_observations = Vec::new();
+    for check in wiki_repo::quote_checks(conn, quote.id)? {
+        if let Some(observed) = check.observed_version {
+            if let Some(marker) = removal_marker(conn, &observed.to_string())? {
+                if marker.kind == RemovedKind::SourceVersion.as_str() {
+                    removed_observations.push(marker);
+                }
+            }
+        }
+    }
     let last = recheck.last_success();
     let verified_here = recheck.is_verified() && last.device == env.device;
     let rating = current_rating(env, &source_repo::ratings(conn, source.id)?, &version);
@@ -192,6 +214,7 @@ pub(crate) fn origin(
         verified_here,
         rating,
         relies_on,
+        removed_observations,
         full_copy,
     })
 }
@@ -236,9 +259,26 @@ fn recorded(conn: &Connection, check: StoredQuoteCheck) -> KbResult<RecordedChec
         },
         SourceChanged => {
             let version = check.observed_version.ok_or_else(corrupt)?;
+            let archive_hash = match source_repo::source_version(conn, version) {
+                Ok(version) => version.archive_hash,
+                Err(error) => match brain_store::history_removal::resolve(
+                    conn,
+                    RemovedKind::SourceVersion,
+                    &version.to_string(),
+                )? {
+                    Reference::Removed(_) => {
+                        return Ok(RecordedCheck {
+                            checked_at: check.checked_at,
+                            checked_on_device: check.checked_on_device,
+                            result: CheckResult::Unreachable,
+                        });
+                    }
+                    Reference::Present | Reference::Missing => return Err(error.into()),
+                },
+            };
             CheckResult::SourceChanged {
                 version,
-                archive_hash: source_repo::source_version(conn, version)?.archive_hash,
+                archive_hash,
                 extraction: extraction?,
             }
         }

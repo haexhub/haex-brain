@@ -54,13 +54,15 @@ pub enum Check {
     UserReleased,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Checks {
     pub source: Check,
     pub quote: Check,
     pub validation: Check,
     pub duplicate: Check,
     pub frame: Check,
+    /// Quote-verification results retained even when a later check rejects the proposal.
+    pub verified_quotes: Vec<AcceptedQuote>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,6 +263,7 @@ impl Proposal {
 fn evaluate(ctx: &Context<'_>, draft: &Draft, checks: &mut Checks) -> Result<Checked, Rejection> {
     let sources = step(checks::source(ctx, draft), &mut checks.source)?;
     let verified = step(checks::quotes(ctx, draft, &sources), &mut checks.quote)?;
+    checks.verified_quotes = checks::accept(draft, verified.clone(), None);
     let validation = step(
         checks::type_validation(ctx, draft, &verified),
         &mut checks.validation,

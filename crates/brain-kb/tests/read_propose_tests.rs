@@ -12,6 +12,7 @@ use brain_core::quote::ExcerptCut;
 use brain_core::recheck::{RecheckState, VerifiedBy};
 use brain_kb::propose::propose;
 use brain_kb::read::{ask, search, where_from, Query};
+use brain_kb::upkeep;
 use brain_kb::view::{QuoteOrigin, QuoteView, Warning, QUOTED_NOTE};
 use brain_kb::KbError;
 use brain_sources::archive::SourcesError;
@@ -440,6 +441,37 @@ fn ask_marks_a_claim_whose_source_changed_and_keeps_its_excerpt() {
     assert!(view.warnings.contains(&Warning::ToBeRechecked));
     assert_eq!(count(&conn, "SELECT count(*) FROM source_version"), 2);
     assert_eq!(only_origin(&view).quote.excerpt.text, PARAGRAPH);
+
+    let (source, original_version) = {
+        let origin = only_origin(&view);
+        (origin.source.id, origin.version.id)
+    };
+    let changed = brain_store::source_repo::versions_of(&conn, source)
+        .unwrap()
+        .into_iter()
+        .find(|version| version.id != original_version)
+        .unwrap()
+        .id;
+    brain_store::history_removal::remove_permanently(
+        &mut conn,
+        &world.blobs,
+        DEVICE,
+        &brain_store::history_removal::OwnerRemoval {
+            actor: &Actor::User,
+            reason: "Testfall",
+            at: world.clock_now(),
+        },
+        brain_store::history_removal::RemovalTarget::SourceVersion(changed),
+    )
+    .unwrap();
+    upkeep::run(&mut conn, &world.env()).unwrap();
+    let view = where_from(&conn, &world.env(), &Actor::User, claim).unwrap();
+    let origin = only_origin(&view);
+    assert!(matches!(origin.recheck, RecheckState::Unreachable { .. }));
+    assert!(matches!(
+        origin.removed_observations.as_slice(),
+        [marker] if marker.id == changed.to_string() && marker.reason == "Testfall"
+    ));
 }
 
 #[test]
