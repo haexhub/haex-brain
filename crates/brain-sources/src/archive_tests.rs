@@ -1,11 +1,14 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use brain_core::ids::ExtractionFingerprint;
 use brain_core::ports::FetchMetadata;
 use brain_core::ports_fakes::{FakePermit, FixedClock, MemoryBlobs, ScriptedFetch};
+use brain_core::quote::NORMALIZER_VERSION;
 
 use super::*;
 
 const DEVICE: &str = "laptop";
+const COMMIT: &str = "3f2a9c1e5b7d4a6f8e0c2b4d6f8a0c2e4b6d8f0a";
 
 /// Counts puts and can be told to fail or to answer with a wrong hash.
 #[derive(Default)]
@@ -100,11 +103,33 @@ fn fetched(bytes: &[u8]) -> Fetched {
     }
 }
 
+/// Text read from the bytes as they are, as for a plain text file.
+fn plain(bytes: &[u8]) -> Reading {
+    text(std::str::from_utf8(bytes).unwrap(), "plain/1")
+}
+
+fn text(text: &str, extractor_version: &str) -> Reading {
+    Reading {
+        text: text.into(),
+        extractor_version: extractor_version.into(),
+        path: None,
+        page_starts: None,
+    }
+}
+
 fn source(known: &[SourceVersionId]) -> SourceRef<'_> {
     SourceRef {
         id: SourceId::from_uuid(uuid_of(7)),
         locator: "https://example.org/page",
         known_versions: known,
+        keep_full_copy: false,
+    }
+}
+
+fn kept(known: &[SourceVersionId]) -> SourceRef<'_> {
+    SourceRef {
+        keep_full_copy: true,
+        ..source(known)
     }
 }
 
@@ -112,22 +137,25 @@ fn uuid_of(n: u8) -> uuid::Uuid {
     uuid::Uuid::from_bytes([n; 16])
 }
 
-fn new_version(archived: Archived) -> ArchivedVersion {
-    match archived {
-        Archived::New(version) => *version,
+fn new_version(fetch: &SourceFetch) -> &ArchivedVersion {
+    match &fetch.version {
+        Archived::New(version) => version,
         Archived::Unchanged(id) => panic!("expected a new version, got unchanged {id}"),
     }
 }
 
 #[test]
-fn new_content_becomes_a_version_with_its_retrieval_details() {
+fn new_content_becomes_a_fingerprinted_version_and_nothing_is_stored() {
     let world = World::new();
-    let version = new_version(
-        world
-            .archiver(DEVICE)
-            .store(&source(&[]), retrieved(fetched(b"<p>hello</p>")), None)
-            .unwrap(),
-    );
+    let fetch = world
+        .archiver(DEVICE)
+        .store(
+            &source(&[]),
+            retrieved(fetched(b"<p>hello</p>")),
+            text("hello", "html/1"),
+        )
+        .unwrap();
+    let version = new_version(&fetch);
     let hash = BlobId::of(b"<p>hello</p>");
     assert_eq!(
         version.id,
@@ -135,8 +163,7 @@ fn new_content_becomes_a_version_with_its_retrieval_details() {
     );
     assert_eq!(version.source_id, SourceId::from_uuid(uuid_of(7)));
     assert_eq!(version.archive_hash, hash);
-    assert_eq!(version.original, BlobRef { hash, size: 12 });
-    assert_eq!(version.text, None);
+    assert_eq!(version.byte_size, Some(12));
     assert_eq!(
         version.retrieved_at,
         Timestamp::from_unix_seconds(1_700_000_000)
@@ -145,55 +172,78 @@ fn new_content_becomes_a_version_with_its_retrieval_details() {
     assert_eq!(version.content_type.as_deref(), Some("text/html"));
     assert_eq!(version.acquired_on_device, DEVICE);
     assert_eq!(version.revision, None);
-    assert_eq!(version.extractor_version, None);
-    assert_eq!(
-        world.blobs.get(&version.archive_hash).unwrap(),
-        b"<p>hello</p>"
-    );
+    assert_eq!(version.page_count, None);
+    assert_eq!(fetch.full_copy, None);
+    assert_eq!(world.puts(), 0);
 }
 
 #[test]
-fn an_identical_refetch_is_no_new_version_and_stores_nothing() {
+fn the_extraction_is_fingerprinted_and_its_text_returned_in_memory() {
     let world = World::new();
-    let first = new_version(
-        world
-            .archiver(DEVICE)
-            .store(&source(&[]), retrieved(fetched(b"same")), None)
-            .unwrap(),
+    let fetch = world
+        .archiver(DEVICE)
+        .store(
+            &source(&[]),
+            retrieved(fetched(b"<p>Die  Masse</p>")),
+            text("Die  Masse", "html/1"),
+        )
+        .unwrap();
+    let extraction = &fetch.extraction;
+    let expected = ExtractionFingerprint::new(
+        BlobId::of("Die Masse".as_bytes()),
+        "html/1",
+        NORMALIZER_VERSION,
+    )
+    .unwrap();
+    assert_eq!(extraction.fingerprint, expected);
+    assert_eq!(
+        extraction.id,
+        SourceExtractionId::derive(&fetch.version.id(), None, &expected)
     );
+    assert_eq!(extraction.text.original(), "Die  Masse");
+    assert_eq!(extraction.path, None);
+}
+
+#[test]
+fn an_identical_refetch_is_the_same_version_and_still_yields_its_text() {
+    let world = World::new();
+    let first = world
+        .archiver(DEVICE)
+        .store(&source(&[]), retrieved(fetched(b"same")), plain(b"same"))
+        .unwrap();
     world.clock.advance_seconds(3600);
     let again = world
         .archiver(DEVICE)
-        .store(&source(&[first.id]), retrieved(fetched(b"same")), None)
+        .store(
+            &source(&[first.version.id()]),
+            retrieved(fetched(b"same")),
+            plain(b"same"),
+        )
         .unwrap();
-    assert_eq!(again, Archived::Unchanged(first.id));
-    assert_eq!(world.puts(), 1);
+    assert_eq!(again.version, Archived::Unchanged(first.version.id()));
+    assert_eq!(again.extraction, first.extraction);
+    assert_eq!(world.puts(), 0);
 }
 
 #[test]
-fn a_changed_refetch_is_a_new_version_and_the_old_bytes_stay() {
+fn a_changed_refetch_is_a_new_version() {
     let world = World::new();
-    let first = new_version(
-        world
-            .archiver(DEVICE)
-            .store(&source(&[]), retrieved(fetched(b"first")), None)
-            .unwrap(),
-    );
+    let first = world
+        .archiver(DEVICE)
+        .store(&source(&[]), retrieved(fetched(b"first")), plain(b"first"))
+        .unwrap();
     let mut later = retrieved(fetched(b"second"));
     later.at = Timestamp::from_unix_seconds(1_700_000_060);
-    let second = new_version(
-        world
-            .archiver(DEVICE)
-            .store(&source(&[first.id]), later, None)
-            .unwrap(),
-    );
-    assert_ne!(first.id, second.id);
+    let second = world
+        .archiver(DEVICE)
+        .store(&source(&[first.version.id()]), later, plain(b"second"))
+        .unwrap();
+    assert_ne!(first.version.id(), second.version.id());
+    assert_ne!(first.extraction.id, second.extraction.id);
     assert_eq!(
-        second.retrieved_at,
+        new_version(&second).retrieved_at,
         Timestamp::from_unix_seconds(1_700_000_060)
     );
-    assert_eq!(world.blobs.get(&first.archive_hash).unwrap(), b"first");
-    assert_eq!(world.blobs.get(&second.archive_hash).unwrap(), b"second");
 }
 
 #[test]
@@ -201,111 +251,181 @@ fn content_that_returns_to_an_earlier_state_is_that_earlier_version() {
     let world = World::new();
     let archiver = world.archiver(DEVICE);
     let a = archiver
-        .store(&source(&[]), retrieved(fetched(b"a")), None)
+        .store(&source(&[]), retrieved(fetched(b"a")), plain(b"a"))
         .unwrap()
+        .version
         .id();
     let b = archiver
-        .store(&source(&[a]), retrieved(fetched(b"b")), None)
+        .store(&source(&[a]), retrieved(fetched(b"b")), plain(b"b"))
         .unwrap()
+        .version
         .id();
     let back = archiver
-        .store(&source(&[a, b]), retrieved(fetched(b"a")), None)
+        .store(&source(&[a, b]), retrieved(fetched(b"a")), plain(b"a"))
         .unwrap();
-    assert_eq!(back, Archived::Unchanged(a));
+    assert_eq!(back.version, Archived::Unchanged(a));
 }
 
 #[test]
-fn the_same_bytes_under_another_source_are_another_version_sharing_the_blob() {
+fn the_same_bytes_under_another_source_are_another_version() {
     let world = World::new();
     let archiver = world.archiver(DEVICE);
     let one = archiver
-        .store(&source(&[]), retrieved(fetched(b"shared")), None)
+        .store(
+            &source(&[]),
+            retrieved(fetched(b"shared")),
+            plain(b"shared"),
+        )
         .unwrap();
     let other = SourceRef {
         id: SourceId::from_uuid(uuid_of(8)),
         locator: "https://example.org/mirror",
         known_versions: &[],
+        keep_full_copy: false,
     };
-    let two = new_version(
-        archiver
-            .store(&other, retrieved(fetched(b"shared")), None)
-            .unwrap(),
-    );
-    assert_ne!(one.id(), two.id);
-    assert_eq!(two.archive_hash, BlobId::of(b"shared"));
-    assert_eq!(world.blobs.inner.len(), 1);
+    let two = archiver
+        .store(&other, retrieved(fetched(b"shared")), plain(b"shared"))
+        .unwrap();
+    assert_ne!(one.version.id(), two.version.id());
+    assert_eq!(new_version(&two).archive_hash, BlobId::of(b"shared"));
 }
 
 #[test]
-fn extracted_text_is_kept_next_to_the_original() {
+fn a_full_copy_stores_the_original_and_the_differing_text_once() {
     let world = World::new();
-    let text = PdfText {
-        text: "Schwarzschild radius".into(),
-        extractor_version: "pdf-extract 0.12".into(),
-        page_starts: None,
-    };
-    let version = new_version(
+    let fetch = world
+        .archiver(DEVICE)
+        .store(
+            &kept(&[]),
+            retrieved(fetched(b"%PDF-1.5 ...")),
+            text("Schwarzschild radius", "pdf-extract 0.12"),
+        )
+        .unwrap();
+    let copy = fetch.full_copy.expect("a full copy was requested");
+    assert_eq!(
+        copy.original,
+        BlobRef {
+            hash: BlobId::of(b"%PDF-1.5 ..."),
+            size: 12
+        }
+    );
+    assert_eq!(
+        copy.text,
+        Some(BlobRef {
+            hash: BlobId::of(b"Schwarzschild radius"),
+            size: 20
+        })
+    );
+    assert_eq!(world.puts(), 2);
+    assert_eq!(
+        world.blobs.get(&copy.original.hash).unwrap(),
+        b"%PDF-1.5 ..."
+    );
+    assert_eq!(
         world
-            .archiver(DEVICE)
-            .store(
-                &source(&[]),
-                retrieved(fetched(b"%PDF-1.5 ...")),
-                Some(text),
-            )
+            .blobs
+            .get(&BlobId::of(b"Schwarzschild radius"))
             .unwrap(),
-    );
-    let text_blob = version.text.expect("text blob");
-    assert_eq!(text_blob.hash, BlobId::of(b"Schwarzschild radius"));
-    assert_eq!(text_blob.size, 20);
-    assert_eq!(version.archive_hash, BlobId::of(b"%PDF-1.5 ..."));
-    assert_eq!(
-        version.extractor_version.as_deref(),
-        Some("pdf-extract 0.12")
-    );
-    assert_eq!(
-        world.blobs.get(&text_blob.hash).unwrap(),
         b"Schwarzschild radius"
     );
 }
 
 #[test]
-fn a_blank_device_label_is_refused_before_anything_is_stored() {
+fn a_text_equal_to_the_original_is_not_stored_a_second_time() {
     let world = World::new();
-    let error = world
-        .archiver("  ")
-        .store(&source(&[]), retrieved(fetched(b"x")), None)
-        .unwrap_err();
-    assert!(matches!(error, SourcesError::Invalid(_)), "{error:?}");
-    assert_eq!(world.puts(), 0);
-}
-
-#[test]
-fn a_blank_retrieval_origin_is_refused_before_anything_is_stored() {
-    let world = World::new();
-    let mut blank = fetched(b"x");
-    blank.metadata.retrieved_from = " ".into();
-    let error = world
+    let fetch = world
         .archiver(DEVICE)
-        .store(&source(&[]), retrieved(blank), None)
-        .unwrap_err();
-    assert!(matches!(error, SourcesError::Invalid(_)), "{error:?}");
-    assert_eq!(world.puts(), 0);
+        .store(&kept(&[]), retrieved(fetched(b"plain")), plain(b"plain"))
+        .unwrap();
+    let copy = fetch.full_copy.unwrap();
+    assert_eq!(copy.text, None);
+    assert_eq!(world.puts(), 1);
 }
 
 #[test]
-fn a_blank_extractor_version_is_refused_before_anything_is_stored() {
+fn a_full_copy_requested_later_is_made_from_an_equal_refetch() {
     let world = World::new();
-    let text = PdfText {
-        text: "words".into(),
-        extractor_version: "".into(),
-        page_starts: None,
+    let first = world
+        .archiver(DEVICE)
+        .store(
+            &source(&[]),
+            retrieved(fetched(b"page")),
+            text("Page", "h/1"),
+        )
+        .unwrap();
+    assert_eq!(world.puts(), 0);
+    let known = [first.version.id()];
+    let again = world
+        .archiver(DEVICE)
+        .store(
+            &kept(&known),
+            retrieved(fetched(b"page")),
+            text("Page", "h/1"),
+        )
+        .unwrap();
+    assert_eq!(again.version, Archived::Unchanged(first.version.id()));
+    assert!(again.full_copy.is_some());
+    assert_eq!(world.puts(), 2);
+}
+
+#[test]
+fn a_repository_file_is_versioned_by_its_commit_and_never_copied() {
+    let world = World::new();
+    let mut file = fetched(b"export const c = 299792458;\n");
+    file.metadata.revision = Some(COMMIT.into());
+    let path = RepositoryPath::parse("src/lib.js").unwrap();
+    let reading = Reading {
+        path: Some(path.clone()),
+        ..plain(b"export const c = 299792458;\n")
     };
-    let error = world
+    let fetch = world
         .archiver(DEVICE)
-        .store(&source(&[]), retrieved(fetched(b"%PDF")), Some(text))
-        .unwrap_err();
-    assert!(matches!(error, SourcesError::Invalid(_)), "{error:?}");
+        .store(&kept(&[]), retrieved(file), reading)
+        .unwrap();
+    let version = new_version(&fetch);
+    let hash = BlobId::of_repository_commit("https://example.org/page", COMMIT).unwrap();
+    assert_eq!(version.archive_hash, hash);
+    assert_eq!(version.revision.as_deref(), Some(COMMIT));
+    assert_eq!(version.byte_size, None);
+    assert_eq!(version.content_type, None);
+    assert_eq!(fetch.extraction.path, Some(path.clone()));
+    assert_eq!(
+        fetch.extraction.id,
+        SourceExtractionId::derive(&version.id, Some(&path), &fetch.extraction.fingerprint)
+    );
+    assert_eq!(fetch.full_copy, None);
     assert_eq!(world.puts(), 0);
+}
+
+#[test]
+fn blank_or_missing_details_are_refused_before_anything_is_stored() {
+    let blank_origin = {
+        let mut blank = fetched(b"x");
+        blank.metadata.retrieved_from = " ".into();
+        blank
+    };
+    for (device, fetched, reading) in [
+        ("  ", fetched(b"x"), plain(b"x")),
+        (DEVICE, blank_origin, plain(b"x")),
+        (DEVICE, fetched(b"%PDF"), text("words", "")),
+        // A repository file whose fetch names no revision.
+        (
+            DEVICE,
+            fetched(b"x"),
+            Reading {
+                path: Some(RepositoryPath::parse("a.txt").unwrap()),
+                ..plain(b"x")
+            },
+        ),
+    ] {
+        let world = World::new();
+        let error = world
+            .archiver(device)
+            .store(&kept(&[]), retrieved(fetched), reading)
+            .unwrap_err();
+        assert!(matches!(error, SourcesError::Invalid(_)), "{error:?}");
+        assert_eq!(world.puts(), 0);
+    }
 }
 
 #[test]
@@ -316,7 +436,7 @@ fn a_blob_port_that_answers_with_another_hash_yields_no_version() {
     });
     let error = world
         .archiver(DEVICE)
-        .store(&source(&[]), retrieved(fetched(b"x")), None)
+        .store(&kept(&[]), retrieved(fetched(b"x")), plain(b"x"))
         .unwrap_err();
     assert!(
         matches!(
@@ -336,14 +456,9 @@ fn a_failing_text_put_yields_no_version_and_names_the_cause() {
         fail_on_put: Some(2),
         ..CountingBlobs::default()
     });
-    let text = PdfText {
-        text: "words".into(),
-        extractor_version: "v1".into(),
-        page_starts: None,
-    };
     let error = world
         .archiver(DEVICE)
-        .store(&source(&[]), retrieved(fetched(b"%PDF")), Some(text))
+        .store(&kept(&[]), retrieved(fetched(b"%PDF")), text("words", "v1"))
         .unwrap_err();
     assert_eq!(
         error,

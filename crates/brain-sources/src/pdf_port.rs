@@ -1,15 +1,16 @@
 //! PDF documents (FR-052). The text comes from `PdfTextPort`: in the vault its own extractor, in
-//! the command-line tool [`NativePdfText`]. The original file is archived together with the
-//! extracted text, and the quote check runs against that text. A PDF from which no usable text
-//! comes (no letter or digit at all, as with a scan without a text layer) is refused as a source
-//! with that reason.
+//! the command-line tool [`NativePdfText`]. The quote check runs against that text, and its
+//! page boundaries, where the extractor reports them, give the page count and a quote's page.
+//! The original file and its text are kept only as a full copy (FR-096). A PDF from which no
+//! usable text comes (no letter or digit at all, as with a scan without a text layer) is refused
+//! as a source with that reason.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use brain_core::error::PortError;
 use brain_core::ports::{PdfText, PdfTextPort, PortResult};
 
-use crate::archive::{Archived, Archiver, SourceRef, SourcesError, SourcesResult};
+use crate::archive::{Archiver, Reading, SourceFetch, SourceRef, SourcesError, SourcesResult};
 
 /// Extractor version recorded for text from [`NativePdfText`].
 pub const NATIVE_EXTRACTOR_VERSION: &str = concat!(
@@ -23,19 +24,17 @@ fn has_usable_text(text: &str) -> bool {
     text.chars().any(char::is_alphanumeric)
 }
 
-/// Fetches the PDF, extracts its text through the port and archives both; without a content type
-/// from the fetch, it is recorded as `application/pdf`. Bytes that a version of
-/// the source already holds are no new version and are not extracted again.
+/// Fetches the PDF and extracts its text through the port; without a content type from the
+/// fetch, it is recorded as `application/pdf`. Bytes that a version of the source already holds
+/// are no new version, but their text is extracted again for the quote check of a re-check.
 pub fn archive_pdf(
     archiver: &Archiver<'_>,
     pdf: &dyn PdfTextPort,
     source: &SourceRef<'_>,
-) -> SourcesResult<Archived> {
+) -> SourcesResult<SourceFetch> {
     let mut retrieved = archiver.fetch_permitted(source.locator)?;
-    if let Some(id) = Archiver::known_version(source, &retrieved.fetched.bytes) {
-        return Ok(Archived::Unchanged(id));
-    }
     let extracted = pdf.extract(&retrieved.fetched.bytes)?;
+    extracted.check_pages()?;
     if !has_usable_text(&extracted.text) {
         return Err(SourcesError::NoUsableText {
             locator: source.locator.to_owned(),
@@ -43,7 +42,13 @@ pub fn archive_pdf(
     }
     let content_type = &mut retrieved.fetched.metadata.content_type;
     content_type.get_or_insert_with(|| "application/pdf".to_owned());
-    archiver.store(source, retrieved, Some(extracted))
+    let reading = Reading {
+        text: extracted.text,
+        extractor_version: extracted.extractor_version,
+        path: None,
+        page_starts: extracted.page_starts,
+    };
+    archiver.store(source, retrieved, reading)
 }
 
 /// `PdfTextPort` over `pdf-extract`, at the version haex-vault uses, for the command-line tool.
