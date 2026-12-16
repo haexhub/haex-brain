@@ -12,6 +12,8 @@
 //! depth 1 by commit id, since `gix` cannot fetch a single file or leave out blobs).
 
 use std::num::NonZeroU32;
+#[cfg(unix)]
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -22,6 +24,13 @@ use gix::objs::tree::EntryKind;
 
 use crate::archive::{Archiver, Reading, SourceFetch, SourceRef, SourcesError, SourcesResult};
 use crate::web::PLAIN_TEXT_EXTRACTOR_VERSION;
+
+#[cfg(all(test, unix))]
+#[path = "git_unit_tests.rs"]
+mod tests;
+
+const REMOTE_LOW_SPEED_LIMIT_BYTES_PER_SECOND: &str = "1";
+const REMOTE_LOW_SPEED_TIME_SECONDS: &str = "60";
 
 /// Reads `path` of the repository at `revision`, an exact commit id, through the archiver's
 /// ports. The text of the file is its bytes decoded as UTF-8.
@@ -192,7 +201,10 @@ impl TempDir {
                 NEXT.fetch_add(1, Ordering::Relaxed)
             );
             let path = scratch.join(name);
-            match std::fs::create_dir(&path) {
+            let mut builder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            builder.mode(0o700);
+            match builder.create(&path) {
                 Ok(()) => return Ok(Self(path)),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(failed(format!("{}: {error}", scratch.display()))),
@@ -234,7 +246,7 @@ fn fetch_remote(
         )));
     }
     let dir = TempDir::new(scratch)?;
-    let repo: gix::Repository = gix::ThreadSafeRepository::init_opts(
+    let mut repo: gix::Repository = gix::ThreadSafeRepository::init_opts(
         &dir.0,
         gix::create::Kind::Bare,
         gix::create::Options::default(),
@@ -242,6 +254,19 @@ fn fetch_remote(
     )
     .map_err(failed)?
     .into();
+    {
+        let mut config = repo.config_snapshot_mut();
+        config
+            .set_raw_value("http.followRedirects", "false")
+            .and_then(|_| {
+                config.set_raw_value(
+                    "http.lowSpeedLimit",
+                    REMOTE_LOW_SPEED_LIMIT_BYTES_PER_SECOND,
+                )
+            })
+            .and_then(|_| config.set_raw_value("http.lowSpeedTime", REMOTE_LOW_SPEED_TIME_SECONDS))
+            .map_err(failed)?;
+    }
     let what =
         |error: gix::Error| failed(format!("{url}: cannot fetch {refspec}: {}", chain(&error)));
     let tip = {

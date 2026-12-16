@@ -194,6 +194,19 @@ impl<C: ClockPort> NativeFetch<C> {
         })
     }
 
+    fn admit_remote_repository(&self, locator: &str) -> PortResult<()> {
+        let url = Url::parse(locator).map_err(|error| failed(format!("{locator}: {error}")))?;
+        let host = url
+            .host_str()
+            .ok_or_else(|| failed(format!("{locator}: no host")))?;
+        if let Admission::Wait { seconds } = self.limiter.admit(host, self.clock.now()) {
+            return Err(failed(format!(
+                "rate limit of {host}: next request allowed in {seconds} s"
+            )));
+        }
+        Ok(())
+    }
+
     fn read_limited(&self, reader: impl Read, locator: &str) -> PortResult<Vec<u8>> {
         let mut bytes = Vec::new();
         reader
@@ -291,6 +304,7 @@ impl<C: ClockPort> FetchPort for NativeFetch<C> {
     /// fetched into the system's temporary directory and removed again.
     fn list_revisions(&self, locator: &str) -> PortResult<Vec<String>> {
         if is_web_address(locator) {
+            self.admit_remote_repository(locator.trim())?;
             return git::remote_revisions(locator.trim(), &std::env::temp_dir());
         }
         git::revisions(&local_path(locator)?)
@@ -305,6 +319,7 @@ impl<C: ClockPort> FetchPort for NativeFetch<C> {
         path: &RepositoryPath,
     ) -> PortResult<Fetched> {
         if is_web_address(repository) {
+            self.admit_remote_repository(repository.trim())?;
             return git::remote_file_at_revision(
                 repository.trim(),
                 revision,

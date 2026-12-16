@@ -384,6 +384,27 @@ fn revisions_of_a_web_address_are_fetched_from_the_remote() {
     );
 }
 
+#[test]
+fn remote_repository_operations_share_the_host_rate_limit() {
+    let fetch = native(rules(30, &[]));
+    let locator = "http://127.0.0.1:1/repo.git";
+    assert!(matches!(
+        fetch.list_revisions(locator),
+        Err(PortError::Failed { .. })
+    ));
+    let error = fetch
+        .fetch_file_at_revision(
+            locator,
+            &"a".repeat(40),
+            &RepositoryPath::parse("README.md").unwrap(),
+        )
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        PortError::Failed { detail, .. } if detail.contains("rate limit") && detail.contains("31 s")
+    ));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_special_file_is_refused_without_waiting_for_a_writer() {
