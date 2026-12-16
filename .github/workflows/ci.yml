@@ -25,3 +25,5 @@ jobs:
         run: cargo test --workspace
       - name: Structure rules
         run: scripts/check-structure.sh
+      - name: Crate versions follow haex-vault (FR-100)
+        run: scripts/check-vault-versions.sh
