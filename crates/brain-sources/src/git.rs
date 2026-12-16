@@ -17,6 +17,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use brain_core::error::PortError;
 use brain_core::ids::{is_exact_commit_id, RepositoryPath};
@@ -26,14 +27,16 @@ use gix::progress::{Count, Id, MessageLevel, NestedProgress, Progress, Step, Ste
 
 use crate::archive::{Archiver, Reading, SourceFetch, SourceRef, SourcesError, SourcesResult};
 use crate::web::PLAIN_TEXT_EXTRACTOR_VERSION;
+use stall::{stall_limited, timed_out};
 
+#[path = "git_stall.rs"]
+mod stall;
 #[cfg(all(test, unix))]
 #[path = "git_unit_tests.rs"]
 mod tests;
 
-const REMOTE_LOW_SPEED_LIMIT_BYTES_PER_SECOND: &str = "1";
-const REMOTE_LOW_SPEED_TIME_SECONDS: &str = "60";
 const MAX_REMOTE_PACK_BYTES: u64 = 64 * 1024 * 1024;
+const REMOTE_STALL_LIMIT: Duration = Duration::from_secs(60);
 
 /// Reads `path` of the repository at `revision`, an exact commit id, through the archiver's
 /// ports. The text of the file is its bytes decoded as UTF-8.
@@ -103,14 +106,28 @@ pub fn remote_file_at_revision(
     scratch: &Path,
 ) -> PortResult<Fetched> {
     let id = exact_commit(revision)?;
-    let fetched = fetch_remote(url, revision, true, scratch, MAX_REMOTE_PACK_BYTES)?;
+    let fetched = fetch_remote(
+        url,
+        revision,
+        true,
+        scratch,
+        MAX_REMOTE_PACK_BYTES,
+        REMOTE_STALL_LIMIT,
+    )?;
     read_file(&fetched.repo, id, url, path, max_bytes)
 }
 
 /// As [`revisions`], for a remote repository at `url`: its `HEAD` and that commit's history are
 /// fetched into a directory under `scratch` that is gone again on return.
 pub fn remote_revisions(url: &str, scratch: &Path) -> PortResult<Vec<String>> {
-    let fetched = fetch_remote(url, "HEAD", false, scratch, MAX_REMOTE_PACK_BYTES)?;
+    let fetched = fetch_remote(
+        url,
+        "HEAD",
+        false,
+        scratch,
+        MAX_REMOTE_PACK_BYTES,
+        REMOTE_STALL_LIMIT,
+    )?;
     let head = fetched
         .tip
         .ok_or_else(|| failed(format!("{url} has no HEAD commit")))?;
@@ -239,6 +256,7 @@ fn fetch_remote(
     depth_one: bool,
     scratch: &Path,
     max_pack_bytes: u64,
+    stall_limit: Duration,
 ) -> PortResult<FetchedRepository> {
     let parsed = gix::url::parse(url).map_err(|error| failed(format!("{url}: {error}")))?;
     if !matches!(
@@ -262,26 +280,29 @@ fn fetch_remote(
         let mut config = repo.config_snapshot_mut();
         config
             .set_raw_value("http.followRedirects", "false")
-            .and_then(|_| {
-                config.set_raw_value(
-                    "http.lowSpeedLimit",
-                    REMOTE_LOW_SPEED_LIMIT_BYTES_PER_SECOND,
-                )
-            })
-            .and_then(|_| config.set_raw_value("http.lowSpeedTime", REMOTE_LOW_SPEED_TIME_SECONDS))
             .map_err(failed)?;
     }
-    let what =
-        |error: gix::Error| failed(format!("{url}: cannot fetch {refspec}: {}", chain(&error)));
+    let what = |error: gix::Error| {
+        if timed_out(&error) {
+            failed(format!(
+                "{url}: transfer stalled for longer than the limit of {stall_limit:?}"
+            ))
+        } else {
+            failed(format!("{url}: cannot fetch {refspec}: {}", chain(&error)))
+        }
+    };
     let tip = {
         let remote = repo
             .remote_at(parsed)
             .map_err(what)?
             .with_refspecs([refspec], gix::remote::Direction::Fetch)
             .map_err(what)?;
-        let connection = remote
+        let mut connection = remote
             .connect(gix::remote::Direction::Fetch)
             .map_err(what)?;
+        if let Some(options) = stall_limited(&repo, url, stall_limit)? {
+            connection.set_transport_options(options);
+        }
         let mut prepare = connection
             .prepare_fetch(gix::progress::Discard, Default::default())
             .map_err(what)?;

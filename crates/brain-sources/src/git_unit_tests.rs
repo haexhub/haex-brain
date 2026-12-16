@@ -1,8 +1,12 @@
 use super::{fetch_remote, TempDir};
 use gix::objs::tree::{Entry, EntryKind};
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 #[test]
 fn scratch_directories_are_owner_only() {
@@ -72,7 +76,7 @@ fn remote_pack_limit_interrupts_the_receive_and_removes_scratch_data() {
     remote_with_large_blob(&remote);
     let url = format!("file://{}", remote.display());
 
-    let error = match fetch_remote(&url, "HEAD", false, &scratch, 1) {
+    let error = match fetch_remote(&url, "HEAD", false, &scratch, 1, Duration::MAX) {
         Ok(_) => panic!("the pack exceeds the test budget"),
         Err(error) => error,
     };
@@ -81,5 +85,57 @@ fn remote_pack_limit_interrupts_the_receive_and_removes_scratch_data() {
         brain_core::error::PortError::Failed { detail, .. }
             if detail.contains("received Git pack exceeds the limit of 1 bytes")
     ));
+    assert!(std::fs::read_dir(scratch).unwrap().next().is_none());
+}
+
+#[test]
+fn stalled_remote_transfer_times_out_and_removes_scratch_data() {
+    let temp = TestDir::new();
+    let scratch = temp.0.join("scratch");
+    std::fs::create_dir(&scratch).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/repo", listener.local_addr().unwrap());
+    let (release, released) = mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0; 4096];
+        let _ = stream.read(&mut request);
+        stream
+            .write_all(
+                b"HTTP/1.1 200 OK\r\n\
+                  Content-Type: application/x-git-upload-pack-advertisement\r\n\
+                  Content-Length: 1000\r\n\r\n\
+                  001e# service=git-upload-pack\n",
+            )
+            .unwrap();
+        let _ = released.recv();
+    });
+
+    let started = Instant::now();
+    let result = fetch_remote(
+        &url,
+        "HEAD",
+        false,
+        &scratch,
+        u64::MAX,
+        Duration::from_secs(1),
+    );
+    let elapsed = started.elapsed();
+    drop(release);
+    server.join().unwrap();
+
+    let error = match result {
+        Ok(_) => panic!("the server stalls after the response headers"),
+        Err(error) => error,
+    };
+    assert!(elapsed < Duration::from_secs(10), "took {elapsed:?}");
+    assert!(
+        matches!(
+            &error,
+            brain_core::error::PortError::Failed { detail, .. }
+                if detail.contains("transfer stalled for longer than the limit of 1s")
+        ),
+        "{error:?}"
+    );
     assert!(std::fs::read_dir(scratch).unwrap().next().is_none());
 }
