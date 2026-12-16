@@ -110,7 +110,7 @@ The owner's decision on source storage (spec Clarifications, Session 2026-12-13;
 |---|---|---|
 | Fetch, extract, fingerprint | `crates/brain-sources/src/archive.rs` (`Archiver::store`), `web.rs`, `pdf_port.rs` | **Extended**: `store` keeps the fingerprint and returns the extracted text to the caller for the quote check and excerpt; it calls `BlobPort` only for a full copy. |
 | Web page text | none (raw HTML was used as text); haex-vault already builds `html5ever` 0.39 | **New**: `crates/brain-sources/src/html.rs`, HTML-to-text with block elements as paragraph boundaries (FR-099), on the `html5ever` tokenizer at the version haex-vault builds, so the vault gains no new crate; no candidate existed in the workspace |
-| Repositories | `crates/brain-sources/src/git.rs` (`snapshot`, `revisions`) | **Extended**: reads one file at the exact commit through `FetchPort`; the whole-tree snapshot, its serialisation format and its byte limit are removed. `revisions` stays. |
+| Repositories | `crates/brain-sources/src/git.rs` (`snapshot`, `revisions`), `git_stall.rs`; timeout tests in `git_unit_tests.rs` | **Extended**: reads one file at the exact commit through `FetchPort`; the whole-tree snapshot, its serialisation format and its byte limit are removed. `revisions` stays. Remote fetches use a reqwest timeout to bound stalls and enforce a received-pack limit. |
 | Ports | `crates/brain-core/src/ports.rs` (`FetchPort`, `PdfText`, `BlobPort`) | **Extended**: `FetchPort` gains reading a file of a repository at a revision; `PdfText` gains page boundaries where known; `BlobPort` serves full copies only. |
 | Quote check | `crates/brain-core/src/quote/{normalize,verify}.rs` | **Extended**: excerpt generation receives extracted text with paragraph boundaries and the verified normalized span; it maps the chosen context to normalized offsets instead of trying to recover boundaries after whitespace normalization. |
 | Quote ids | `crates/brain-core/src/ids.rs` | **Extended**: a quote derives its id from the source-extraction id and normalized span; repository extraction ids also include the file path. |
@@ -173,7 +173,7 @@ crates/
 │   │   └── cli_known_devices.sql  # minimal known_devices stub, applied by the CLI host only
 │   └── src/{lib,migrate,wiki_repo,disagreement_repo,source_repo,run_repo,fts,history_removal,archive_report}.rs   # wiki_repo: quotes with excerpts and checks; source_repo: fingerprints, full copies
 ├── brain-sources/                 # I/O edge for sources
-│   └── src/{lib,fetch,archive,web,git,pdf_port,permit,license}.rs   # archive: fetch, transient text, fingerprint, full copy on request; git: file at exact commit
+│   └── src/{lib,fetch,archive,web,git,git_stall,pdf_port,permit,license}.rs   # archive: fetch, transient text, fingerprint, full copy on request; git: file at exact commit; git_stall: remote timeout
 ├── brain-kb/                      # model-free facade: the knowledge base's own interface
 │   └── src/{lib,env,error,read,view,pages,propose,sources,access,upkeep,recheck,full_copy}.rs   # host environment; ask, search, origin and their views; pages; propose; fetch and fingerprint; access checks; upkeep; re-check by re-fetch; full copy on request (actor.rs is planned by T129)
 ├── brain-run/                     # orchestration, verification, evaluation

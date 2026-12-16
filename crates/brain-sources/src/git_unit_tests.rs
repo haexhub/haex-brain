@@ -1,6 +1,6 @@
 use super::{fetch_remote, TempDir};
 use gix::objs::tree::{Entry, EntryKind};
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -94,20 +94,34 @@ fn stalled_remote_transfer_times_out_and_removes_scratch_data() {
     let scratch = temp.0.join("scratch");
     std::fs::create_dir(&scratch).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/repo", listener.local_addr().unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let address = listener.local_addr().unwrap();
+    let url = format!("http://{address}/repo");
     let (release, released) = mpsc::channel::<()>();
     let server = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let (mut stream, _) = loop {
+            match listener.accept() {
+                Ok(connection) => break connection,
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    if matches!(released.try_recv(), Err(mpsc::TryRecvError::Disconnected))
+                        || Instant::now() >= deadline
+                    {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("accept failed: {error}"),
+            }
+        };
         let mut request = [0; 4096];
         let _ = stream.read(&mut request);
-        stream
-            .write_all(
-                b"HTTP/1.1 200 OK\r\n\
+        let _ = stream.write_all(
+            b"HTTP/1.1 200 OK\r\n\
                   Content-Type: application/x-git-upload-pack-advertisement\r\n\
                   Content-Length: 1000\r\n\r\n\
                   001e# service=git-upload-pack\n",
-            )
-            .unwrap();
+        );
         let _ = released.recv();
     });
 
