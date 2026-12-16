@@ -15,6 +15,10 @@ use pdf_extract::{output_doc_page, PlainTextOutput};
 
 use crate::archive::{Archiver, Reading, SourceFetch, SourceRef, SourcesError, SourcesResult};
 
+#[cfg(test)]
+#[path = "pdf_port_tests.rs"]
+mod tests;
+
 /// Extractor version recorded for text from [`extract_pdf_text`], in both hosts. It names the
 /// behaviour, not the crate release, so that only a change of the extracted text changes it.
 pub const NATIVE_EXTRACTOR_VERSION: &str =
@@ -158,6 +162,12 @@ fn pages(bytes: &[u8]) -> Result<Vec<String>, Box<dyn std::error::Error>> {
 fn spell_out(operations: Vec<Operation>) -> Vec<Operation> {
     let mut out = Vec::with_capacity(operations.len());
     for op in operations {
+        // lopdf decodes inline images as a BI operation containing a Stream. Its encoder writes
+        // that stream using ordinary PDF stream syntax, which is not valid inline-image syntax.
+        // This rewrite only needs text operators, so omit inline images before re-encoding.
+        if op.operator == "BI" {
+            continue;
+        }
         match (op.operator.as_str(), op.operands.as_slice()) {
             ("'", [text]) => {
                 out.push(Operation::new("T*", vec![]));
