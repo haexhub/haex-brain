@@ -52,7 +52,15 @@ rusqlite = { version = "0.40", features = [
 
 # Source edge; versions of reqwest, pdf-extract, lopdf and html5ever follow haex-vault
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
-gix = { version = "0.91", default-features = false, features = ["sha1"] }
+# gix 0.91 needs parking_lot 0.13, jiff 1, faster-hex 2 and winreg 0.56, which haex-vault does
+# not use (FR-100); 0.90 is the oldest release with the reqwest client hook the stall limit uses.
+# The next patch releases of gix-path, gix-prompt, gix-packetline and gix-parallel bring winreg
+# 0.56, parking_lot 0.13 and faster-hex 2, so these four stay capped until haex-vault moves along.
+gix = { version = "0.90", default-features = false, features = ["sha1"] }
+gix-path = ">=0.14.1, <0.14.2"
+gix-prompt = ">=0.19.1, <0.19.2"
+gix-packetline = ">=0.24.1, <0.24.2"
+gix-parallel = ">=0.50.1, <0.50.2"
 pdf-extract = "0.12"
 lopdf = "0.42"
 html5ever = "0.39"
