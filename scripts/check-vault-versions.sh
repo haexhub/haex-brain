@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# FR-100: every crate this workspace locks that haex-vault also locks must be locked in at least
-# one of the vault's versions, so embedding the brain crates adds no second version to the vault.
+# FR-100: every version this workspace locks of a crate haex-vault also locks must be one of the
+# vault's versions, so embedding the brain crates adds no second version to the vault.
 #
 #   scripts/check-vault-versions.sh [VAULT_CARGO_LOCK]
 #
@@ -31,10 +31,11 @@ awk '
     END {
         for (name in brain) {
             if (!(name in vault)) continue
-            shared = 0
             count = split(brain[name], versions, " ")
-            for (i = 1; i <= count; i++) if (index(vault[name] " ", " " versions[i] " ")) shared = 1
-            if (!shared) { print name ": haex-brain locks" brain[name] ", haex-vault locks" vault[name]; failed = 1 }
+            for (i = 1; i <= count; i++) if (!index(vault[name] " ", " " versions[i] " ")) {
+                print name ": haex-brain locks " versions[i] ", haex-vault locks" vault[name]
+                failed = 1
+            }
         }
         exit failed
     }
