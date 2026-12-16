@@ -34,7 +34,7 @@ impl Drop for TestDir {
 
 fn remote_with_large_blob(path: &Path) {
     let repo = gix::init_bare(path).unwrap();
-    let blob = repo.write_blob(&vec![42; 256 * 1024]).unwrap().detach();
+    let blob = repo.write_blob(vec![42; 256 * 1024]).unwrap().detach();
     let tree = repo
         .write_object(&gix::objs::Tree {
             entries: vec![Entry {
