@@ -16,11 +16,13 @@ use std::num::NonZeroU32;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 
 use brain_core::error::PortError;
 use brain_core::ids::{is_exact_commit_id, RepositoryPath};
 use brain_core::ports::{FetchMetadata, Fetched, PortResult};
 use gix::objs::tree::EntryKind;
+use gix::progress::{Count, Id, MessageLevel, NestedProgress, Progress, Step, StepShared, Unit};
 
 use crate::archive::{Archiver, Reading, SourceFetch, SourceRef, SourcesError, SourcesResult};
 use crate::web::PLAIN_TEXT_EXTRACTOR_VERSION;
@@ -31,6 +33,7 @@ mod tests;
 
 const REMOTE_LOW_SPEED_LIMIT_BYTES_PER_SECOND: &str = "1";
 const REMOTE_LOW_SPEED_TIME_SECONDS: &str = "60";
+const MAX_REMOTE_PACK_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Reads `path` of the repository at `revision`, an exact commit id, through the archiver's
 /// ports. The text of the file is its bytes decoded as UTF-8.
@@ -100,14 +103,14 @@ pub fn remote_file_at_revision(
     scratch: &Path,
 ) -> PortResult<Fetched> {
     let id = exact_commit(revision)?;
-    let fetched = fetch_remote(url, revision, true, scratch)?;
+    let fetched = fetch_remote(url, revision, true, scratch, MAX_REMOTE_PACK_BYTES)?;
     read_file(&fetched.repo, id, url, path, max_bytes)
 }
 
 /// As [`revisions`], for a remote repository at `url`: its `HEAD` and that commit's history are
 /// fetched into a directory under `scratch` that is gone again on return.
 pub fn remote_revisions(url: &str, scratch: &Path) -> PortResult<Vec<String>> {
-    let fetched = fetch_remote(url, "HEAD", false, scratch)?;
+    let fetched = fetch_remote(url, "HEAD", false, scratch, MAX_REMOTE_PACK_BYTES)?;
     let head = fetched
         .tip
         .ok_or_else(|| failed(format!("{url} has no HEAD commit")))?;
@@ -235,6 +238,7 @@ fn fetch_remote(
     refspec: &str,
     depth_one: bool,
     scratch: &Path,
+    max_pack_bytes: u64,
 ) -> PortResult<FetchedRepository> {
     let parsed = gix::url::parse(url).map_err(|error| failed(format!("{url}: {error}")))?;
     if !matches!(
@@ -285,9 +289,15 @@ fn fetch_remote(
             prepare =
                 prepare.with_shallow(gix::remote::fetch::Shallow::DepthAtRemote(NonZeroU32::MIN));
         }
-        let outcome = prepare
-            .receive(gix::progress::Discard, &AtomicBool::new(false))
-            .map_err(what)?;
+        let budget = RemoteByteBudget::new(max_pack_bytes);
+        let progress = LimitedProgress::root(budget.clone());
+        let outcome = prepare.receive(progress, &budget.interrupted);
+        if budget.exceeded.load(Ordering::Acquire) {
+            return Err(failed(format!(
+                "{url}: received Git pack exceeds the limit of {max_pack_bytes} bytes"
+            )));
+        }
+        let outcome = outcome.map_err(what)?;
         outcome
             .ref_map
             .mappings
@@ -299,6 +309,139 @@ fn fetch_remote(
         tip,
         _dir: dir,
     })
+}
+
+#[derive(Clone)]
+struct RemoteByteBudget {
+    received: Arc<AtomicU64>,
+    exceeded: Arc<AtomicBool>,
+    interrupted: Arc<AtomicBool>,
+    limit: u64,
+}
+
+impl RemoteByteBudget {
+    fn new(limit: u64) -> Self {
+        Self {
+            received: Arc::new(AtomicU64::new(0)),
+            exceeded: Arc::new(AtomicBool::new(false)),
+            interrupted: Arc::new(AtomicBool::new(false)),
+            limit,
+        }
+    }
+
+    fn record(&self, bytes: u64) {
+        let total = self
+            .received
+            .fetch_add(bytes, Ordering::AcqRel)
+            .saturating_add(bytes);
+        if total > self.limit {
+            self.exceeded.store(true, Ordering::Release);
+            self.interrupted.store(true, Ordering::Release);
+        }
+    }
+}
+
+struct LimitedProgress<P> {
+    inner: P,
+    name: String,
+    budget: RemoteByteBudget,
+}
+
+impl LimitedProgress<gix::progress::Discard> {
+    fn root(budget: RemoteByteBudget) -> Self {
+        Self {
+            inner: gix::progress::Discard,
+            name: String::new(),
+            budget,
+        }
+    }
+}
+
+impl<P: Count> Count for LimitedProgress<P> {
+    fn set(&self, step: Step) {
+        self.inner.set(step);
+        if self.name == "read pack" {
+            self.budget.received.store(step as u64, Ordering::Release);
+            if step as u64 > self.budget.limit {
+                self.budget.exceeded.store(true, Ordering::Release);
+                self.budget.interrupted.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    fn step(&self) -> Step {
+        self.inner.step()
+    }
+
+    fn inc_by(&self, step: Step) {
+        self.inner.inc_by(step);
+        if self.name == "read pack" {
+            self.budget.record(step as u64);
+        }
+    }
+
+    fn counter(&self) -> StepShared {
+        self.inner.counter()
+    }
+}
+
+impl<P: Progress> Progress for LimitedProgress<P> {
+    fn init(&mut self, max: Option<Step>, unit: Option<Unit>) {
+        self.inner.init(max, unit);
+    }
+
+    fn unit(&self) -> Option<Unit> {
+        self.inner.unit()
+    }
+
+    fn max(&self) -> Option<Step> {
+        self.inner.max()
+    }
+
+    fn set_max(&mut self, max: Option<Step>) -> Option<Step> {
+        self.inner.set_max(max)
+    }
+
+    fn set_name(&mut self, name: String) {
+        self.name.clone_from(&name);
+        self.inner.set_name(name);
+    }
+
+    fn name(&self) -> Option<String> {
+        self.inner.name()
+    }
+
+    fn id(&self) -> Id {
+        self.inner.id()
+    }
+
+    fn message(&self, level: MessageLevel, message: String) {
+        self.inner.message(level, message);
+    }
+}
+
+impl<P: NestedProgress> NestedProgress for LimitedProgress<P> {
+    type SubProgress = LimitedProgress<P::SubProgress>;
+
+    fn add_child(&mut self, name: impl Into<String>) -> Self::SubProgress {
+        let name = name.into();
+        let inner = self.inner.add_child(name.clone());
+        LimitedProgress {
+            inner,
+            name,
+            budget: self.budget.clone(),
+        }
+    }
+
+    fn add_child_with_id(&mut self, name: impl Into<String>, id: Id) -> Self::SubProgress {
+        let name = name.into();
+        let inner = self.inner.add_child_with_id(name.clone(), id);
+        LimitedProgress {
+            inner,
+            name,
+            budget: self.budget.clone(),
+        }
+    }
 }
 
 /// Full commit ids reachable from `HEAD`, `HEAD` first.
