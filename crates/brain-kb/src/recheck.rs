@@ -9,7 +9,7 @@
 
 use brain_core::actor::Actor;
 use brain_core::error::PortError;
-use brain_core::ids::{ArchiveHash, BlobId, ClaimId, QuoteId, SourceVersionId};
+use brain_core::ids::{new_id, ArchiveHash, BlobId, ClaimId, QuoteId, SourceVersionId};
 use brain_core::quote::{
     extraction_fingerprint, verify_quote, ExtractedText, QuoteSubmission, VerificationContext,
     VERIFIER_VERSION,
@@ -21,7 +21,6 @@ use brain_store::source_repo::{self, SourceType, StoredSource, StoredSourceVersi
 use brain_store::wiki_repo::{self, NewQuoteCheck, QuoteRef, StoredQuote};
 use brain_store::StoreError;
 use rusqlite::Connection;
-use uuid::Uuid;
 
 use crate::access::require_read;
 use crate::env::Env;
@@ -252,7 +251,7 @@ fn apply(
     wiki_repo::add_quote_check(
         &tx,
         &NewQuoteCheck {
-            id: Uuid::new_v4(),
+            id: new_id(),
             quote: quote.id,
             check: &decision.check(env.clock.now(), env.device),
             verifier_version: VERIFIER_VERSION,

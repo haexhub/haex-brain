@@ -391,6 +391,38 @@ fn the_first_numbered_files_are_base_wiki_and_sources() {
 }
 
 #[test]
+fn page_link_immutability_is_added_to_databases_that_already_applied_wiki_migration() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE brain_schema_migrations (
+             version INTEGER PRIMARY KEY,
+             name TEXT NOT NULL
+         );
+         INSERT INTO brain_schema_migrations (version, name) VALUES
+             (0, '0000_base.sql'), (1, '0001_wiki.sql'), (2, '0002_sources.sql');
+         CREATE TABLE page_link (from_page TEXT NOT NULL, to_page TEXT NOT NULL);
+         INSERT INTO page_link (from_page, to_page) VALUES ('from', 'to');",
+    )
+    .unwrap();
+
+    migrate(&mut conn, &shared_migrations().unwrap()).unwrap();
+    assert_eq!(applied_versions(&conn).unwrap(), [0, 1, 2, 3]);
+    let trigger_count: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name = 'page_link_never_deleted'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(trigger_count, 1);
+    assert!(conn
+        .execute("DELETE FROM page_link", [])
+        .unwrap_err()
+        .to_string()
+        .contains("page_link: append-only"));
+}
+
+#[test]
 fn the_evidence_tables_are_shipped_synchronised_and_versions_hold_no_content() {
     let conn = cli_connection();
     for table in [

@@ -40,6 +40,12 @@ fn random_ids_differ() {
 }
 
 #[test]
+fn fresh_ids_sort_in_the_order_they_were_created() {
+    let ids: Vec<_> = (0..100).map(|_| new_id()).collect();
+    assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
+}
+
+#[test]
 fn own_content_has_origin_id_equal_to_id() {
     let id = new_id();
     let ids = EntityIds::own(id);
