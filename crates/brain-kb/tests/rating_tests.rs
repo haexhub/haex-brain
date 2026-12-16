@@ -77,6 +77,34 @@ fn the_users_rating_is_added_to_the_history_and_shown_with_the_claim() {
 }
 
 #[test]
+fn the_later_user_rating_wins_when_both_ratings_have_the_same_timestamp() {
+    let (mut conn, world) = (db(), World::new());
+    let (claim, source) = claim_and_source(&mut conn, &world);
+    rate_source(
+        &conn,
+        &world.env(),
+        &Actor::User,
+        source,
+        Level::High,
+        &reasons("initial rating"),
+    )
+    .unwrap();
+    let later = rate_source(
+        &conn,
+        &world.env(),
+        &Actor::User,
+        source,
+        Level::Low,
+        &reasons("updated rating"),
+    )
+    .unwrap();
+
+    assert_eq!(later.history[later.history.len() - 2].at, later.rating.at);
+    assert_eq!(later.history.last(), Some(&later.rating));
+    assert_eq!(shown_rating(&conn, &world, claim), later.rating);
+}
+
+#[test]
 fn the_users_latest_rating_outranks_a_later_rule_rating() {
     let (mut conn, world) = (db(), World::new());
     let (claim, source) = claim_and_source(&mut conn, &world);

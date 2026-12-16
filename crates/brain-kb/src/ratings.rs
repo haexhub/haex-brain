@@ -4,10 +4,9 @@
 
 use brain_core::actor::Actor;
 use brain_core::credibility::{Level, Rating};
-use brain_core::ids::SourceId;
+use brain_core::ids::{new_id, SourceId};
 use brain_store::source_repo;
 use rusqlite::Connection;
-use uuid::Uuid;
 
 use crate::access::require_user;
 use crate::env::Env;
@@ -34,7 +33,7 @@ pub fn rate_source(
     source_repo::source(conn, source)?;
     let rating = Rating::by_user(level, reasons, env.clock.now())
         .map_err(|error| KbError::Invalid(error.to_string()))?;
-    source_repo::add_rating(conn, Uuid::new_v4(), source, &rating)?;
+    source_repo::add_rating(conn, new_id(), source, &rating)?;
     Ok(SourceRating {
         history: source_repo::ratings(conn, source)?,
         rating,

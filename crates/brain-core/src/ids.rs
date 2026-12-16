@@ -25,9 +25,9 @@ pub use extraction::{is_exact_commit_id, ExtractionFingerprint, RepositoryPath};
 #[path = "ids_tests.rs"]
 mod ids_tests;
 
-/// A fresh random id for content the wiki creates itself.
+/// A fresh time-sortable id for content the wiki creates itself.
 pub fn new_id() -> Uuid {
-    Uuid::new_v4()
+    Uuid::now_v7()
 }
 
 /// UUIDv5 over length-prefixed parts, in a namespace that belongs to `kind` alone.
