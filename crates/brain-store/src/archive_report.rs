@@ -36,16 +36,17 @@ pub enum ArchiveLocation {
 /// at host start; rows of other devices are never touched.
 pub fn refresh(conn: &Connection, device: &str, clock: &dyn ClockPort) -> StoreResult<usize> {
     require_device(conn, device)?;
-    let mut stmt = conn.prepare(
-        "SELECT sha256, present FROM blob_location_no_sync WHERE vault_device_uuid = ?1",
-    )?;
-    let locations = stmt
-        .query_map([device], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
     let now = clock.now();
     with_savepoint(conn, || {
+        let mut stmt = conn.prepare(
+            "SELECT sha256, present FROM blob_location_no_sync WHERE vault_device_uuid = ?1",
+        )?;
+        let locations = stmt
+            .query_map([device], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
         for (hash, present) in &locations {
             report(conn, device, &blob_id(hash)?, *present, now)?;
         }
