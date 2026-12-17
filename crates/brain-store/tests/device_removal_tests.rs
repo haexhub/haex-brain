@@ -45,8 +45,8 @@ fn deleting_a_device_removes_its_rows_and_keeps_those_of_other_devices() {
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO archive_location_report (sha256, vault_device_uuid, present, checked_at)
-             VALUES (?1, ?2, 1, 't')",
+            "INSERT INTO archive_location_report (id, sha256, vault_device_uuid, present, checked_at)
+             VALUES (?1 || ?2, ?1, ?2, 1, 't')",
             [HASH, device],
         )
         .unwrap();

@@ -95,7 +95,7 @@ fn a_claim_cites_several_quotes_and_a_quote_supports_several_claims() {
     add_quote(&conn, "q2");
     for (claim, quote) in [("c1", "q1"), ("c1", "q2"), ("c2", "q1")] {
         conn.execute(
-            "INSERT INTO claim_quote (claim_id, quote_id) VALUES (?1, ?2)",
+            "INSERT INTO claim_quote (id, claim_id, quote_id) VALUES (?1 || ?2, ?1, ?2)",
             [claim, quote],
         )
         .unwrap();
@@ -118,7 +118,7 @@ fn a_claim_cites_several_quotes_and_a_quote_supports_several_claims() {
     );
     assert!(conn
         .execute(
-            "INSERT INTO claim_quote (claim_id, quote_id) VALUES ('c1', 'q1')",
+            "INSERT INTO claim_quote (id, claim_id, quote_id) VALUES ('other', 'c1', 'q1')",
             []
         )
         .is_err());
@@ -197,23 +197,25 @@ fn a_revision_records_who_changed_it_and_why() {
 fn structured_values_renderings_and_links_are_immutable_too() {
     let conn = seeded();
     conn.execute_batch(
-        "INSERT INTO structured_value (claim_revision_id, subject, property, value, scope, qualifiers,
-                                      polarity, qualification, bound_qualifiers, position,
-                                      subject_key, property_key)
-         VALUES ('r1', '{}', NULL, '{}', '[]', '[]', 'affirmed', '[]', '[]', NULL, 's', NULL);
+        "INSERT INTO structured_value (id, claim_revision_id, subject, property, value, scope,
+                                      qualifiers, polarity, qualification, bound_qualifiers,
+                                      position, subject_key, property_key)
+         VALUES ('sv1', 'r1', '{}', NULL, '{}', '[]', '[]', 'affirmed', '[]', '[]', NULL, 's', NULL);
          INSERT INTO rendering (id, claim_revision_id, text, language, machine_made, model_record_id)
          VALUES ('n1', 'r1', 'Die Masse betraegt 0,5 kg.', 'de', 1, NULL);
-         INSERT INTO claim_frame (claim_id, frame_id, basis) VALUES ('c1', 'pf', 'stated_by_source');
+         INSERT INTO claim_frame (id, claim_id, frame_id, basis)
+         VALUES ('cf1', 'c1', 'pf', 'stated_by_source');
          INSERT INTO claim (id, origin_id, page_id, class, type, kind, status, evidence_status,
                             fact_release, frame_independent, recheck, derived)
          VALUES ('c2', 'c2', 'p1', 'structured', 'measured_value', 'fact', 'integrated',
                  'single_source', 'none', 1, 0, 1);
-         INSERT INTO claim_derivation (claim_id, from_claim_id) VALUES ('c2', 'c1');
-         INSERT INTO page_link (from_page, to_page) VALUES ('p1', 'pf');",
+         INSERT INTO claim_derivation (id, claim_id, from_claim_id) VALUES ('cd1', 'c2', 'c1');
+         INSERT INTO page_link (id, from_page, to_page) VALUES ('pl1', 'p1', 'pf');",
     )
     .unwrap();
     for sql in [
         "UPDATE structured_value SET subject = 'x'",
+        "UPDATE structured_value SET id = 'x'",
         "DELETE FROM structured_value",
         "UPDATE rendering SET text = 'x'",
         "DELETE FROM rendering",
@@ -221,6 +223,7 @@ fn structured_values_renderings_and_links_are_immutable_too() {
         "DELETE FROM claim_frame",
         "DELETE FROM claim_derivation",
         "UPDATE page_link SET to_page = 'p1'",
+        "UPDATE page_link SET id = 'x'",
         "DELETE FROM page_link",
     ] {
         assert!(conn.execute(sql, []).is_err(), "{sql}");
@@ -413,7 +416,7 @@ fn removal_records_are_append_only() {
     )
     .unwrap();
     conn.execute(
-        "INSERT INTO removed_content_blob (removed_content_id, sha256) VALUES ('x', ?1)",
+        "INSERT INTO removed_content_blob (id, removed_content_id, sha256) VALUES ('b1', 'x', ?1)",
         [HASH],
     )
     .unwrap();
@@ -441,7 +444,7 @@ fn page_titles_are_unique_within_a_wiki_so_that_links_resolve() {
     )
     .unwrap();
     conn.execute(
-        "INSERT INTO page_link (from_page, to_page) VALUES ('p1', 'p2')",
+        "INSERT INTO page_link (id, from_page, to_page) VALUES ('pl1', 'p1', 'p2')",
         [],
     )
     .unwrap();

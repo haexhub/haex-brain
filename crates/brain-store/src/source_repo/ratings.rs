@@ -1,7 +1,7 @@
 //! Rating history of a source and the chains of sources that repeat each other.
 
 use brain_core::credibility::{RatedBy, Rating};
-use brain_core::ids::SourceId;
+use brain_core::ids::{derive_relies_on_id, SourceId};
 use rusqlite::{params, Connection};
 use uuid::Uuid;
 
@@ -70,9 +70,13 @@ pub fn ratings(conn: &Connection, source: SourceId) -> StoreResult<Vec<Rating>> 
 /// Records that `source` relies on `primary`; recording it again changes nothing.
 pub fn add_relies_on(conn: &Connection, source: SourceId, primary: SourceId) -> StoreResult<()> {
     conn.execute(
-        "INSERT INTO relies_on (source_id, primary_source_id) VALUES (?1, ?2)
+        "INSERT INTO relies_on (id, source_id, primary_source_id) VALUES (?1, ?2, ?3)
          ON CONFLICT (source_id, primary_source_id) DO NOTHING",
-        [source.to_string(), primary.to_string()],
+        [
+            derive_relies_on_id(source, primary).to_string(),
+            source.to_string(),
+            primary.to_string(),
+        ],
     )?;
     Ok(())
 }

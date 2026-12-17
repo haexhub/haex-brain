@@ -3,7 +3,7 @@
 
 use brain_core::actor::Actor;
 use brain_core::claim::{duplicate_key, free_text_key, Atom, Polarity, StructuredValue};
-use brain_core::ids::ClaimId;
+use brain_core::ids::{derive_structured_value_id, ClaimId};
 use brain_core::intake::Content;
 use brain_core::lang::UnitTable;
 use brain_core::ports::Timestamp;
@@ -129,11 +129,12 @@ fn insert_structured(
 ) -> StoreResult<()> {
     let columns = structured_columns(value);
     conn.execute(
-        "INSERT INTO structured_value (claim_revision_id, subject, property, value, scope,
+        "INSERT INTO structured_value (id, claim_revision_id, subject, property, value, scope,
                                        qualifiers, polarity, qualification, bound_qualifiers,
                                        position, subject_key, property_key)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
+            derive_structured_value_id(revision).to_string(),
             revision.to_string(),
             columns[0],
             columns[1],

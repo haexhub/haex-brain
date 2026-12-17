@@ -439,19 +439,19 @@ fn ratings_are_a_history_that_keeps_every_entry() {
 fn a_source_relies_on_another_but_not_on_itself() {
     let conn = seeded();
     conn.execute(
-        "INSERT INTO relies_on (source_id, primary_source_id) VALUES ('s2', 's1')",
+        "INSERT INTO relies_on (id, source_id, primary_source_id) VALUES ('r1', 's2', 's1')",
         [],
     )
     .unwrap();
     assert!(conn
         .execute(
-            "INSERT INTO relies_on (source_id, primary_source_id) VALUES ('s1', 's1')",
+            "INSERT INTO relies_on (id, source_id, primary_source_id) VALUES ('r2', 's1', 's1')",
             []
         )
         .is_err());
     assert!(conn
         .execute(
-            "INSERT INTO relies_on (source_id, primary_source_id) VALUES ('s1', 'zz')",
+            "INSERT INTO relies_on (id, source_id, primary_source_id) VALUES ('r3', 's1', 'zz')",
             []
         )
         .is_err());
@@ -478,7 +478,7 @@ fn a_location_is_device_local_and_a_report_names_a_known_device() {
         );
     }
 
-    let report = "INSERT INTO archive_location_report (sha256, vault_device_uuid, present, checked_at) VALUES (?1, ?2, 1, '2026-01-01T00:00:00Z')";
+    let report = "INSERT INTO archive_location_report (id, sha256, vault_device_uuid, present, checked_at) VALUES (?1 || ?2, ?1, ?2, 1, '2026-01-01T00:00:00Z')";
     conn.execute(report, [HASH_A, DEVICE]).unwrap();
     assert!(conn.execute(report, [HASH_A, UNKNOWN_DEVICE]).is_err());
     conn.execute(

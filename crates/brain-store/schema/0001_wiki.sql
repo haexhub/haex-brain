@@ -23,14 +23,14 @@ CREATE TABLE expert (
     name               TEXT NOT NULL CHECK (length(trim(name)) > 0),
     domain_description TEXT NOT NULL
 );
-
+--> statement-breakpoint
 -- Exactly one wiki per expert (FR-001): `expert_id` is unique, and the repository creates an
 -- expert and its wiki in one transaction.
 CREATE TABLE wiki (
     id        TEXT PRIMARY KEY NOT NULL,
     expert_id TEXT NOT NULL UNIQUE REFERENCES expert (id)
 );
-
+--> statement-breakpoint
 -- A frame is a page of kind `frame`. `current_revision_id` is the pointer data-model.md names;
 -- no page-revision table is specified yet, so it carries no foreign key.
 CREATE TABLE page (
@@ -42,24 +42,26 @@ CREATE TABLE page (
     current_revision_id TEXT,
     UNIQUE (wiki_id, title)
 );
-
+--> statement-breakpoint
 CREATE TABLE page_link (
+    id        TEXT PRIMARY KEY NOT NULL,
     from_page TEXT NOT NULL REFERENCES page (id),
     to_page   TEXT NOT NULL REFERENCES page (id),
-    PRIMARY KEY (from_page, to_page)
+    UNIQUE (from_page, to_page)
 );
-
+--> statement-breakpoint
 CREATE TRIGGER page_link_append_only BEFORE UPDATE ON page_link
-WHEN NEW.from_page IS NOT OLD.from_page OR NEW.to_page IS NOT OLD.to_page
+WHEN NEW.id IS NOT OLD.id OR NEW.from_page IS NOT OLD.from_page
+  OR NEW.to_page IS NOT OLD.to_page
 BEGIN
     SELECT RAISE(ABORT, 'page_link: append-only');
 END;
-
+--> statement-breakpoint
 CREATE TRIGGER page_link_never_deleted BEFORE DELETE ON page_link
 BEGIN
     SELECT RAISE(ABORT, 'page_link: append-only');
 END;
-
+--> statement-breakpoint
 CREATE TABLE claim (
     id                TEXT PRIMARY KEY NOT NULL,
     origin_id         TEXT NOT NULL,
@@ -81,8 +83,9 @@ CREATE TABLE claim (
     recorded_at       TEXT,
     derived           INTEGER NOT NULL CHECK (derived IN (0, 1))
 );
+--> statement-breakpoint
 CREATE INDEX claim_page ON claim (page_id);
-
+--> statement-breakpoint
 CREATE TRIGGER claim_status_columns_only BEFORE UPDATE ON claim
 WHEN NEW.id IS NOT OLD.id OR NEW.origin_id IS NOT OLD.origin_id OR NEW.page_id IS NOT OLD.page_id
   OR NEW.class IS NOT OLD.class OR NEW.type IS NOT OLD.type
@@ -92,12 +95,12 @@ WHEN NEW.id IS NOT OLD.id OR NEW.origin_id IS NOT OLD.origin_id OR NEW.page_id I
 BEGIN
     SELECT RAISE(ABORT, 'claim: only status columns change in place');
 END;
-
+--> statement-breakpoint
 CREATE TRIGGER claim_never_deleted BEFORE DELETE ON claim
 BEGIN
     SELECT RAISE(ABORT, 'claim: no routine deletion, history is append-only');
 END;
-
+--> statement-breakpoint
 -- A revision never changes. `parent_revision_id` is NULL for the first revision of a claim; the
 -- current revision is the one no other revision names as its parent.
 CREATE TABLE claim_revision (
@@ -111,9 +114,11 @@ CREATE TABLE claim_revision (
     reason             TEXT NOT NULL CHECK (length(trim(reason)) > 0),
     at                 TEXT NOT NULL
 );
+--> statement-breakpoint
 CREATE INDEX claim_revision_claim ON claim_revision (claim_id);
+--> statement-breakpoint
 CREATE INDEX claim_revision_parent ON claim_revision (parent_revision_id);
-
+--> statement-breakpoint
 CREATE TRIGGER claim_revision_append_only BEFORE UPDATE ON claim_revision
 WHEN NOT (
     EXISTS (SELECT 1 FROM removed_content WHERE id = OLD.id AND kind = 'claim_revision')
@@ -129,17 +134,18 @@ AND (NEW.id IS NOT OLD.id OR NEW.claim_id IS NOT OLD.claim_id
 BEGIN
     SELECT RAISE(ABORT, 'claim_revision: append-only, except permanent content removal');
 END;
-
+--> statement-breakpoint
 CREATE TRIGGER claim_revision_removal_only BEFORE DELETE ON claim_revision
 BEGIN
     SELECT RAISE(ABORT, 'claim_revision: append-only, preserve ancestry during permanent removal');
 END;
-
+--> statement-breakpoint
 -- Language-neutral content of a structured claim. The JSON columns hold the serialized
 -- `brain-core` types; `subject_key` and `property_key` are the comparable forms for the
 -- structured lookup of research R10.
 CREATE TABLE structured_value (
-    claim_revision_id TEXT PRIMARY KEY NOT NULL REFERENCES claim_revision (id),
+    id                TEXT PRIMARY KEY NOT NULL,
+    claim_revision_id TEXT NOT NULL UNIQUE REFERENCES claim_revision (id),
     subject           TEXT NOT NULL,
     property          TEXT,
     value             TEXT NOT NULL,
@@ -152,11 +158,13 @@ CREATE TABLE structured_value (
     subject_key       TEXT NOT NULL,
     property_key      TEXT
 );
+--> statement-breakpoint
 CREATE INDEX structured_value_lookup ON structured_value (subject_key, property_key);
-
+--> statement-breakpoint
 CREATE TRIGGER structured_value_append_only BEFORE UPDATE ON structured_value
-WHEN NEW.claim_revision_id IS NOT OLD.claim_revision_id OR NEW.subject IS NOT OLD.subject
-  OR NEW.property IS NOT OLD.property OR NEW.value IS NOT OLD.value OR NEW.scope IS NOT OLD.scope
+WHEN NEW.id IS NOT OLD.id OR NEW.claim_revision_id IS NOT OLD.claim_revision_id
+  OR NEW.subject IS NOT OLD.subject OR NEW.property IS NOT OLD.property
+  OR NEW.value IS NOT OLD.value OR NEW.scope IS NOT OLD.scope
   OR NEW.qualifiers IS NOT OLD.qualifiers OR NEW.polarity IS NOT OLD.polarity
   OR NEW.qualification IS NOT OLD.qualification
   OR NEW.bound_qualifiers IS NOT OLD.bound_qualifiers OR NEW.position IS NOT OLD.position
@@ -164,14 +172,14 @@ WHEN NEW.claim_revision_id IS NOT OLD.claim_revision_id OR NEW.subject IS NOT OL
 BEGIN
     SELECT RAISE(ABORT, 'structured_value: append-only, belongs to an immutable revision');
 END;
-
+--> statement-breakpoint
 CREATE TRIGGER structured_value_removal_only BEFORE DELETE ON structured_value
 WHEN NOT EXISTS (
     SELECT 1 FROM removed_content WHERE id = OLD.claim_revision_id AND kind = 'claim_revision')
 BEGIN
     SELECT RAISE(ABORT, 'structured_value: append-only, only permanent removal deletes');
 END;
-
+--> statement-breakpoint
 -- A machine-made wording of a revision. Never evidence (FR-038). `model_record_id` names a model
 -- record of a later migration, so it carries no foreign key here.
 CREATE TABLE rendering (
@@ -182,8 +190,9 @@ CREATE TABLE rendering (
     machine_made      INTEGER NOT NULL CHECK (machine_made = 1),
     model_record_id   TEXT
 );
+--> statement-breakpoint
 CREATE INDEX rendering_revision ON rendering (claim_revision_id);
-
+--> statement-breakpoint
 CREATE TRIGGER rendering_append_only BEFORE UPDATE ON rendering
 WHEN NEW.id IS NOT OLD.id OR NEW.claim_revision_id IS NOT OLD.claim_revision_id
   OR NEW.text IS NOT OLD.text OR NEW.language IS NOT OLD.language
@@ -191,14 +200,14 @@ WHEN NEW.id IS NOT OLD.id OR NEW.claim_revision_id IS NOT OLD.claim_revision_id
 BEGIN
     SELECT RAISE(ABORT, 'rendering: append-only, belongs to an immutable revision');
 END;
-
+--> statement-breakpoint
 CREATE TRIGGER rendering_removal_only BEFORE DELETE ON rendering
 WHEN NOT EXISTS (
     SELECT 1 FROM removed_content WHERE id = OLD.claim_revision_id AND kind = 'claim_revision')
 BEGIN
     SELECT RAISE(ABORT, 'rendering: append-only, only permanent removal deletes');
 END;
-
+--> statement-breakpoint
 -- Text exactly as in the extracted text of one source extraction. `span_*` are byte offsets in
 -- that extracted text; `normalized_*` is the span in its normalised text, from which the quote
 -- id is derived and which cross-wiki matching uses (FR-082). The evidence excerpt (FR-094):
@@ -239,8 +248,9 @@ CREATE TABLE quote (
     ),
     CHECK (excerpt_cut <> 'lines' OR path IS NOT NULL)
 );
+--> statement-breakpoint
 CREATE INDEX quote_source_extraction ON quote (source_extraction_id);
-
+--> statement-breakpoint
 CREATE TRIGGER quote_append_only BEFORE UPDATE ON quote
 WHEN NEW.id IS NOT OLD.id OR NEW.source_extraction_id IS NOT OLD.source_extraction_id
   OR NEW.text IS NOT OLD.text OR NEW.language IS NOT OLD.language
@@ -257,13 +267,13 @@ WHEN NEW.id IS NOT OLD.id OR NEW.source_extraction_id IS NOT OLD.source_extracti
 BEGIN
     SELECT RAISE(ABORT, 'quote: append-only, evidence never changes');
 END;
-
+--> statement-breakpoint
 CREATE TRIGGER quote_removal_only BEFORE DELETE ON quote
 WHEN NOT EXISTS (SELECT 1 FROM removed_content WHERE id = OLD.id AND kind = 'quote')
 BEGIN
     SELECT RAISE(ABORT, 'quote: append-only, only permanent removal deletes');
 END;
-
+--> statement-breakpoint
 -- Every later verification of a quote by re-fetch or against a matching local full copy
 -- (FR-097, FR-098). An unreachable source observed nothing; a changed source names its new
 -- version and, where its text was read, the extraction; every other outcome names the version
@@ -289,8 +299,9 @@ CREATE TABLE quote_check (
             AND observed_source_extraction_id IS NOT NULL)
     )
 );
+--> statement-breakpoint
 CREATE INDEX quote_check_quote ON quote_check (quote_id);
-
+--> statement-breakpoint
 CREATE TRIGGER quote_check_append_only BEFORE UPDATE ON quote_check
 WHEN NEW.id IS NOT OLD.id OR NEW.quote_id IS NOT OLD.quote_id
   OR NEW.checked_at IS NOT OLD.checked_at OR NEW.checked_on_device IS NOT OLD.checked_on_device
@@ -301,76 +312,81 @@ WHEN NEW.id IS NOT OLD.id OR NEW.quote_id IS NOT OLD.quote_id
 BEGIN
     SELECT RAISE(ABORT, 'quote_check: append-only');
 END;
-
+--> statement-breakpoint
 CREATE TRIGGER quote_check_removal_only BEFORE DELETE ON quote_check
 WHEN NOT EXISTS (SELECT 1 FROM removed_content WHERE id = OLD.quote_id AND kind = 'quote')
 BEGIN
     SELECT RAISE(ABORT, 'quote_check: append-only, only permanent removal of its quote deletes');
 END;
-
+--> statement-breakpoint
 -- Many-to-many: a claim cites several quotes, a quote supports several claims. `quote_id` is a
 -- logical reference (see the header).
 CREATE TABLE claim_quote (
+    id       TEXT PRIMARY KEY NOT NULL,
     claim_id TEXT NOT NULL REFERENCES claim (id),
     quote_id TEXT NOT NULL,
-    PRIMARY KEY (claim_id, quote_id)
+    UNIQUE (claim_id, quote_id)
 );
+--> statement-breakpoint
 CREATE INDEX claim_quote_quote ON claim_quote (quote_id);
-
+--> statement-breakpoint
 CREATE TRIGGER claim_quote_append_only BEFORE UPDATE ON claim_quote
-WHEN NEW.claim_id IS NOT OLD.claim_id OR NEW.quote_id IS NOT OLD.quote_id
+WHEN NEW.id IS NOT OLD.id OR NEW.claim_id IS NOT OLD.claim_id OR NEW.quote_id IS NOT OLD.quote_id
 BEGIN
     SELECT RAISE(ABORT, 'claim_quote: append-only');
 END;
-
+--> statement-breakpoint
 CREATE TRIGGER claim_quote_never_deleted BEFORE DELETE ON claim_quote
 BEGIN
     SELECT RAISE(ABORT, 'claim_quote: append-only, support is never withdrawn');
 END;
-
+--> statement-breakpoint
 CREATE TABLE claim_frame (
+    id       TEXT PRIMARY KEY NOT NULL,
     claim_id TEXT NOT NULL REFERENCES claim (id),
     frame_id TEXT NOT NULL REFERENCES page (id),
     basis    TEXT NOT NULL CHECK (basis IN ('stated_by_source', 'inferred')),
-    PRIMARY KEY (claim_id, frame_id)
+    UNIQUE (claim_id, frame_id)
 );
-
+--> statement-breakpoint
 CREATE TRIGGER claim_frame_targets_frame BEFORE INSERT ON claim_frame
 WHEN NOT EXISTS (SELECT 1 FROM page WHERE id = NEW.frame_id AND kind = 'frame')
 BEGIN
     SELECT RAISE(ABORT, 'claim_frame: target page is not a frame');
 END;
-
+--> statement-breakpoint
 CREATE TRIGGER claim_frame_append_only BEFORE UPDATE ON claim_frame
-WHEN NEW.claim_id IS NOT OLD.claim_id OR NEW.frame_id IS NOT OLD.frame_id
+WHEN NEW.id IS NOT OLD.id OR NEW.claim_id IS NOT OLD.claim_id OR NEW.frame_id IS NOT OLD.frame_id
   OR NEW.basis IS NOT OLD.basis
 BEGIN
     SELECT RAISE(ABORT, 'claim_frame: append-only');
 END;
-
+--> statement-breakpoint
 CREATE TRIGGER claim_frame_never_deleted BEFORE DELETE ON claim_frame
 BEGIN
     SELECT RAISE(ABORT, 'claim_frame: append-only');
 END;
-
+--> statement-breakpoint
 CREATE TABLE claim_derivation (
+    id            TEXT PRIMARY KEY NOT NULL,
     claim_id      TEXT NOT NULL REFERENCES claim (id),
     from_claim_id TEXT NOT NULL REFERENCES claim (id),
-    PRIMARY KEY (claim_id, from_claim_id),
+    UNIQUE (claim_id, from_claim_id),
     CHECK (claim_id <> from_claim_id)
 );
-
+--> statement-breakpoint
 CREATE TRIGGER claim_derivation_append_only BEFORE UPDATE ON claim_derivation
-WHEN NEW.claim_id IS NOT OLD.claim_id OR NEW.from_claim_id IS NOT OLD.from_claim_id
+WHEN NEW.id IS NOT OLD.id OR NEW.claim_id IS NOT OLD.claim_id
+  OR NEW.from_claim_id IS NOT OLD.from_claim_id
 BEGIN
     SELECT RAISE(ABORT, 'claim_derivation: append-only');
 END;
-
+--> statement-breakpoint
 CREATE TRIGGER claim_derivation_never_deleted BEFORE DELETE ON claim_derivation
 BEGIN
     SELECT RAISE(ABORT, 'claim_derivation: append-only');
 END;
-
+--> statement-breakpoint
 -- One row per intake proposal and actor (FR-091). `claim_draft`, `source_ref` (a JSON array of
 -- source-version ids) and `check_results` are JSON. Only the stage columns change, and only
 -- forward; a rejection always carries a reason (FR-005).
@@ -393,25 +409,26 @@ CREATE TABLE proposal (
         OR (actor_kind = 'agent' AND actor_ref IS NOT NULL AND actor_level IS NOT NULL)
     )
 );
-
+--> statement-breakpoint
 CREATE TABLE proposal_payload_removal (
-    proposal_id       TEXT NOT NULL REFERENCES proposal (id),
+    id                 TEXT PRIMARY KEY NOT NULL,
+    proposal_id        TEXT NOT NULL REFERENCES proposal (id),
     removed_content_id TEXT NOT NULL REFERENCES removed_content (id),
-    PRIMARY KEY (proposal_id, removed_content_id)
+    UNIQUE (proposal_id, removed_content_id)
 );
-
+--> statement-breakpoint
 CREATE TRIGGER proposal_payload_removal_append_only BEFORE UPDATE ON proposal_payload_removal
-WHEN NEW.proposal_id IS NOT OLD.proposal_id
+WHEN NEW.id IS NOT OLD.id OR NEW.proposal_id IS NOT OLD.proposal_id
   OR NEW.removed_content_id IS NOT OLD.removed_content_id
 BEGIN
     SELECT RAISE(ABORT, 'proposal_payload_removal: append-only');
 END;
-
+--> statement-breakpoint
 CREATE TRIGGER proposal_payload_removal_never_deleted BEFORE DELETE ON proposal_payload_removal
 BEGIN
     SELECT RAISE(ABORT, 'proposal_payload_removal: append-only');
 END;
-
+--> statement-breakpoint
 CREATE TRIGGER proposal_immutable_columns BEFORE UPDATE ON proposal
 WHEN NEW.id IS NOT OLD.id OR NEW.actor_kind IS NOT OLD.actor_kind
   OR NEW.actor_ref IS NOT OLD.actor_ref OR NEW.actor_level IS NOT OLD.actor_level
@@ -423,7 +440,7 @@ WHEN NEW.id IS NOT OLD.id OR NEW.actor_kind IS NOT OLD.actor_kind
 BEGIN
     SELECT RAISE(ABORT, 'proposal: only the stage columns change in place');
 END;
-
+--> statement-breakpoint
 CREATE TRIGGER proposal_stage_moves_forward BEFORE UPDATE ON proposal
 WHEN NEW.stage IS NOT OLD.stage AND NOT (
     (OLD.stage = 'proposed' AND NEW.stage IN ('checked', 'rejected', 'integrated'))
@@ -432,12 +449,12 @@ WHEN NEW.stage IS NOT OLD.stage AND NOT (
 BEGIN
     SELECT RAISE(ABORT, 'proposal: a stage only moves forward');
 END;
-
+--> statement-breakpoint
 CREATE TRIGGER proposal_never_deleted BEFORE DELETE ON proposal
 BEGIN
     SELECT RAISE(ABORT, 'proposal: no routine deletion');
 END;
-
+--> statement-breakpoint
 -- Removal records of 0000_base never change and are never deleted (FR-061).
 CREATE TRIGGER removed_content_append_only BEFORE UPDATE ON removed_content
 WHEN NEW.id IS NOT OLD.id OR NEW.kind IS NOT OLD.kind OR NEW.removed_at IS NOT OLD.removed_at
@@ -445,23 +462,24 @@ WHEN NEW.id IS NOT OLD.id OR NEW.kind IS NOT OLD.kind OR NEW.removed_at IS NOT O
 BEGIN
     SELECT RAISE(ABORT, 'removed_content: append-only');
 END;
-
+--> statement-breakpoint
 CREATE TRIGGER removed_content_never_deleted BEFORE DELETE ON removed_content
 BEGIN
     SELECT RAISE(ABORT, 'removed_content: append-only');
 END;
-
+--> statement-breakpoint
 CREATE TRIGGER removed_content_blob_append_only BEFORE UPDATE ON removed_content_blob
-WHEN NEW.removed_content_id IS NOT OLD.removed_content_id OR NEW.sha256 IS NOT OLD.sha256
+WHEN NEW.id IS NOT OLD.id OR NEW.removed_content_id IS NOT OLD.removed_content_id
+  OR NEW.sha256 IS NOT OLD.sha256
 BEGIN
     SELECT RAISE(ABORT, 'removed_content_blob: append-only');
 END;
-
+--> statement-breakpoint
 CREATE TRIGGER removed_content_blob_never_deleted BEFORE DELETE ON removed_content_blob
 BEGIN
     SELECT RAISE(ABORT, 'removed_content_blob: append-only');
 END;
-
+--> statement-breakpoint
 -- Device-local full-text index of the claims on this device, rebuilt from the synchronised
 -- claims (research R10). A virtual table cannot carry a foreign key or a trigger, so
 -- `brain-store` checks `vault_device_uuid` against `known_devices` before every write.

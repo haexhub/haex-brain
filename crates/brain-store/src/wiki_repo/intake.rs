@@ -6,7 +6,9 @@
 
 use brain_core::actor::Actor;
 use brain_core::claim::{duplicate_key, free_text_key};
-use brain_core::ids::{ClaimId, SourceExtractionId};
+use brain_core::ids::{
+    derive_claim_derivation_id, derive_claim_frame_id, ClaimId, SourceExtractionId,
+};
 use brain_core::intake::{Check, Checked, Content, Disposition, FrameBasis, Proposal, Stage};
 use brain_core::lang::UnitTable;
 use brain_core::ports::Timestamp;
@@ -114,8 +116,10 @@ fn integrate(
             attach_quotes(tx, new.id, checked, record.evidence)?;
             for link in &draft.frames {
                 tx.execute(
-                    "INSERT INTO claim_frame (claim_id, frame_id, basis) VALUES (?1, ?2, ?3)",
+                    "INSERT INTO claim_frame (id, claim_id, frame_id, basis)
+                     VALUES (?1, ?2, ?3, ?4)",
                     params![
+                        derive_claim_frame_id(new.id, link.frame).to_string(),
                         new.id.to_string(),
                         link.frame.to_string(),
                         basis_text(link.basis)
@@ -124,8 +128,13 @@ fn integrate(
             }
             for from in &draft.derived_from {
                 tx.execute(
-                    "INSERT INTO claim_derivation (claim_id, from_claim_id) VALUES (?1, ?2)",
-                    [new.id.to_string(), from.to_string()],
+                    "INSERT INTO claim_derivation (id, claim_id, from_claim_id)
+                     VALUES (?1, ?2, ?3)",
+                    [
+                        derive_claim_derivation_id(new.id, *from).to_string(),
+                        new.id.to_string(),
+                        from.to_string(),
+                    ],
                 )?;
             }
             Recorded::NewClaim(new.id)

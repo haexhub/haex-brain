@@ -247,7 +247,7 @@ fn a_reference_that_is_neither_stored_nor_removed_is_reported_as_dangling() {
     // A row that arrived without its target and without a removal record.
     w.conn
         .execute(
-            "INSERT INTO claim_quote (claim_id, quote_id) VALUES (?1, 'ghost')",
+            "INSERT INTO claim_quote (id, claim_id, quote_id) VALUES (?1 || 'ghost', ?1, 'ghost')",
             [claim_id(100).to_string()],
         )
         .unwrap();
@@ -457,7 +457,7 @@ fn another_device_report_is_not_touched_by_this_removal() {
     let mut w = world();
     w.conn
         .execute(
-            "INSERT INTO archive_location_report (sha256, vault_device_uuid, present, checked_at) VALUES (?1, ?2, 1, '2026-01-01T00:00:00Z')",
+            "INSERT INTO archive_location_report (id, sha256, vault_device_uuid, present, checked_at) VALUES (?1 || ?2, ?1, ?2, 1, '2026-01-01T00:00:00Z')",
             [w.hash.as_str(), OTHER_DEVICE],
         )
         .unwrap();

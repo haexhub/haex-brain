@@ -9,6 +9,14 @@ The vault feeds the numbered migrations of `brain_store::migrate::shared_migrati
 haex-crdt migration engine; its ledger `haex_app_migrations_no_sync` is authoritative there, and
 brain's own ledger `brain_schema_migrations` exists only in the CLI (task T066).
 
+haex-crdt sets three conditions on these files (task T141l): it runs a migration one statement at
+a time, split at its statement-breakpoint marker lines; it parses every CREATE TABLE, and its
+parser knows no GLOB operator, so hex checks use the `glob()` function; and it opens a database
+only when every synchronised table is keyed by one `NOT NULL` column that is no foreign key, so
+tables identified by other columns carry an `id` derived from them. `brain-store` tests the
+shared migrations with haex-crdt's own migration engine and triggers, at the tag the vault uses,
+in `crates/brain-store/tests/crdt_engine_tests.rs`.
+
 Device-local `_no_sync` tables carry a hard foreign key to `known_devices` (ADR-0018), with one
 exception: `claim_fts_no_sync` is an FTS5 virtual table, which cannot carry a foreign key. Its
 device scope is a code-side check instead: every write in `crates/brain-store/src/fts.rs` first

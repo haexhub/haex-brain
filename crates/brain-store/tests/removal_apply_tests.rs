@@ -33,7 +33,8 @@ fn receive_removal(conn: &Connection, id: &str, hashes: &[&BlobId]) {
     .unwrap();
     for hash in hashes {
         conn.execute(
-            "INSERT INTO removed_content_blob (removed_content_id, sha256) VALUES (?1, ?2)",
+            "INSERT INTO removed_content_blob (id, removed_content_id, sha256)
+             VALUES (?1 || ?2, ?1, ?2)",
             [id, hash.as_str()],
         )
         .unwrap();
@@ -51,7 +52,7 @@ fn holding(conn: &Connection, blobs: &MemoryBlobs, bytes: &[u8], device: &str) -
     blobs.put(bytes).unwrap();
     source_repo::record_blob_location(conn, device, &hash, "ab/cd").unwrap();
     conn.execute(
-        "INSERT INTO archive_location_report (sha256, vault_device_uuid, present, checked_at) VALUES (?1, ?2, 1, '2026-01-01T00:00:00Z')",
+        "INSERT INTO archive_location_report (id, sha256, vault_device_uuid, present, checked_at) VALUES (?1 || ?2, ?1, ?2, 1, '2026-01-01T00:00:00Z')",
         [hash.as_str(), device],
     )
     .unwrap();
@@ -277,7 +278,7 @@ fn only_this_devices_rows_are_touched() {
     let hash = holding(&conn, &blobs, b"secret bytes", DEVICE);
     source_repo::record_blob_location(&conn, OTHER_DEVICE, &hash, "ab/cd").unwrap();
     conn.execute(
-        "INSERT INTO archive_location_report (sha256, vault_device_uuid, present, checked_at) VALUES (?1, ?2, 1, '2026-01-01T00:00:00Z')",
+        "INSERT INTO archive_location_report (id, sha256, vault_device_uuid, present, checked_at) VALUES (?1 || ?2, ?1, ?2, 1, '2026-01-01T00:00:00Z')",
         [hash.as_str(), OTHER_DEVICE],
     )
     .unwrap();

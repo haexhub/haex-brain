@@ -159,8 +159,8 @@ fn removing_a_file_this_device_never_held_creates_no_report() {
 
 fn report(conn: &Connection, device: &str, hash: &BlobId, present: bool, seconds: i64) {
     conn.execute(
-        "INSERT INTO archive_location_report (sha256, vault_device_uuid, present, checked_at)
-         VALUES (?1, ?2, ?3, ?4)
+        "INSERT INTO archive_location_report (id, sha256, vault_device_uuid, present, checked_at)
+         VALUES (?1 || ?2, ?1, ?2, ?3, ?4)
          ON CONFLICT (sha256, vault_device_uuid) DO UPDATE SET present = ?3, checked_at = ?4",
         rusqlite::params![hash.as_str(), device, present, time::to_text(at(seconds))],
     )
