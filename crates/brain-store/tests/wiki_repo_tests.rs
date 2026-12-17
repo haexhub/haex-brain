@@ -77,6 +77,11 @@ fn pages_are_found_by_title_and_link_to_each_other() {
         wiki_repo::links_from(&conn, page_id(PAGE)).unwrap(),
         vec![page_id(FRAME)]
     );
+    let key: String = conn
+        .query_row("SELECT id FROM page_link", [], |row| row.get(0))
+        .unwrap();
+    let derived = brain_core::ids::derive_page_link_id(page_id(PAGE), page_id(FRAME));
+    assert_eq!(key, derived.to_string(), "every device keys the link alike");
     let duplicate_title = NewPage {
         id: page_id(300),
         wiki_id: uuid(2),

@@ -3,7 +3,10 @@
 //! `BlobPort`. A full copy is made only while the source asks for one; a repository version has
 //! none, because its commit can be fetched again.
 
-use brain_core::ids::{BlobId, SourceExtractionId, SourceVersionId};
+use brain_core::ids::{
+    derive_full_copy_extraction_id, derive_full_copy_id, BlobId, SourceExtractionId,
+    SourceVersionId,
+};
 use brain_core::ports::Timestamp;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -59,10 +62,12 @@ pub fn add_full_copy(conn: &Connection, copy: &NewFullCopy<'_>) -> StoreResult<(
     with_savepoint(conn, || {
         ensure_blob(conn, copy.original)?;
         conn.execute(
-            "INSERT INTO full_copy (source_version_id, original_blob, requested_at, made_on_device)
-             VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO full_copy (id, source_version_id, original_blob, requested_at,
+                                    made_on_device)
+             VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT (source_version_id) DO NOTHING",
             params![
+                derive_full_copy_id(copy.source_version).to_string(),
                 id,
                 copy.original.hash.as_str(),
                 time::to_text(copy.requested_at),
@@ -72,10 +77,16 @@ pub fn add_full_copy(conn: &Connection, copy: &NewFullCopy<'_>) -> StoreResult<(
         for (extraction, text) in copy.texts {
             ensure_blob(conn, text)?;
             conn.execute(
-                "INSERT INTO full_copy_extraction (source_version_id, source_extraction_id, text_blob)
-                 VALUES (?1, ?2, ?3)
+                "INSERT INTO full_copy_extraction (id, source_version_id, source_extraction_id,
+                                                   text_blob)
+                 VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT (source_version_id, source_extraction_id) DO NOTHING",
-                params![id, extraction.to_string(), text.hash.as_str()],
+                params![
+                    derive_full_copy_extraction_id(copy.source_version, *extraction).to_string(),
+                    id,
+                    extraction.to_string(),
+                    text.hash.as_str()
+                ],
             )?;
         }
         Ok(())

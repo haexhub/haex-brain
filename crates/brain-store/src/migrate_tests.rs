@@ -253,7 +253,8 @@ fn removed_content_keeps_hashes_never_file_contents() {
 
     // A hash mapping needs its removal record.
     let orphan = conn.execute(
-        "INSERT INTO removed_content_blob (removed_content_id, sha256) VALUES ('missing', ?1)",
+        "INSERT INTO removed_content_blob (id, removed_content_id, sha256)
+         VALUES ('b0', 'missing', ?1)",
         [hash],
     );
     assert!(orphan.is_err());
@@ -264,7 +265,7 @@ fn removed_content_keeps_hashes_never_file_contents() {
     )
     .unwrap();
     conn.execute(
-        "INSERT INTO removed_content_blob (removed_content_id, sha256) VALUES ('r1', ?1)",
+        "INSERT INTO removed_content_blob (id, removed_content_id, sha256) VALUES ('b1', 'r1', ?1)",
         [hash],
     )
     .unwrap();
@@ -277,10 +278,10 @@ fn removed_content_keeps_hashes_never_file_contents() {
         .unwrap()
         .map(Result::unwrap)
         .collect();
-    assert_eq!(columns, vec!["removed_content_id", "sha256"]);
+    assert_eq!(columns, vec!["id", "removed_content_id", "sha256"]);
     for malformed in ["not-a-hash", &hash.to_uppercase()] {
         let result = conn.execute(
-            "INSERT INTO removed_content_blob (removed_content_id, sha256) VALUES ('r1', ?1)",
+            "INSERT INTO removed_content_blob (id, removed_content_id, sha256) VALUES ('b2', 'r1', ?1)",
             [malformed],
         );
         assert!(result.is_err(), "{malformed}");
@@ -373,7 +374,7 @@ fn the_archive_location_report_is_synchronised() {
         .collect();
     assert_eq!(
         columns,
-        vec!["sha256", "vault_device_uuid", "present", "checked_at"]
+        vec!["id", "sha256", "vault_device_uuid", "present", "checked_at"]
     );
 }
 

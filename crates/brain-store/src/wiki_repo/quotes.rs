@@ -4,7 +4,8 @@
 use std::ops::Range;
 
 use brain_core::ids::{
-    ClaimId, NormalizedSpan, QuoteId, RepositoryPath, SourceExtractionId, SourceId, SourceVersionId,
+    derive_claim_quote_id, ClaimId, NormalizedSpan, QuoteId, RepositoryPath, SourceExtractionId,
+    SourceId, SourceVersionId,
 };
 use brain_core::intake::AcceptedQuote;
 use brain_core::ports::Timestamp;
@@ -191,9 +192,13 @@ pub(crate) fn insert_accepted(
 /// Lets a claim cite a quote; citing it again changes nothing.
 pub(crate) fn link_quote(conn: &Connection, claim: ClaimId, quote: QuoteId) -> StoreResult<()> {
     conn.execute(
-        "INSERT INTO claim_quote (claim_id, quote_id) VALUES (?1, ?2)
+        "INSERT INTO claim_quote (id, claim_id, quote_id) VALUES (?1, ?2, ?3)
          ON CONFLICT (claim_id, quote_id) DO NOTHING",
-        [claim.to_string(), quote.to_string()],
+        [
+            derive_claim_quote_id(claim, quote).to_string(),
+            claim.to_string(),
+            quote.to_string(),
+        ],
     )?;
     Ok(())
 }

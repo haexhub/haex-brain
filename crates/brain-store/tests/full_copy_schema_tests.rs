@@ -45,16 +45,16 @@ fn seeded() -> Connection {
 
 fn add_full_copy(conn: &Connection, version: &str, original: &str) -> rusqlite::Result<usize> {
     conn.execute(
-        "INSERT INTO full_copy (source_version_id, original_blob, requested_at, made_on_device)
-         VALUES (?1, ?2, '2026-01-02T00:00:00Z', 'dev')",
+        "INSERT INTO full_copy (id, source_version_id, original_blob, requested_at, made_on_device)
+         VALUES (?1, ?1, ?2, '2026-01-02T00:00:00Z', 'dev')",
         [version, original],
     )
 }
 
 fn add_text(conn: &Connection, version: &str, extraction: &str) -> rusqlite::Result<usize> {
     conn.execute(
-        "INSERT INTO full_copy_extraction (source_version_id, source_extraction_id, text_blob)
-         VALUES (?1, ?2, ?3)",
+        "INSERT INTO full_copy_extraction (id, source_version_id, source_extraction_id, text_blob)
+         VALUES (?1 || ?2, ?1, ?2, ?3)",
         [version, extraction, HASH_T],
     )
 }
@@ -70,7 +70,7 @@ fn remove(conn: &Connection, version: &str) {
 
 fn record(conn: &Connection, version: &str, hash: &str) {
     conn.execute(
-        "INSERT INTO removed_content_blob (removed_content_id, sha256) VALUES (?1, ?2)",
+        "INSERT INTO removed_content_blob (id, removed_content_id, sha256) VALUES (?1 || ?2, ?1, ?2)",
         [version, hash],
     )
     .unwrap();
@@ -91,8 +91,8 @@ fn a_full_copy_holds_the_fingerprinted_bytes_and_texts_of_its_own_extractions() 
     assert!(add_text(&conn, "v2", "e2").is_err(), "v2 has no full copy");
     add_text(&conn, "v1", "e1").unwrap();
     let unknown_blob = conn.execute(
-        "INSERT INTO full_copy (source_version_id, original_blob, requested_at, made_on_device)
-         VALUES ('v2', ?1, 'x', 'dev')",
+        "INSERT INTO full_copy (id, source_version_id, original_blob, requested_at, made_on_device)
+         VALUES ('v2', 'v2', ?1, 'x', 'dev')",
         ["dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"],
     );
     assert!(unknown_blob.is_err(), "a full-copy file has its blob row");

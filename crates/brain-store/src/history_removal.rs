@@ -13,7 +13,9 @@
 
 mod apply;
 
-use brain_core::ids::SourceVersionId;
+use brain_core::ids::{
+    derive_proposal_payload_removal_id, derive_removed_content_blob_id, SourceVersionId,
+};
 use brain_core::ports::{BlobPort, Timestamp};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use uuid::Uuid;
@@ -206,8 +208,13 @@ fn scrub_proposal_payload(
     removed_id: &str,
 ) -> StoreResult<()> {
     tx.execute(
-        "INSERT INTO proposal_payload_removal (proposal_id, removed_content_id) VALUES (?1, ?2)",
-        params![proposal_id, removed_id],
+        "INSERT INTO proposal_payload_removal (id, proposal_id, removed_content_id)
+         VALUES (?1, ?2, ?3)",
+        params![
+            derive_proposal_payload_removal_id(proposal_id, removed_id).to_string(),
+            proposal_id,
+            removed_id
+        ],
     )?;
     tx.execute(
         "UPDATE proposal SET claim_draft = '{}' WHERE id = ?1",
@@ -327,8 +334,13 @@ fn remove_source_version(
         )?;
         if !held_elsewhere {
             tx.execute(
-                "INSERT INTO removed_content_blob (removed_content_id, sha256) VALUES (?1, ?2)",
-                params![id_text, hash.as_str()],
+                "INSERT INTO removed_content_blob (id, removed_content_id, sha256)
+                 VALUES (?1, ?2, ?3)",
+                params![
+                    derive_removed_content_blob_id(&id_text, hash).to_string(),
+                    id_text,
+                    hash.as_str()
+                ],
             )?;
         }
     }

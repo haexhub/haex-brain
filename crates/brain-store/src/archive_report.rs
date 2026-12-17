@@ -6,14 +6,14 @@
 //! only a fresh positive report identifies a current holder. Without one the location is
 //! unknown, and `acquired_on_device` is never used as proof. Time comes from a `ClockPort`.
 
-use brain_core::ids::BlobId;
+use brain_core::ids::{derive_archive_location_report_id, BlobId};
 use brain_core::ports::{ClockPort, Timestamp};
 use brain_core::settings::Settings;
 use rusqlite::{params, Connection};
 
-use crate::codec::{require_device, timestamp};
+use crate::codec::{require_device, timestamp, with_savepoint};
 use crate::error::StoreResult;
-use crate::source_repo::{blob_location, mark_blob_absent, record_blob_location};
+use crate::source_repo::{blob_id, blob_location, mark_blob_absent, record_blob_location};
 use crate::time;
 
 /// A device whose fresh report says it holds the file, with the date of that report.
@@ -36,15 +36,22 @@ pub enum ArchiveLocation {
 /// at host start; rows of other devices are never touched.
 pub fn refresh(conn: &Connection, device: &str, clock: &dyn ClockPort) -> StoreResult<usize> {
     require_device(conn, device)?;
-    let written = conn.execute(
-        "INSERT INTO archive_location_report (sha256, vault_device_uuid, present, checked_at)
-         SELECT sha256, vault_device_uuid, present, ?2 FROM blob_location_no_sync
-         WHERE vault_device_uuid = ?1
-         ON CONFLICT (sha256, vault_device_uuid)
-         DO UPDATE SET present = excluded.present, checked_at = excluded.checked_at",
-        params![device, time::to_text(clock.now())],
-    )?;
-    Ok(written)
+    let now = clock.now();
+    with_savepoint(conn, || {
+        let mut stmt = conn.prepare(
+            "SELECT sha256, present FROM blob_location_no_sync WHERE vault_device_uuid = ?1",
+        )?;
+        let locations = stmt
+            .query_map([device], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+        for (hash, present) in &locations {
+            report(conn, device, &blob_id(hash)?, *present, now)?;
+        }
+        Ok(locations.len())
+    })
 }
 
 fn report(
@@ -55,11 +62,17 @@ fn report(
     at: Timestamp,
 ) -> StoreResult<()> {
     conn.execute(
-        "INSERT INTO archive_location_report (sha256, vault_device_uuid, present, checked_at)
-         VALUES (?1, ?2, ?3, ?4)
+        "INSERT INTO archive_location_report (id, sha256, vault_device_uuid, present, checked_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT (sha256, vault_device_uuid)
          DO UPDATE SET present = excluded.present, checked_at = excluded.checked_at",
-        params![hash.as_str(), device, present, time::to_text(at)],
+        params![
+            derive_archive_location_report_id(hash, device).to_string(),
+            hash.as_str(),
+            device,
+            present,
+            time::to_text(at)
+        ],
     )?;
     Ok(())
 }

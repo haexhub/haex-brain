@@ -16,3 +16,8 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
+
+# The migration engine and triggers of haex-crdt, at the tag haex-vault uses, so the shared
+# migrations are tested as the vault applies them (T141l). Tests only: brain links no haex-crdt.
+[dev-dependencies]
+haex-crdt = { git = "https://github.com/haexmas/haex-crdt", tag = "v0.6.7", features = ["raw-connection", "test-support"] }

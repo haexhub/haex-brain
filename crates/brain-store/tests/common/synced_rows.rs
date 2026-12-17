@@ -1,6 +1,7 @@
 //! One valid row, or as few as the rules need, for every synchronised table, in an order that
 //! satisfies their foreign keys and insert triggers. `$A`, `$B` and `$C` stand for hashes and
-//! `$DEVICE` for the registered device.
+//! `$DEVICE` for the registered device. The schema cannot check that a key derived from other
+//! columns (T141l) was derived, so these rows give such keys short literal ids.
 
 #![allow(dead_code)]
 
@@ -26,7 +27,7 @@ pub const ROWS: &[(&str, &str, &str)] = &[
         "id, origin_id, wiki_id, title, kind",
         "'f1', 'o2', 'w1', 'SI-Einheiten', 'frame'",
     ),
-    ("page_link", "from_page, to_page", "'p1', 'f1'"),
+    ("page_link", "id, from_page, to_page", "'pl1', 'p1', 'f1'"),
     (
         "claim",
         "id, origin_id, page_id, class, type, kind, status, evidence_status, fact_release,
@@ -47,9 +48,9 @@ pub const ROWS: &[(&str, &str, &str)] = &[
     ),
     (
         "structured_value",
-        "claim_revision_id, subject, value, scope, qualifiers, polarity, qualification,
+        "id, claim_revision_id, subject, value, scope, qualifiers, polarity, qualification,
          bound_qualifiers, subject_key",
-        "'r1', 's', 'v', 'sc', '[]', 'affirmed', 'q', '[]', 's'",
+        "'sv1', 'r1', 's', 'v', 'sc', '[]', 'affirmed', 'q', '[]', 's'",
     ),
     (
         "rendering",
@@ -90,13 +91,17 @@ pub const ROWS: &[(&str, &str, &str)] = &[
         "id, quote_id, checked_at, checked_on_device, outcome, verifier_version",
         "'qc1', 'q1', 't', 'dev', 'unreachable', 'v'",
     ),
-    ("claim_quote", "claim_id, quote_id", "'c1', 'q1'"),
+    ("claim_quote", "id, claim_id, quote_id", "'cq1', 'c1', 'q1'"),
     (
         "claim_frame",
-        "claim_id, frame_id, basis",
-        "'c1', 'f1', 'inferred'",
+        "id, claim_id, frame_id, basis",
+        "'cf1', 'c1', 'f1', 'inferred'",
     ),
-    ("claim_derivation", "claim_id, from_claim_id", "'c2', 'c1'"),
+    (
+        "claim_derivation",
+        "id, claim_id, from_claim_id",
+        "'cd1', 'c2', 'c1'",
+    ),
     (
         "proposal",
         "id, actor_kind, claim_draft, source_ref, stage, check_results, proposed_at",
@@ -109,34 +114,38 @@ pub const ROWS: &[(&str, &str, &str)] = &[
     ),
     (
         "removed_content_blob",
-        "removed_content_id, sha256",
-        "'rm1', '$C'",
+        "id, removed_content_id, sha256",
+        "'rb1', 'rm1', '$C'",
     ),
     (
         "proposal_payload_removal",
-        "proposal_id, removed_content_id",
-        "'pr1', 'rm1'",
+        "id, proposal_id, removed_content_id",
+        "'pp1', 'pr1', 'rm1'",
     ),
     (
         "full_copy",
-        "source_version_id, original_blob, requested_at, made_on_device",
-        "'v1', '$A', 't', 'dev'",
+        "id, source_version_id, original_blob, requested_at, made_on_device",
+        "'fc1', 'v1', '$A', 't', 'dev'",
     ),
     (
         "full_copy_extraction",
-        "source_version_id, source_extraction_id, text_blob",
-        "'v1', 'x1', '$A'",
+        "id, source_version_id, source_extraction_id, text_blob",
+        "'fx1', 'v1', 'x1', '$A'",
     ),
     (
         "credibility_rating",
         "id, source_id, level, reasons, set_by, at",
         "'cr1', 's1', 'high', '[]', 'user', 't'",
     ),
-    ("relies_on", "source_id, primary_source_id", "'s2', 's1'"),
+    (
+        "relies_on",
+        "id, source_id, primary_source_id",
+        "'ro1', 's2', 's1'",
+    ),
     (
         "archive_location_report",
-        "sha256, vault_device_uuid, present, checked_at",
-        "'$A', '$DEVICE', 1, 't'",
+        "id, sha256, vault_device_uuid, present, checked_at",
+        "'ar1', '$A', '$DEVICE', 1, 't'",
     ),
 ];
 

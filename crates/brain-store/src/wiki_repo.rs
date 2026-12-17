@@ -14,7 +14,7 @@ mod revisions;
 use brain_core::claim::{
     Claim, ClaimClass, ClaimKind, ClaimStatus, ClaimType, EvidenceStatus, FactRelease,
 };
-use brain_core::ids::{ClaimId, PageId};
+use brain_core::ids::{derive_page_link_id, ClaimId, PageId};
 use brain_core::intake::ExistingClaim;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
@@ -125,9 +125,13 @@ pub fn find_page(conn: &Connection, wiki_id: Uuid, title: &str) -> StoreResult<O
 /// Records a link between pages; recording it again changes nothing.
 pub fn add_page_link(conn: &Connection, from: PageId, to: PageId) -> StoreResult<()> {
     conn.execute(
-        "INSERT INTO page_link (from_page, to_page) VALUES (?1, ?2)
+        "INSERT INTO page_link (id, from_page, to_page) VALUES (?1, ?2, ?3)
          ON CONFLICT (from_page, to_page) DO NOTHING",
-        [from.to_string(), to.to_string()],
+        [
+            derive_page_link_id(from, to).to_string(),
+            from.to_string(),
+            to.to_string(),
+        ],
     )?;
     Ok(())
 }
