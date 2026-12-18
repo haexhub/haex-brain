@@ -1789,8 +1789,8 @@ dependencies = [
 
 [[package]]
 name = "haex-crdt"
-version = "0.6.7"
-source = "git+https://github.com/haexmas/haex-crdt?tag=v0.6.7#bef022b5116011ff2159b7d1ae732c536e58e0c2"
+version = "0.6.8"
+source = "git+https://github.com/haexmas/haex-crdt?tag=v0.6.8#0892fff0c264346c9663660f7e1777b286c8bab1"
 dependencies = [
  "base64 0.22.1",
  "fs2",
