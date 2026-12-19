@@ -3,10 +3,11 @@
 //! under another extractor or normalizer version is another row; the text itself is not stored.
 
 use brain_core::ids::{ExtractionFingerprint, RepositoryPath, SourceExtractionId, SourceVersionId};
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, Connection, Row};
 
 use super::blob_id;
 use crate::codec::{exists, uuid};
+use crate::db::{Query, Raw};
 use crate::error::{not_found, StoreError, StoreResult};
 
 #[derive(Debug, Clone)]
@@ -33,7 +34,7 @@ pub fn add_extraction(
 ) -> StoreResult<SourceExtractionId> {
     let version = extraction.source_version.to_string();
     if exists(
-        conn,
+        &mut Raw(conn),
         "SELECT 1 FROM removed_content WHERE id = ?1 AND kind = 'source_version'",
         &[&version],
     )? {
@@ -43,7 +44,7 @@ pub fn add_extraction(
         });
     }
     if !exists(
-        conn,
+        &mut Raw(conn),
         "SELECT 1 FROM source_version WHERE id = ?1",
         &[&version],
     )? {
@@ -75,26 +76,30 @@ pub fn add_extraction(
 const COLUMNS: &str =
     "id, source_version_id, path, text_hash, extractor_version, normalizer_version";
 
-pub fn extraction(conn: &Connection, id: SourceExtractionId) -> StoreResult<StoredExtraction> {
-    conn.query_row(
+pub fn extraction(db: &mut impl Query, id: SourceExtractionId) -> StoreResult<StoredExtraction> {
+    db.query_row(
         &format!("SELECT {COLUMNS} FROM source_extraction WHERE id = ?1"),
-        [id.to_string()],
+        &[&id.to_string()],
         extraction_from,
-    )
-    .optional()?
+    )?
     .ok_or_else(|| not_found("source extraction", id))?
 }
 
 /// Every extraction of a version, by repository file and then by id.
 pub fn extractions_of(
-    conn: &Connection,
+    db: &mut impl Query,
     version: SourceVersionId,
 ) -> StoreResult<Vec<StoredExtraction>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {COLUMNS} FROM source_extraction WHERE source_version_id = ?1 ORDER BY path, id"
-    ))?;
-    let rows = stmt.query_map([version.to_string()], extraction_from)?;
-    rows.map(|row| row?).collect()
+    db.query_map(
+        &format!(
+            "SELECT {COLUMNS} FROM source_extraction WHERE source_version_id = ?1
+             ORDER BY path, id"
+        ),
+        &[&version.to_string()],
+        extraction_from,
+    )?
+    .into_iter()
+    .collect()
 }
 
 fn extraction_from(row: &Row<'_>) -> rusqlite::Result<StoreResult<StoredExtraction>> {

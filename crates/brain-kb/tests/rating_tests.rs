@@ -10,6 +10,7 @@ use brain_core::ids::{ModelIdentityId, SourceId};
 use brain_kb::ratings::rate_source;
 use brain_kb::read::where_from;
 use brain_kb::KbError;
+use brain_store::db::Raw;
 use brain_store::source_repo;
 use brain_store::StoreError;
 use common::*;
@@ -39,7 +40,7 @@ fn reasons(text: &str) -> Vec<String> {
 fn the_users_rating_is_added_to_the_history_and_shown_with_the_claim() {
     let (mut conn, world) = (db(), World::new());
     let (claim, source) = claim_and_source(&mut conn, &world);
-    let before = source_repo::ratings(&conn, source).unwrap();
+    let before = source_repo::ratings(&mut Raw(&conn), source).unwrap();
 
     let rated = rate_source(
         &conn,

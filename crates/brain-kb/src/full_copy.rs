@@ -8,6 +8,7 @@ use brain_core::actor::Actor;
 use brain_core::error::PortError;
 use brain_core::ids::{BlobId, SourceId, SourceVersionId};
 use brain_sources::archive::SourcesError;
+use brain_store::db::Raw;
 use brain_store::source_repo::{self, SourceType, StoredSource, StoredSourceVersion};
 use rusqlite::Connection;
 
@@ -50,7 +51,7 @@ pub fn keep_full_copy(
     source: SourceId,
 ) -> KbResult<FullCopyResult> {
     require_user(actor, "request a full copy")?;
-    let stored = source_repo::source(conn, source)?;
+    let stored = source_repo::source(&mut Raw(conn), source)?;
     let request = SourceRequest {
         locator: stored.locator.clone(),
         ty: stored.ty,
@@ -90,8 +91,8 @@ fn fetch_keeping_copy(
     env: &Env<'_>,
     request: &SourceRequest,
 ) -> KbResult<FullCopyResult> {
-    let known = match source_repo::find_source_by_locator(conn, &request.locator)? {
-        Some(id) => Some(source_repo::source(conn, id)?),
+    let known = match source_repo::find_source_by_locator(&mut Raw(conn), &request.locator)? {
+        Some(id) => Some(source_repo::source(&mut Raw(conn), id)?),
         None => None,
     };
     let ty = known.as_ref().map_or(request.ty, |source| source.ty);
@@ -102,16 +103,16 @@ fn fetch_keeping_copy(
         )));
     }
     let latest: Option<StoredSourceVersion> = match &known {
-        Some(source) => source_repo::versions_of(conn, source.id)?.pop(),
+        Some(source) => source_repo::versions_of(&mut Raw(conn), source.id)?.pop(),
         None => None,
     };
     let fetched = fetch_and_record(conn, env, request, true)?;
     let version = fetched.version.id;
-    let original = source_repo::full_copy(conn, version)?
+    let original = source_repo::full_copy(&mut Raw(conn), version)?
         .ok_or_else(|| KbError::Invalid(format!("no full copy was recorded for {version}")))?
         .original;
     let earlier = match latest {
-        Some(latest) if fetched.new_version => source_repo::full_copy(conn, latest.id)?
+        Some(latest) if fetched.new_version => source_repo::full_copy(&mut Raw(conn), latest.id)?
             .is_none()
             .then_some(latest.id),
         _ => None,

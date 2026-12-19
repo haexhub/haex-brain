@@ -8,10 +8,11 @@ use brain_core::ids::{
     SourceVersionId,
 };
 use brain_core::ports::Timestamp;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 
 use super::{blob_id, source_version, StoredBlob};
 use crate::codec::{timestamp, uuid, with_savepoint};
+use crate::db::{Query, Raw};
 use crate::error::{invalid, StoreResult};
 use crate::time;
 
@@ -40,7 +41,7 @@ pub struct StoredFullCopy {
 /// full copy, and for a repository version. Recording it again adds texts of new extractions and
 /// leaves the rest as it is.
 pub fn add_full_copy(conn: &Connection, copy: &NewFullCopy<'_>) -> StoreResult<()> {
-    let version = source_version(conn, copy.source_version)?;
+    let version = source_version(&mut Raw(conn), copy.source_version)?;
     let (keep, source_type): (bool, String) = conn.query_row(
         "SELECT keep_full_copy, type FROM source WHERE id = ?1",
         [version.source_id.to_string()],
@@ -116,37 +117,34 @@ fn ensure_blob(conn: &Connection, blob: &StoredBlob) -> StoreResult<()> {
 
 /// The full copy of a version, if one was made.
 pub fn full_copy(
-    conn: &Connection,
+    db: &mut impl Query,
     version: SourceVersionId,
 ) -> StoreResult<Option<StoredFullCopy>> {
     let id = version.to_string();
-    let Some((original, requested_at, made_on_device)) = conn
-        .query_row(
-            "SELECT original_blob, requested_at, made_on_device FROM full_copy
-             WHERE source_version_id = ?1",
-            [&id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get(2)?,
-                ))
-            },
-        )
-        .optional()?
+    let Some((original, requested_at, made_on_device)) = db.query_row(
+        "SELECT original_blob, requested_at, made_on_device FROM full_copy
+         WHERE source_version_id = ?1",
+        &[&id],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get(2)?,
+            ))
+        },
+    )?
     else {
         return Ok(None);
     };
-    let mut stmt = conn.prepare(
-        "SELECT source_extraction_id, text_blob FROM full_copy_extraction
-         WHERE source_version_id = ?1 ORDER BY source_extraction_id",
-    )?;
-    let texts = stmt
-        .query_map([&id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?
-        .map(|row| {
-            let (extraction, text) = row?;
+    let texts = db
+        .query_map(
+            "SELECT source_extraction_id, text_blob FROM full_copy_extraction
+             WHERE source_version_id = ?1 ORDER BY source_extraction_id",
+            &[&id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )?
+        .into_iter()
+        .map(|(extraction, text)| {
             Ok((
                 SourceExtractionId::from_uuid(uuid("source extraction id", &extraction)?),
                 blob_id(&text)?,

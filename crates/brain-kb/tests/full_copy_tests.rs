@@ -14,6 +14,7 @@ use brain_kb::sources::{add_source, RepositoryFile, SourceRequest};
 use brain_kb::KbError;
 use brain_sources::archive::SourcesError;
 use brain_store::archive_report::{location_of, ArchiveLocation};
+use brain_store::db::Raw;
 use brain_store::source_repo::{self, SourceType};
 use common::*;
 use rusqlite::Connection;
@@ -30,11 +31,11 @@ fn known_source(conn: &mut Connection, world: &World) -> SourceId {
 }
 
 fn held_here_and_reported(conn: &Connection, world: &World, hash: &BlobId) -> bool {
-    let held = source_repo::blob_location(conn, DEVICE, hash)
+    let held = source_repo::blob_location(&mut Raw(conn), DEVICE, hash)
         .unwrap()
         .is_some_and(|location| location.present);
     let reported = matches!(
-        location_of(conn, hash, &world.settings, &world.clock).unwrap(),
+        location_of(&mut Raw(conn), hash, &world.settings, &world.clock).unwrap(),
         ArchiveLocation::Known { holders } if holders.iter().any(|h| h.device == DEVICE)
     );
     held && reported
@@ -44,7 +45,7 @@ fn held_here_and_reported(conn: &Connection, world: &World, hash: &BlobId) -> bo
 fn equal_bytes_attach_the_copy_to_the_existing_version() {
     let (mut conn, world) = (db(), World::new());
     let source = known_source(&mut conn, &world);
-    let version = source_repo::versions_of(&conn, source).unwrap()[0].id;
+    let version = source_repo::versions_of(&mut Raw(&conn), source).unwrap()[0].id;
     let result = keep_full_copy(&mut conn, &world.env(), &Actor::User, source).unwrap();
     let original = BlobId::of(SOURCE_TEXT.as_bytes());
     assert_eq!(
@@ -57,7 +58,7 @@ fn equal_bytes_attach_the_copy_to_the_existing_version() {
     assert!(result.source.keep_full_copy);
     assert_eq!(count(&conn, "SELECT count(*) FROM source_version"), 1);
     assert_eq!(
-        source_repo::full_copy(&conn, version)
+        source_repo::full_copy(&mut Raw(&conn), version)
             .unwrap()
             .unwrap()
             .original,
@@ -71,7 +72,7 @@ fn equal_bytes_attach_the_copy_to_the_existing_version() {
 fn changed_bytes_give_the_copy_to_the_new_version_and_name_the_earlier_one() {
     let (mut conn, world) = (db(), World::new());
     let source = known_source(&mut conn, &world);
-    let earlier = source_repo::versions_of(&conn, source).unwrap()[0].id;
+    let earlier = source_repo::versions_of(&mut Raw(&conn), source).unwrap()[0].id;
     world.advance_days(1);
     world.serve(LOCATOR, CHANGED);
     let result = keep_full_copy(&mut conn, &world.env(), &Actor::User, source).unwrap();
@@ -86,8 +87,12 @@ fn changed_bytes_give_the_copy_to_the_new_version_and_name_the_earlier_one() {
     assert_eq!(reported, earlier);
     assert_ne!(version, earlier);
     assert_eq!(original, BlobId::of(CHANGED.as_bytes()));
-    assert!(source_repo::full_copy(&conn, earlier).unwrap().is_none());
-    assert!(source_repo::full_copy(&conn, version).unwrap().is_some());
+    assert!(source_repo::full_copy(&mut Raw(&conn), earlier)
+        .unwrap()
+        .is_none());
+    assert!(source_repo::full_copy(&mut Raw(&conn), version)
+        .unwrap()
+        .is_some());
     assert!(world.blobs.exists(&original).unwrap());
     let again = keep_full_copy(&mut conn, &world.env(), &Actor::User, source).unwrap();
     assert_eq!(again.outcome, FullCopyOutcome::Kept { version, original });
@@ -131,7 +136,11 @@ fn a_source_that_is_not_permitted_is_refused_and_left_as_it_was() {
         ),
         "{error:?}"
     );
-    assert!(!source_repo::source(&conn, source).unwrap().keep_full_copy);
+    assert!(
+        !source_repo::source(&mut Raw(&conn), source)
+            .unwrap()
+            .keep_full_copy
+    );
 }
 
 #[test]
@@ -156,7 +165,11 @@ fn only_the_user_may_ask_for_a_full_copy() {
         assert!(matches!(error, KbError::NotAllowed { .. }), "{error:?}");
     }
     assert_eq!(world.fetch.calls().len(), fetches, "nothing fetched");
-    assert!(!source_repo::source(&conn, source).unwrap().keep_full_copy);
+    assert!(
+        !source_repo::source(&mut Raw(&conn), source)
+            .unwrap()
+            .keep_full_copy
+    );
 }
 
 #[test]
@@ -202,7 +215,9 @@ fn a_web_page_keeps_its_html_and_its_text_and_this_device_reports_both() {
     let FullCopyOutcome::Kept { version, original } = result.outcome else {
         panic!("expected a kept copy, got {:?}", result.outcome);
     };
-    let copy = source_repo::full_copy(&conn, version).unwrap().unwrap();
+    let copy = source_repo::full_copy(&mut Raw(&conn), version)
+        .unwrap()
+        .unwrap();
     assert_eq!(world.blobs.len(), 2);
     assert_eq!(copy.texts.len(), 1);
     assert!(held_here_and_reported(&conn, &world, &original));

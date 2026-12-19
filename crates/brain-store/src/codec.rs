@@ -6,10 +6,11 @@ use brain_core::actor::Actor;
 use brain_core::claim::{Atom, Measure, StructuredValue, Value};
 use brain_core::ids::ModelIdentityId;
 use brain_core::ports::Timestamp;
-use rusqlite::{Connection, OptionalExtension, ToSql};
+use rusqlite::{Connection, ToSql};
 use serde::{de::DeserializeOwned, Serialize};
 use uuid::Uuid;
 
+use crate::db::Query;
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::time;
 
@@ -65,18 +66,15 @@ pub(crate) fn optional_timestamp(
     text.map(|text| timestamp(field, &text)).transpose()
 }
 
-pub(crate) fn exists(conn: &Connection, sql: &str, params: &[&dyn ToSql]) -> StoreResult<bool> {
-    Ok(conn
-        .query_row(sql, params, |_| Ok(()))
-        .optional()?
-        .is_some())
+pub(crate) fn exists(db: &mut impl Query, sql: &str, params: &[&dyn ToSql]) -> StoreResult<bool> {
+    Ok(db.query_row(sql, params, |_| Ok(()))?.is_some())
 }
 
 /// Device-local rows may only name a device the vault knows. Virtual tables cannot carry the
 /// foreign key, and a report of an unknown device is a bug either way.
-pub(crate) fn require_device(conn: &Connection, device: &str) -> StoreResult<()> {
+pub(crate) fn require_device(db: &mut impl Query, device: &str) -> StoreResult<()> {
     if exists(
-        conn,
+        db,
         "SELECT 1 FROM known_devices WHERE vault_device_uuid = ?1",
         &[&device],
     )? {

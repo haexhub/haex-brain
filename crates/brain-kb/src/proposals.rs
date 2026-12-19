@@ -4,6 +4,7 @@
 
 use brain_core::actor::Actor;
 use brain_core::intake::Stage;
+use brain_store::db::Raw;
 use brain_store::wiki_repo::{self, MadeBy, StoredProposal};
 use rusqlite::Connection;
 
@@ -24,5 +25,5 @@ pub fn proposals(
         Actor::Assistant { .. } => MadeBy::Assistant,
         Actor::Agent { name, .. } => MadeBy::Agent(name),
     };
-    Ok(wiki_repo::proposals(conn, made_by, stage)?)
+    Ok(wiki_repo::proposals(&mut Raw(conn), made_by, stage)?)
 }

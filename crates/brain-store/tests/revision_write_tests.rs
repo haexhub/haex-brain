@@ -6,6 +6,7 @@ mod common;
 use brain_core::actor::Actor;
 use brain_core::intake::Content;
 use brain_core::ports_fakes::MemoryBlobs;
+use brain_store::db::Raw;
 use brain_store::history_removal::{
     remove_permanently, resolve, OwnerRemoval, Reference, RemovalTarget, RemovedKind,
 };
@@ -60,7 +61,7 @@ fn deny_savepoint_rollback(context: rusqlite::hooks::AuthContext<'_>) -> Authori
 fn a_failing_structured_value_write_leaves_no_half_written_revision_on_an_autocommit_connection() {
     let (mut conn, version) = seeded();
     add_structured_claim(&mut conn, version, 100, 0.5);
-    let first = wiki_repo::current_revision(&conn, claim_id(100))
+    let first = wiki_repo::current_revision(&mut Raw(&conn), claim_id(100))
         .unwrap()
         .unwrap();
     // A failure in the second write that the first one cannot foresee.
@@ -77,16 +78,21 @@ fn a_failing_structured_value_write_leaves_no_half_written_revision_on_an_autoco
         1,
         "no revision without its value"
     );
-    let current = wiki_repo::current_revision(&conn, claim_id(100))
+    let current = wiki_repo::current_revision(&mut Raw(&conn), claim_id(100))
         .unwrap()
         .unwrap();
     assert_eq!(current.id, first.id, "the claim still reads");
-    assert_eq!(wiki_repo::revisions(&conn, claim_id(100)).unwrap().len(), 1);
+    assert_eq!(
+        wiki_repo::revisions(&mut Raw(&conn), claim_id(100))
+            .unwrap()
+            .len(),
+        1
+    );
 
     // A retry meets no leftover of the failed attempt.
     conn.execute_batch("DROP TRIGGER fail_structured").unwrap();
     append(&conn, 100, uuid(9_000), first.id, 0.6).unwrap();
-    let current = wiki_repo::current_revision(&conn, claim_id(100))
+    let current = wiki_repo::current_revision(&mut Raw(&conn), claim_id(100))
         .unwrap()
         .unwrap();
     assert_eq!(current.id, uuid(9_000));
@@ -96,7 +102,7 @@ fn a_failing_structured_value_write_leaves_no_half_written_revision_on_an_autoco
 fn a_failing_write_inside_a_caller_transaction_keeps_the_callers_other_work() {
     let (mut conn, version) = seeded();
     add_structured_claim(&mut conn, version, 100, 0.5);
-    let first = wiki_repo::current_revision(&conn, claim_id(100))
+    let first = wiki_repo::current_revision(&mut Raw(&conn), claim_id(100))
         .unwrap()
         .unwrap();
     conn.execute_batch(
@@ -126,7 +132,7 @@ fn a_failing_write_inside_a_caller_transaction_keeps_the_callers_other_work() {
 fn a_failed_savepoint_rollback_falls_back_to_rolling_back_its_own_transaction() {
     let (mut conn, version) = seeded();
     add_structured_claim(&mut conn, version, 100, 0.5);
-    let first = wiki_repo::current_revision(&conn, claim_id(100))
+    let first = wiki_repo::current_revision(&mut Raw(&conn), claim_id(100))
         .unwrap()
         .unwrap();
     conn.execute_batch(
@@ -144,7 +150,7 @@ fn a_failed_savepoint_rollback_falls_back_to_rolling_back_its_own_transaction() 
         "the failed write leaves no transaction open"
     );
     assert_eq!(rows(&conn, "claim_revision"), 1);
-    let current = wiki_repo::current_revision(&conn, claim_id(100))
+    let current = wiki_repo::current_revision(&mut Raw(&conn), claim_id(100))
         .unwrap()
         .unwrap();
     assert_eq!(current.id, first.id);
@@ -156,7 +162,7 @@ fn a_failed_savepoint_rollback_falls_back_to_rolling_back_its_own_transaction() 
 fn a_removed_revision_id_is_refused_when_its_original_write_is_replayed() {
     let (mut conn, version) = seeded();
     add_structured_claim(&mut conn, version, 100, 0.5);
-    let first = wiki_repo::current_revision(&conn, claim_id(100))
+    let first = wiki_repo::current_revision(&mut Raw(&conn), claim_id(100))
         .unwrap()
         .unwrap();
     let (second, third) = (uuid(9_001), uuid(9_002));
@@ -182,7 +188,12 @@ fn a_removed_revision_id_is_refused_when_its_original_write_is_replayed() {
         "{replay:?}"
     );
     assert!(matches!(
-        resolve(&conn, RemovedKind::ClaimRevision, &second.to_string()).unwrap(),
+        resolve(
+            &mut Raw(&conn),
+            RemovedKind::ClaimRevision,
+            &second.to_string()
+        )
+        .unwrap(),
         Reference::Removed(_)
     ));
     assert_eq!(rows(&conn, "structured_value"), 2, "no content came back");

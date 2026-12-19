@@ -11,6 +11,7 @@ use brain_core::intake::{Content, Proposal};
 use brain_core::ports_fakes::MemoryBlobs;
 use brain_core::quote::{evidence_excerpt, repository_excerpt, ExtractedText, LineSpan};
 use brain_core::recheck::{CheckResult, RecordedCheck};
+use brain_store::db::Raw;
 use brain_store::history_removal::{
     dangling_references, remove_permanently, resolve, OwnerRemoval, Reference, RemovalTarget,
     RemovedKind,
@@ -51,7 +52,7 @@ fn write(
 }
 
 fn stored(conn: &Connection) -> StoredQuote {
-    match wiki_repo::quotes_of_claim(conn, claim_id(100))
+    match wiki_repo::quotes_of_claim(&mut Raw(conn), claim_id(100))
         .unwrap()
         .remove(0)
     {
@@ -143,7 +144,7 @@ fn an_extraction_of_another_version_is_refused() {
     let other = add_version(&conn, other_source, SOURCE_TEXT.as_bytes());
     let proposal = proposal(version);
     let mut evidence = evidence(&proposal);
-    evidence[0].extraction = source_repo::extractions_of(&conn, other).unwrap()[0].id;
+    evidence[0].extraction = source_repo::extractions_of(&mut Raw(&conn), other).unwrap()[0].id;
     refused(
         write(&mut conn, &proposal, &evidence),
         "source extraction",
@@ -187,13 +188,13 @@ fn the_quotes_of_a_source_are_found_through_their_versions() {
     let (mut conn, version) = seeded();
     let proposal = proposal(version);
     write(&mut conn, &proposal, &evidence(&proposal)).unwrap();
-    let source = source_repo::source_version(&conn, version)
+    let source = source_repo::source_version(&mut Raw(&conn), version)
         .unwrap()
         .source_id;
     let other = add_source(&conn, 9, "notes/anderes.txt");
-    let quotes = wiki_repo::quotes_of_source(&conn, source).unwrap();
+    let quotes = wiki_repo::quotes_of_source(&mut Raw(&conn), source).unwrap();
     assert_eq!(quotes, [stored(&conn)]);
-    assert!(wiki_repo::quotes_of_source(&conn, other)
+    assert!(wiki_repo::quotes_of_source(&mut Raw(&conn), other)
         .unwrap()
         .is_empty());
 }
@@ -339,13 +340,14 @@ fn a_changed_source_names_another_stored_version_of_the_same_source() {
     let quote = stored(&conn);
     let changed_bytes = b"Ein anderer Text.";
     let changed = add_version(&conn, source_id(10), changed_bytes);
-    let changed_extraction = source_repo::extractions_of(&conn, changed).unwrap()[0].id;
+    let changed_extraction = source_repo::extractions_of(&mut Raw(&conn), changed).unwrap()[0].id;
     let elsewhere = add_version(
         &conn,
         add_source(&conn, 11, "file:other.txt"),
         changed_bytes,
     );
-    let elsewhere_extraction = source_repo::extractions_of(&conn, elsewhere).unwrap()[0].id;
+    let elsewhere_extraction =
+        source_repo::extractions_of(&mut Raw(&conn), elsewhere).unwrap()[0].id;
     let result = |version, archive_hash, extraction| CheckResult::SourceChanged {
         version,
         archive_hash,
@@ -395,7 +397,7 @@ fn a_changed_source_names_another_stored_version_of_the_same_source() {
     assert_eq!(rows(&conn, "quote_check"), 0);
 
     checked(&conn, &quote, 6, result(changed, hash, changed_extraction)).unwrap();
-    let stored = &wiki_repo::quote_checks(&conn, quote.id).unwrap()[0];
+    let stored = &wiki_repo::quote_checks(&mut Raw(&conn), quote.id).unwrap()[0];
     assert_eq!(
         (stored.observed_version, stored.observed_extraction),
         (Some(changed), Some(changed_extraction))
@@ -454,7 +456,7 @@ fn removing_a_version_takes_the_checks_of_its_quotes_and_leaves_what_others_obse
     let quote = stored(&conn);
     let changed_bytes = b"Ein anderer Text.";
     let changed = add_version(&conn, source_id(10), changed_bytes);
-    let changed_extraction = source_repo::extractions_of(&conn, changed).unwrap()[0].id;
+    let changed_extraction = source_repo::extractions_of(&mut Raw(&conn), changed).unwrap()[0].id;
     let observed = CheckResult::SourceChanged {
         version: changed,
         archive_hash: BlobId::of(changed_bytes),
@@ -465,10 +467,10 @@ fn removing_a_version_takes_the_checks_of_its_quotes_and_leaves_what_others_obse
     // The observed version goes: the check stays and what it names reads "removed".
     remove(&mut conn, RemovalTarget::SourceVersion(changed));
     assert_eq!(rows(&conn, "quote_check"), 1);
-    assert!(dangling_references(&conn).unwrap().is_empty());
+    assert!(dangling_references(&mut Raw(&conn)).unwrap().is_empty());
     assert!(matches!(
         resolve(
-            &conn,
+            &mut Raw(&conn),
             RemovedKind::SourceExtraction,
             &changed_extraction.to_string()
         )
@@ -479,7 +481,7 @@ fn removing_a_version_takes_the_checks_of_its_quotes_and_leaves_what_others_obse
     // The quote's own version goes: its checks go with the quote.
     remove(&mut conn, RemovalTarget::SourceVersion(version));
     assert_eq!((rows(&conn, "quote"), rows(&conn, "quote_check")), (0, 0));
-    assert!(dangling_references(&conn).unwrap().is_empty());
+    assert!(dangling_references(&mut Raw(&conn)).unwrap().is_empty());
     assert!(matches!(
         checked(&conn, &quote, 2, CheckResult::Unreachable),
         Err(StoreError::Removed { what: "quote", .. })

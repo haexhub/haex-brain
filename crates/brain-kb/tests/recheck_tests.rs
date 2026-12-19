@@ -44,7 +44,7 @@ fn origin_on(conn: &Connection, env: &Env<'_>, claim: ClaimId) -> QuoteOrigin {
 }
 
 fn stored(conn: &Connection, quote: QuoteId) -> StoredQuote {
-    match wiki_repo::quote(conn, quote).unwrap() {
+    match wiki_repo::quote(&mut brain_store::db::Raw(conn), quote).unwrap() {
         QuoteRef::Present(quote) => *quote,
         QuoteRef::Removed(marker) => panic!("removed: {marker:?}"),
     }
@@ -109,7 +109,7 @@ fn an_unchanged_source_is_verified_again_as_the_same_version() {
         &origin.recheck,
         RecheckState::Verified(last) if last.by == VerifiedBy::Refetch && last.at == world.clock_now()
     ));
-    assert!(!wiki_repo::claim(&conn, claim).unwrap().recheck);
+    assert!(!marked_for_recheck(&conn, claim));
 }
 
 #[test]
@@ -121,7 +121,7 @@ fn a_changed_source_gives_a_new_version_marks_the_claim_and_keeps_excerpt_and_fi
     let decision = decision(&mut conn, &world.env(), quote);
     assert!(matches!(decision, RecheckDecision::SourceChanged { .. }));
     assert_eq!(count(&conn, "SELECT count(*) FROM source_version"), 2);
-    assert!(wiki_repo::claim(&conn, claim).unwrap().recheck);
+    assert!(marked_for_recheck(&conn, claim));
     let after = origin(&conn, &world, claim);
     assert_eq!(after.quote, before.quote, "quote and excerpt untouched");
     assert_eq!(
@@ -146,8 +146,8 @@ fn rechecking_one_quote_marks_claims_citing_other_quotes_from_the_same_old_versi
     let decision = decision(&mut conn, &world.env(), first_quote);
 
     assert!(matches!(decision, RecheckDecision::SourceChanged { .. }));
-    assert!(wiki_repo::claim(&conn, first_claim).unwrap().recheck);
-    assert!(wiki_repo::claim(&conn, second_claim).unwrap().recheck);
+    assert!(marked_for_recheck(&conn, first_claim));
+    assert!(marked_for_recheck(&conn, second_claim));
 }
 
 #[test]
@@ -191,7 +191,7 @@ fn an_empty_pdf_refetch_records_a_changed_version_and_marks_its_claim() {
     let decision = decision(&mut conn, &world.env(), quote);
 
     assert!(matches!(decision, RecheckDecision::SourceChanged { .. }));
-    assert!(wiki_repo::claim(&conn, claim).unwrap().recheck);
+    assert!(marked_for_recheck(&conn, claim));
     assert_eq!(count(&conn, "SELECT count(*) FROM source_version"), 2);
 }
 
@@ -234,7 +234,7 @@ fn an_empty_pdf_refetch_of_unchanged_bytes_records_the_quote_as_missing() {
     let decision = decision(&mut conn, &world.env(), quote);
 
     assert!(matches!(decision, RecheckDecision::QuoteMissing { .. }));
-    assert!(wiki_repo::claim(&conn, claim).unwrap().recheck);
+    assert!(marked_for_recheck(&conn, claim));
     assert_eq!(count(&conn, "SELECT count(*) FROM source_version"), 1);
 }
 
@@ -407,7 +407,7 @@ fn a_new_version_gets_a_full_copy_only_while_the_source_keeps_one() {
         .query_row("SELECT original_blob FROM full_copy", [], |row| row.get(0))
         .unwrap();
     assert!(source_repo::blob_location(
-        &conn,
+        &mut brain_store::db::Raw(&conn),
         DEVICE,
         &brain_core::ids::BlobId::of(CHANGED.replace("Anhang.", "Register.").as_bytes())
     )
@@ -467,7 +467,7 @@ fn a_new_claim_from_a_changed_known_source_marks_the_claims_on_the_old_version()
     let mut input = pendulum(seed_page(&conn));
     input.content = brain_core::intake::Content::Structured(length());
     propose(&mut conn, &world.env(), &Actor::User, input).unwrap();
-    assert!(wiki_repo::claim(&conn, claim).unwrap().recheck);
+    assert!(marked_for_recheck(&conn, claim));
     assert!(matches!(
         origin(&conn, &world, claim).recheck,
         RecheckState::ToBeRechecked { .. }

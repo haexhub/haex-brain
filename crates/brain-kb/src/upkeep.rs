@@ -11,6 +11,7 @@ use brain_core::ids::ClaimId;
 use brain_core::maintenance::{decide, ClaimState, Decision, PageState, Subject, VisibleState};
 use brain_core::ports::Timestamp;
 use brain_core::recheck::recheck_state;
+use brain_store::db::Raw;
 use brain_store::source_repo;
 use brain_store::wiki_repo::{self, PageKind, QuoteRef};
 use rusqlite::Connection;
@@ -32,30 +33,32 @@ struct ClaimFacts {
 pub fn run(conn: &mut Connection, env: &Env<'_>) -> KbResult<Vec<Decision>> {
     let mut facts = Vec::new();
     let mut pages = Vec::new();
-    for expert in wiki_repo::experts(conn)? {
-        let keys: BTreeMap<ClaimId, String> = wiki_repo::existing_claims(conn, expert.wiki_id)?
-            .into_iter()
-            .map(|existing| {
-                // Equal content counts as a duplicate only within one wiki and under the same
-                // frames, as the duplicate check of intake compares it.
-                let frames: Vec<String> = existing.frames.iter().map(ToString::to_string).collect();
-                let key = format!(
-                    "{}|{}|{}|{}",
-                    expert.wiki_id,
-                    existing.key,
-                    existing.frame_independent,
-                    frames.join(",")
-                );
-                (existing.id, key)
-            })
-            .collect();
-        for page in wiki_repo::pages_of_wiki(conn, expert.wiki_id)? {
+    for expert in wiki_repo::experts(&mut Raw(conn))? {
+        let keys: BTreeMap<ClaimId, String> =
+            wiki_repo::existing_claims(&mut Raw(conn), expert.wiki_id)?
+                .into_iter()
+                .map(|existing| {
+                    // Equal content counts as a duplicate only within one wiki and under the same
+                    // frames, as the duplicate check of intake compares it.
+                    let frames: Vec<String> =
+                        existing.frames.iter().map(ToString::to_string).collect();
+                    let key = format!(
+                        "{}|{}|{}|{}",
+                        expert.wiki_id,
+                        existing.key,
+                        existing.frame_independent,
+                        frames.join(",")
+                    );
+                    (existing.id, key)
+                })
+                .collect();
+        for page in wiki_repo::pages_of_wiki(&mut Raw(conn), expert.wiki_id)? {
             pages.push(PageState {
                 id: page.id,
-                inbound_links: wiki_repo::inbound_links(conn, page.id)?,
+                inbound_links: wiki_repo::inbound_links(&mut Raw(conn), page.id)?,
                 entry_point: page.kind == PageKind::Overview,
             });
-            for claim in wiki_repo::claims_of_page(conn, page.id)? {
+            for claim in wiki_repo::claims_of_page(&mut Raw(conn), page.id)? {
                 facts.push(claim_facts(conn, claim, &keys)?);
             }
         }
@@ -93,12 +96,12 @@ fn claim_facts(
 ) -> KbResult<ClaimFacts> {
     let mut supports = 0;
     let mut confirmed_at = claim.recorded_at;
-    for quote in wiki_repo::quotes_of_claim(conn, claim.id)? {
+    for quote in wiki_repo::quotes_of_claim(&mut Raw(conn), claim.id)? {
         let QuoteRef::Present(quote) = quote else {
             continue;
         };
         supports += 1;
-        let version = source_repo::source_version(conn, quote.source_version)?;
+        let version = source_repo::source_version(&mut Raw(conn), quote.source_version)?;
         let state = recheck_state(
             &quote_record(&quote, &version),
             &recorded_checks(conn, &quote)?,

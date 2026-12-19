@@ -7,6 +7,7 @@ use brain_core::claim::{Atom, ClaimKind, ClaimStatus, EvidenceStatus};
 use brain_core::intake::Content;
 use brain_core::quote::ExcerptCut;
 use brain_core::recheck::{CheckOutcome, CheckResult, RecordedCheck};
+use brain_store::db::Raw;
 use brain_store::source_repo;
 use brain_store::wiki_repo::{
     self, Author, NewExpert, NewPage, NewQuoteCheck, NewRendering, NewRevision, PageKind,
@@ -30,9 +31,12 @@ fn an_expert_gets_exactly_one_wiki_and_adding_another_changes_nothing_else() {
     wiki_repo::create_expert_with_wiki(&mut conn, &new(10, "Mathematik")).unwrap();
     assert_eq!(rows(&conn, "expert"), 2);
     assert_eq!(rows(&conn, "wiki"), 2);
-    assert_eq!(wiki_repo::wiki_of_expert(&conn, uuid(1)).unwrap(), uuid(2));
     assert_eq!(
-        wiki_repo::wiki_of_expert(&conn, uuid(10)).unwrap(),
+        wiki_repo::wiki_of_expert(&mut Raw(&conn), uuid(1)).unwrap(),
+        uuid(2)
+    );
+    assert_eq!(
+        wiki_repo::wiki_of_expert(&mut Raw(&conn), uuid(10)).unwrap(),
         uuid(11)
     );
 
@@ -64,17 +68,17 @@ fn an_expert_without_a_wiki_is_not_left_behind_when_the_wiki_fails() {
 #[test]
 fn pages_are_found_by_title_and_link_to_each_other() {
     let (conn, _) = seeded();
-    let pendulum = wiki_repo::find_page(&conn, uuid(2), "Pendel").unwrap();
+    let pendulum = wiki_repo::find_page(&mut Raw(&conn), uuid(2), "Pendel").unwrap();
     assert_eq!(pendulum, Some(page_id(PAGE)));
     assert_eq!(
-        wiki_repo::find_page(&conn, uuid(2), "Unbekannt").unwrap(),
+        wiki_repo::find_page(&mut Raw(&conn), uuid(2), "Unbekannt").unwrap(),
         None
     );
 
     wiki_repo::add_page_link(&conn, page_id(PAGE), page_id(FRAME)).unwrap();
     wiki_repo::add_page_link(&conn, page_id(PAGE), page_id(FRAME)).unwrap();
     assert_eq!(
-        wiki_repo::links_from(&conn, page_id(PAGE)).unwrap(),
+        wiki_repo::links_from(&mut Raw(&conn), page_id(PAGE)).unwrap(),
         vec![page_id(FRAME)]
     );
     let key: String = conn
@@ -127,7 +131,7 @@ fn with_claim() -> (rusqlite::Connection, brain_core::ids::SourceVersionId) {
 #[test]
 fn a_change_is_a_new_revision_pointing_at_its_parent() {
     let (conn, _) = with_claim();
-    let first = wiki_repo::current_revision(&conn, claim_id(100))
+    let first = wiki_repo::current_revision(&mut Raw(&conn), claim_id(100))
         .unwrap()
         .unwrap();
     let changed = Content::Structured(pendulum(0.6));
@@ -138,11 +142,11 @@ fn a_change_is_a_new_revision_pointing_at_its_parent() {
     )
     .unwrap();
 
-    let all = wiki_repo::revisions(&conn, claim_id(100)).unwrap();
+    let all = wiki_repo::revisions(&mut Raw(&conn), claim_id(100)).unwrap();
     assert_eq!(all.len(), 2);
     assert_eq!(all[0], first, "the first revision is untouched");
     assert_eq!(all[1].parent, Some(first.id));
-    let current = wiki_repo::current_revision(&conn, claim_id(100))
+    let current = wiki_repo::current_revision(&mut Raw(&conn), claim_id(100))
         .unwrap()
         .unwrap();
     assert_eq!(current.content, changed);
@@ -250,7 +254,7 @@ fn renderings_are_machine_made_wordings_of_a_revision() {
         },
     )
     .unwrap();
-    let found = wiki_repo::renderings(&conn, uuid(1_001)).unwrap();
+    let found = wiki_repo::renderings(&mut Raw(&conn), uuid(1_001)).unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].text, "Die Masse beträgt 0,5 kg.");
     assert!(found[0].machine_made);
@@ -267,13 +271,18 @@ fn only_status_columns_change_and_the_history_stays() {
     wiki_repo::set_recheck(&conn, claim_id(100), true).unwrap();
     wiki_repo::set_claim_status(&conn, claim_id(100), ClaimStatus::Retired).unwrap();
 
-    let claim = wiki_repo::claim(&conn, claim_id(100)).unwrap();
+    let claim = wiki_repo::claim(&mut Raw(&conn), claim_id(100)).unwrap();
     assert_eq!(claim.status, ClaimStatus::Retired);
     assert_eq!(claim.evidence_status, Some(EvidenceStatus::Contested));
     assert!(claim.recheck);
-    assert_eq!(wiki_repo::revisions(&conn, claim_id(100)).unwrap().len(), 1);
     assert_eq!(
-        wiki_repo::quotes_of_claim(&conn, claim_id(100))
+        wiki_repo::revisions(&mut Raw(&conn), claim_id(100))
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        wiki_repo::quotes_of_claim(&mut Raw(&conn), claim_id(100))
             .unwrap()
             .len(),
         1
@@ -285,7 +294,7 @@ fn a_position_has_no_evidence_status() {
     let (mut conn, version) = seeded();
     let proposal = integrated(version, free_text_position(version, 100), &[]);
     record(&mut conn, 1, &proposal).unwrap();
-    let claim = wiki_repo::claim(&conn, claim_id(100)).unwrap();
+    let claim = wiki_repo::claim(&mut Raw(&conn), claim_id(100)).unwrap();
     assert_eq!(
         (claim.kind, claim.evidence_status),
         (ClaimKind::Position, None)
@@ -300,7 +309,7 @@ fn a_position_has_no_evidence_status() {
 #[test]
 fn an_unknown_claim_is_not_found() {
     let (conn, _) = seeded();
-    let result = wiki_repo::claim(&conn, claim_id(999));
+    let result = wiki_repo::claim(&mut Raw(&conn), claim_id(999));
     assert!(
         matches!(result, Err(StoreError::NotFound { what: "claim", .. })),
         "{result:?}"
@@ -325,7 +334,7 @@ fn structured_content_with_scope_and_qualifiers_reads_back_unchanged() {
         &revision(2_000, 100, Some(1_001), &content, 2_000_000),
     )
     .unwrap();
-    let read = wiki_repo::current_revision(&conn, claim_id(100))
+    let read = wiki_repo::current_revision(&mut Raw(&conn), claim_id(100))
         .unwrap()
         .unwrap();
     assert_eq!(read.content, content);
@@ -334,7 +343,7 @@ fn structured_content_with_scope_and_qualifiers_reads_back_unchanged() {
 // ---- quote evidence and checks (T063g) ----
 
 fn stored_quote(conn: &rusqlite::Connection) -> wiki_repo::StoredQuote {
-    match wiki_repo::quotes_of_claim(conn, claim_id(100))
+    match wiki_repo::quotes_of_claim(&mut Raw(conn), claim_id(100))
         .unwrap()
         .remove(0)
     {
@@ -347,7 +356,7 @@ fn stored_quote(conn: &rusqlite::Connection) -> wiki_repo::StoredQuote {
 fn a_quote_reads_back_with_its_extraction_and_its_excerpt() {
     let (conn, version) = with_claim();
     let quote = stored_quote(&conn);
-    let extraction = source_repo::extractions_of(&conn, version)
+    let extraction = source_repo::extractions_of(&mut Raw(&conn), version)
         .unwrap()
         .remove(0);
     assert_eq!(
@@ -401,7 +410,7 @@ fn quote_checks_are_appended_and_never_change() {
         };
         wiki_repo::add_quote_check(&conn, &new).unwrap();
     }
-    let checks = wiki_repo::quote_checks(&conn, quote.id).unwrap();
+    let checks = wiki_repo::quote_checks(&mut Raw(&conn), quote.id).unwrap();
     assert_eq!(
         checks.iter().map(|c| c.outcome).collect::<Vec<_>>(),
         [

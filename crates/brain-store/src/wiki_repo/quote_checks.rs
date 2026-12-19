@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::quotes::read_quote;
 use crate::codec::{timestamp, uuid};
+use crate::db::{Query, Raw};
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::history_removal::removal_marker;
 use crate::source_repo::{extraction, source_version};
@@ -42,8 +43,8 @@ pub struct StoredQuoteCheck {
 /// with its archive hash, and an extraction of that version.
 pub fn add_quote_check(conn: &Connection, new: &NewQuoteCheck<'_>) -> StoreResult<()> {
     let quote_id = new.quote.to_string();
-    let Some(quote) = read_quote(conn, &quote_id)? else {
-        return Err(match removal_marker(conn, &quote_id)? {
+    let Some(quote) = read_quote(&mut Raw(conn), &quote_id)? else {
+        return Err(match removal_marker(&mut Raw(conn), &quote_id)? {
             Some(_) => StoreError::Removed {
                 what: "quote",
                 id: quote_id,
@@ -60,8 +61,8 @@ pub fn add_quote_check(conn: &Connection, new: &NewQuoteCheck<'_>) -> StoreResul
             archive_hash,
             extraction,
         } => {
-            let old = source_version(conn, quote.source_version)?;
-            let changed = source_version(conn, *version)?;
+            let old = source_version(&mut Raw(conn), quote.source_version)?;
+            let changed = source_version(&mut Raw(conn), *version)?;
             if changed.source_id != old.source_id || changed.id == old.id {
                 return Err(invalid(
                     "observed version",
@@ -79,7 +80,7 @@ pub fn add_quote_check(conn: &Connection, new: &NewQuoteCheck<'_>) -> StoreResul
         CheckResult::Unreachable => None,
     };
     if let Some((version, observed_extraction)) = observed {
-        if extraction(conn, observed_extraction)?.source_version != version {
+        if extraction(&mut Raw(conn), observed_extraction)?.source_version != version {
             return Err(invalid(
                 "observed extraction",
                 "the extraction belongs to another version than the one observed",
@@ -106,41 +107,46 @@ pub fn add_quote_check(conn: &Connection, new: &NewQuoteCheck<'_>) -> StoreResul
 }
 
 /// Every check of a quote, oldest first.
-pub fn quote_checks(conn: &Connection, quote: QuoteId) -> StoreResult<Vec<StoredQuoteCheck>> {
-    let mut stmt = conn.prepare(
+pub fn quote_checks(db: &mut impl Query, quote: QuoteId) -> StoreResult<Vec<StoredQuoteCheck>> {
+    let rows = db.query_map(
         "SELECT id, checked_at, checked_on_device, outcome, observed_source_version_id,
                 observed_source_extraction_id, verifier_version
          FROM quote_check WHERE quote_id = ?1 ORDER BY checked_at, id",
+        &[&quote.to_string()],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, String>(6)?,
+            ))
+        },
     )?;
-    let rows = stmt.query_map([quote.to_string()], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?,
-            row.get::<_, Option<String>>(4)?,
-            row.get::<_, Option<String>>(5)?,
-            row.get::<_, String>(6)?,
-        ))
-    })?;
-    rows.map(|row| {
-        let (id, checked_at, device, outcome, version, extraction, verifier) = row?;
-        Ok(StoredQuoteCheck {
-            id: uuid("quote check id", &id)?,
-            quote,
-            checked_at: timestamp("checked_at", &checked_at)?,
-            checked_on_device: device,
-            outcome: parse_outcome(&outcome)?,
-            observed_version: version
-                .map(|id| uuid("source version id", &id).map(SourceVersionId::from_uuid))
-                .transpose()?,
-            observed_extraction: extraction
-                .map(|id| uuid("source extraction id", &id).map(SourceExtractionId::from_uuid))
-                .transpose()?,
-            verifier_version: verifier,
-        })
-    })
-    .collect()
+    rows.into_iter()
+        .map(
+            |(id, checked_at, device, outcome, version, extraction, verifier)| {
+                Ok(StoredQuoteCheck {
+                    id: uuid("quote check id", &id)?,
+                    quote,
+                    checked_at: timestamp("checked_at", &checked_at)?,
+                    checked_on_device: device,
+                    outcome: parse_outcome(&outcome)?,
+                    observed_version: version
+                        .map(|id| uuid("source version id", &id).map(SourceVersionId::from_uuid))
+                        .transpose()?,
+                    observed_extraction: extraction
+                        .map(|id| {
+                            uuid("source extraction id", &id).map(SourceExtractionId::from_uuid)
+                        })
+                        .transpose()?,
+                    verifier_version: verifier,
+                })
+            },
+        )
+        .collect()
 }
 
 fn parse_outcome(text: &str) -> StoreResult<CheckOutcome> {

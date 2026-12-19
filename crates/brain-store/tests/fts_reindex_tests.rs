@@ -5,6 +5,7 @@ mod common;
 
 use brain_core::ids::ClaimId;
 use brain_core::intake::Content;
+use brain_store::db::Raw;
 use brain_store::fts;
 use brain_store::wiki_repo::{self, Author, NewRevision};
 use common::fixtures::*;
@@ -17,7 +18,9 @@ fn stale_index(later: &str) -> (Connection, ClaimId) {
     let (mut conn, version) = seeded();
     let claim = add_free_text_claim(&mut conn, version, 100, "alpha beta");
     fts::rebuild(&mut conn, DEVICE).unwrap();
-    let first = wiki_repo::current_revision(&conn, claim).unwrap().unwrap();
+    let first = wiki_repo::current_revision(&mut Raw(&conn), claim)
+        .unwrap()
+        .unwrap();
     let content = Content::FreeText(later.to_owned());
     wiki_repo::append_revision(
         &conn,
@@ -39,7 +42,9 @@ fn stale_index(later: &str) -> (Connection, ClaimId) {
 }
 
 fn found(conn: &Connection, query: &str) -> usize {
-    fts::search(conn, DEVICE, query, 20).unwrap().len()
+    fts::search(&mut Raw(conn), DEVICE, query, 20)
+        .unwrap()
+        .len()
 }
 
 #[test]

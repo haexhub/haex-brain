@@ -7,6 +7,7 @@ mod common;
 use brain_core::credibility::{Level, RatedBy, Rating};
 use brain_core::ids::{BlobId, SourceId, SourceVersionId};
 use brain_core::package::license::{KnownLicense, LicenseStatus};
+use brain_store::db::Raw;
 use brain_store::source_repo::{
     self, NewFullCopy, NewSource, NewSourceVersion, SourceKind, SourceType, StoredBlob,
 };
@@ -72,7 +73,7 @@ fn a_known_license_round_trips_with_every_term() {
         },
     )
     .unwrap();
-    let stored = source_repo::source(&conn, source_id(1)).unwrap();
+    let stored = source_repo::source(&mut Raw(&conn), source_id(1)).unwrap();
     assert_eq!(stored.license, license);
     assert_eq!(
         stored.locator, "https://example.org/doc",
@@ -86,11 +87,11 @@ fn a_known_license_round_trips_with_every_term() {
     assert_eq!(stored.license_text_ref.as_deref(), Some("LICENSE"));
     assert!(stored.keep_full_copy);
     assert_eq!(
-        source_repo::find_source_by_locator(&conn, "https://example.org/doc/").unwrap(),
+        source_repo::find_source_by_locator(&mut Raw(&conn), "https://example.org/doc/").unwrap(),
         Some(source_id(1))
     );
     assert_eq!(
-        source_repo::find_source_by_locator(&conn, "https://other.org").unwrap(),
+        source_repo::find_source_by_locator(&mut Raw(&conn), "https://other.org").unwrap(),
         None
     );
 }
@@ -99,7 +100,7 @@ fn a_known_license_round_trips_with_every_term() {
 fn an_unknown_license_stays_unknown() {
     let conn = db();
     let id = add_source(&conn, 1, "file:notes.txt");
-    let stored = source_repo::source(&conn, id).unwrap();
+    let stored = source_repo::source(&mut Raw(&conn), id).unwrap();
     assert_eq!(stored.license, LicenseStatus::Unknown);
     assert_eq!(stored.license.statement(), "unknown");
 }
@@ -116,7 +117,7 @@ fn the_license_can_be_established_later_but_not_the_identity() {
         requires_share_alike: false,
     });
     source_repo::set_license(&conn, id, &known, Some("LICENSE.txt")).unwrap();
-    let stored = source_repo::source(&conn, id).unwrap();
+    let stored = source_repo::source(&mut Raw(&conn), id).unwrap();
     assert_eq!(stored.license, known);
     assert_eq!(stored.license_text_ref.as_deref(), Some("LICENSE.txt"));
 }
@@ -124,7 +125,7 @@ fn the_license_can_be_established_later_but_not_the_identity() {
 #[test]
 fn an_unknown_source_is_not_found() {
     let conn = db();
-    let result = source_repo::source(&conn, source_id(404));
+    let result = source_repo::source(&mut Raw(&conn), source_id(404));
     assert!(
         matches!(result, Err(StoreError::NotFound { what: "source", .. })),
         "{result:?}"
@@ -146,7 +147,7 @@ fn a_version_id_is_derived_from_the_source_and_the_archive_hash_and_its_fingerpr
         SourceVersionId::derive(&source, &BlobId::of(b"alpha"))
     );
 
-    let stored = source_repo::source_version(&conn, added.id).unwrap();
+    let stored = source_repo::source_version(&mut Raw(&conn), added.id).unwrap();
     assert_eq!(stored.source_id, source);
     assert_eq!(stored.archive_hash, BlobId::of(b"alpha"));
     assert_eq!(stored.byte_size, Some(5));
@@ -169,7 +170,7 @@ fn a_version_without_a_content_type_reads_back_without_one() {
     new.content_type = None;
     let added = source_repo::add_source_version(&conn, &new).unwrap();
     assert_eq!(
-        source_repo::source_version(&conn, added.id)
+        source_repo::source_version(&mut Raw(&conn), added.id)
             .unwrap()
             .content_type,
         None
@@ -228,7 +229,7 @@ fn changed_content_adds_a_version_and_keeps_the_earlier_one() {
     let two = source_repo::add_source_version(&conn, &second).unwrap();
 
     assert_ne!(one.id, two.id);
-    let versions = source_repo::versions_of(&conn, source).unwrap();
+    let versions = source_repo::versions_of(&mut Raw(&conn), source).unwrap();
     assert_eq!(
         versions.iter().map(|v| v.id).collect::<Vec<_>>(),
         vec![one.id, two.id]
@@ -281,7 +282,7 @@ fn a_repository_version_records_its_exact_commit_and_no_size() {
     let added =
         source_repo::add_source_version(&conn, &repository_version(source, locator, COMMIT))
             .unwrap();
-    let stored = source_repo::source_version(&conn, added.id).unwrap();
+    let stored = source_repo::source_version(&mut Raw(&conn), added.id).unwrap();
     assert_eq!(stored.revision.as_deref(), Some(COMMIT));
     assert_eq!((stored.byte_size, stored.content_type), (None, None));
 }
@@ -392,12 +393,21 @@ fn a_full_copy_is_kept_only_when_the_user_asked_for_one() {
         "{refused:?}"
     );
     assert_eq!((rows(&conn, "full_copy"), rows(&conn, "blob")), (0, 0));
-    assert_eq!(source_repo::full_copy(&conn, added.id).unwrap(), None);
+    assert_eq!(
+        source_repo::full_copy(&mut Raw(&conn), added.id).unwrap(),
+        None
+    );
 
     source_repo::set_keep_full_copy(&conn, source, true).unwrap();
-    assert!(source_repo::source(&conn, source).unwrap().keep_full_copy);
+    assert!(
+        source_repo::source(&mut Raw(&conn), source)
+            .unwrap()
+            .keep_full_copy
+    );
     full_copy(&conn, added.id, &original).unwrap();
-    let stored = source_repo::full_copy(&conn, added.id).unwrap().unwrap();
+    let stored = source_repo::full_copy(&mut Raw(&conn), added.id)
+        .unwrap()
+        .unwrap();
     assert_eq!(stored.original, BlobId::of(b"alpha"));
     assert_eq!(
         (stored.requested_at, stored.made_on_device.as_str()),
@@ -422,7 +432,7 @@ fn ratings_keep_their_history_in_order() {
     let user = user_rating(Level::High, "checked by hand", 200);
     source_repo::add_rating(&conn, uuid(2), source, &user).unwrap();
 
-    let history = source_repo::ratings(&conn, source).unwrap();
+    let history = source_repo::ratings(&mut Raw(&conn), source).unwrap();
     assert_eq!(history, vec![rule, user]);
     assert!(source_repo::add_rating(
         &conn,
@@ -441,9 +451,11 @@ fn sources_that_rely_on_another_are_recorded_once() {
     source_repo::add_relies_on(&conn, report, primary).unwrap();
     source_repo::add_relies_on(&conn, report, primary).unwrap();
     assert_eq!(
-        source_repo::relies_on(&conn, report).unwrap(),
+        source_repo::relies_on(&mut Raw(&conn), report).unwrap(),
         vec![primary]
     );
-    assert!(source_repo::relies_on(&conn, primary).unwrap().is_empty());
+    assert!(source_repo::relies_on(&mut Raw(&conn), primary)
+        .unwrap()
+        .is_empty());
     assert!(source_repo::add_relies_on(&conn, primary, primary).is_err());
 }

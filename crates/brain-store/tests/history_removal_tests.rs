@@ -11,6 +11,7 @@ use brain_core::intake::Content;
 use brain_core::ports::BlobPort;
 use brain_core::ports_fakes::{FixedClock, MemoryBlobs};
 use brain_store::archive_report;
+use brain_store::db::Raw;
 use brain_store::history_removal::{
     dangling_references, remove_permanently, resolve, OwnerRemoval, Reference, RemovalTarget,
     RemovedKind,
@@ -73,7 +74,7 @@ fn remove_version(
 #[test]
 fn removing_a_source_version_leaves_removal_rows_and_takes_the_history_rows() {
     let mut w = world();
-    let quote_id = match &wiki_repo::quotes_of_claim(&w.conn, claim_id(100)).unwrap()[0] {
+    let quote_id = match &wiki_repo::quotes_of_claim(&mut Raw(&w.conn), claim_id(100)).unwrap()[0] {
         QuoteRef::Present(quote) => quote.id,
         other => panic!("{other:?}"),
     };
@@ -184,7 +185,7 @@ fn bytes_that_another_full_copy_still_holds_keep_their_file_and_hash_row() {
     assert_eq!(rows(&w.conn, "removed_content_blob"), 0);
     assert_eq!(outcome.files.kept, vec![w.hash.clone()]);
     assert_eq!(
-        source_repo::full_copy(&w.conn, kept)
+        source_repo::full_copy(&mut Raw(&w.conn), kept)
             .unwrap()
             .unwrap()
             .original,
@@ -200,7 +201,7 @@ fn a_claim_that_cited_a_removed_quote_shows_it_as_removed() {
     let mut w = world();
     remove_version(&mut w, "license withdrawn").unwrap();
 
-    let quotes = wiki_repo::quotes_of_claim(&w.conn, claim_id(100)).unwrap();
+    let quotes = wiki_repo::quotes_of_claim(&mut Raw(&w.conn), claim_id(100)).unwrap();
     assert_eq!(quotes.len(), 1);
     let QuoteRef::Removed(marker) = &quotes[0] else {
         panic!("the reference reads removed: {quotes:?}");
@@ -209,9 +210,11 @@ fn a_claim_that_cited_a_removed_quote_shows_it_as_removed() {
     assert_eq!(marker.reason, "license withdrawn");
     assert_eq!(marker.removed_at, at(3_000_000));
     // The claim itself and its history are still there.
-    assert!(wiki_repo::current_revision(&w.conn, claim_id(100))
-        .unwrap()
-        .is_some());
+    assert!(
+        wiki_repo::current_revision(&mut Raw(&w.conn), claim_id(100))
+            .unwrap()
+            .is_some()
+    );
 }
 
 #[test]
@@ -219,16 +222,21 @@ fn a_reference_resolves_to_present_removed_or_missing() {
     let mut w = world();
     let version = w.version.to_string();
     assert_eq!(
-        resolve(&w.conn, RemovedKind::SourceVersion, &version).unwrap(),
+        resolve(&mut Raw(&w.conn), RemovedKind::SourceVersion, &version).unwrap(),
         Reference::Present
     );
     remove_version(&mut w, "x").unwrap();
     assert!(matches!(
-        resolve(&w.conn, RemovedKind::SourceVersion, &version).unwrap(),
+        resolve(&mut Raw(&w.conn), RemovedKind::SourceVersion, &version).unwrap(),
         Reference::Removed(marker) if marker.id == version && marker.kind == "source_version"
     ));
     assert_eq!(
-        resolve(&w.conn, RemovedKind::SourceVersion, "never-existed").unwrap(),
+        resolve(
+            &mut Raw(&w.conn),
+            RemovedKind::SourceVersion,
+            "never-existed"
+        )
+        .unwrap(),
         Reference::Missing
     );
 }
@@ -236,9 +244,9 @@ fn a_reference_resolves_to_present_removed_or_missing() {
 #[test]
 fn no_reference_dangles_after_a_removal() {
     let mut w = world();
-    assert!(dangling_references(&w.conn).unwrap().is_empty());
+    assert!(dangling_references(&mut Raw(&w.conn)).unwrap().is_empty());
     remove_version(&mut w, "x").unwrap();
-    assert!(dangling_references(&w.conn).unwrap().is_empty());
+    assert!(dangling_references(&mut Raw(&w.conn)).unwrap().is_empty());
 }
 
 #[test]
@@ -251,7 +259,7 @@ fn a_reference_that_is_neither_stored_nor_removed_is_reported_as_dangling() {
             [claim_id(100).to_string()],
         )
         .unwrap();
-    let dangling = dangling_references(&w.conn).unwrap();
+    let dangling = dangling_references(&mut Raw(&w.conn)).unwrap();
     assert_eq!(dangling.len(), 1);
     assert_eq!(
         (
@@ -262,7 +270,7 @@ fn a_reference_that_is_neither_stored_nor_removed_is_reported_as_dangling() {
         ("claim_quote", "quote_id", "ghost")
     );
     assert!(matches!(
-        wiki_repo::quotes_of_claim(&w.conn, claim_id(100)),
+        wiki_repo::quotes_of_claim(&mut Raw(&w.conn), claim_id(100)),
         Err(StoreError::Corrupt { .. })
     ));
 }
@@ -293,7 +301,7 @@ fn a_proposal_cannot_cite_a_removed_source_version() {
 // ---- earlier wiki states ----
 
 fn with_two_revisions(w: &mut World) -> (uuid::Uuid, uuid::Uuid) {
-    let first = wiki_repo::current_revision(&w.conn, claim_id(100))
+    let first = wiki_repo::current_revision(&mut Raw(&w.conn), claim_id(100))
         .unwrap()
         .unwrap();
     let content = Content::Structured(pendulum(0.5));
@@ -340,16 +348,16 @@ fn an_earlier_revision_can_be_removed_and_its_child_then_points_at_a_removed_rev
         1,
         "its value went with it"
     );
-    let current = wiki_repo::current_revision(&w.conn, claim_id(100))
+    let current = wiki_repo::current_revision(&mut Raw(&w.conn), claim_id(100))
         .unwrap()
         .unwrap();
     assert_eq!(current.id, second);
     assert_eq!(current.parent, Some(first));
     assert!(matches!(
-        resolve(&w.conn, RemovedKind::ClaimRevision, &first.to_string()).unwrap(),
+        resolve(&mut Raw(&w.conn), RemovedKind::ClaimRevision, &first.to_string()).unwrap(),
         Reference::Removed(marker) if marker.reason == "contained a personal name"
     ));
-    assert!(dangling_references(&w.conn).unwrap().is_empty());
+    assert!(dangling_references(&mut Raw(&w.conn)).unwrap().is_empty());
 }
 
 #[test]

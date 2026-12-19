@@ -7,13 +7,14 @@ use brain_core::ids::{derive_structured_value_id, ClaimId};
 use brain_core::intake::Content;
 use brain_core::lang::UnitTable;
 use brain_core::ports::Timestamp;
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, Connection, Row};
 use uuid::Uuid;
 
 use crate::codec::{
     enum_text, exists, from_json, parse_enum, timestamp, to_json, uuid, validate_structured,
     with_savepoint,
 };
+use crate::db::{Query, Raw};
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::time;
 
@@ -152,27 +153,25 @@ fn insert_structured(
     Ok(())
 }
 
-fn read_structured(conn: &Connection, revision: &str) -> StoreResult<Option<StructuredValue>> {
-    let row = conn
-        .query_row(
-            "SELECT subject, property, value, scope, qualifiers, polarity, qualification,
-                    bound_qualifiers, position FROM structured_value WHERE claim_revision_id = ?1",
-            [revision],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, String>(5)?,
-                    row.get::<_, String>(6)?,
-                    row.get::<_, String>(7)?,
-                    row.get::<_, Option<String>>(8)?,
-                ))
-            },
-        )
-        .optional()?;
+fn read_structured(db: &mut impl Query, revision: &str) -> StoreResult<Option<StructuredValue>> {
+    let row = db.query_row(
+        "SELECT subject, property, value, scope, qualifiers, polarity, qualification,
+                bound_qualifiers, position FROM structured_value WHERE claim_revision_id = ?1",
+        &[&revision],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, String>(6)?,
+                row.get::<_, String>(7)?,
+                row.get::<_, Option<String>>(8)?,
+            ))
+        },
+    )?;
     row.map(|c| {
         Ok(StructuredValue {
             subject: from_json("subject", &c.0)?,
@@ -202,17 +201,21 @@ pub fn append_revision(
             validate_structured(value)?;
         }
         let id = revision.id.to_string();
-        if exists(conn, "SELECT 1 FROM removed_content WHERE id = ?1", &[&id])? {
+        if exists(
+            &mut Raw(conn),
+            "SELECT 1 FROM removed_content WHERE id = ?1",
+            &[&id],
+        )? {
             return Err(StoreError::Removed {
                 what: "claim revision",
                 id,
             });
         }
-        let (class, ty) = super::claim_class(conn, revision.claim_id)?;
+        let (class, ty) = super::claim_class(&mut Raw(conn), revision.claim_id)?;
         if revision.content.class() != class {
             return Err(invalid("content", format!("the claim is {class:?}")));
         }
-        check_parent(conn, revision)?;
+        check_parent(&mut Raw(conn), revision)?;
         let key = match revision.content {
             Content::Structured(value) => duplicate_key(units, ty, value),
             Content::FreeText(text) => free_text_key(ty, text),
@@ -245,11 +248,11 @@ pub fn append_revision(
     })
 }
 
-fn check_parent(conn: &Connection, revision: &NewRevision<'_>) -> StoreResult<()> {
+fn check_parent(db: &mut impl Query, revision: &NewRevision<'_>) -> StoreResult<()> {
     let claim = revision.claim_id.to_string();
     let Some(parent) = revision.parent else {
         return if exists(
-            conn,
+            db,
             "SELECT 1 FROM claim_revision WHERE claim_id = ?1",
             &[&claim],
         )? {
@@ -261,13 +264,11 @@ fn check_parent(conn: &Connection, revision: &NewRevision<'_>) -> StoreResult<()
             Ok(())
         };
     };
-    let owner: Option<String> = conn
-        .query_row(
-            "SELECT claim_id FROM claim_revision WHERE id = ?1",
-            [parent.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
+    let owner: Option<String> = db.query_row(
+        "SELECT claim_id FROM claim_revision WHERE id = ?1",
+        &[&parent.to_string()],
+        |row| row.get(0),
+    )?;
     match owner {
         None => Err(not_found("parent revision", parent)),
         Some(owner) if owner != claim => Err(invalid(
@@ -281,52 +282,75 @@ fn check_parent(conn: &Connection, revision: &NewRevision<'_>) -> StoreResult<()
 const REVISION_COLUMNS: &str = "id, claim_id, parent_revision_id, text, duplicate_key,
      author_kind, author_ref, reason, at";
 
-fn revision_from(
-    conn: &Connection,
-    row: &Row<'_>,
-) -> rusqlite::Result<StoreResult<StoredRevision>> {
-    let id: String = row.get(0)?;
-    let claim: String = row.get(1)?;
-    let parent: Option<String> = row.get(2)?;
-    let text: Option<String> = row.get(3)?;
-    let kind: String = row.get(5)?;
-    let reference: String = row.get(6)?;
-    let at: String = row.get(8)?;
-    let build = || -> StoreResult<StoredRevision> {
-        let content = match text {
-            Some(text) => Content::FreeText(text),
-            None => Content::Structured(read_structured(conn, &id)?.ok_or_else(|| {
-                StoreError::Corrupt {
-                    field: "structured_value",
-                    reason: format!("revision {id} has neither text nor a structured value"),
-                }
-            })?),
-        };
-        Ok(StoredRevision {
-            id: uuid("revision id", &id)?,
-            claim_id: ClaimId::from_uuid(uuid("claim id", &claim)?),
-            parent: parent.map(|p| uuid("parent revision id", &p)).transpose()?,
-            content,
-            duplicate_key: row.get(4)?,
-            author: Author::from_columns(&kind, reference)?,
-            reason: row.get(7)?,
-            at: timestamp("revision time", &at)?,
-        })
+/// The columns of a revision row, read before its structured value, which is another query.
+struct RevisionRow {
+    id: String,
+    claim: String,
+    parent: Option<String>,
+    text: Option<String>,
+    duplicate_key: String,
+    kind: String,
+    reference: String,
+    reason: String,
+    at: String,
+}
+
+fn revision_row(row: &Row<'_>) -> rusqlite::Result<RevisionRow> {
+    Ok(RevisionRow {
+        id: row.get(0)?,
+        claim: row.get(1)?,
+        parent: row.get(2)?,
+        text: row.get(3)?,
+        duplicate_key: row.get(4)?,
+        kind: row.get(5)?,
+        reference: row.get(6)?,
+        reason: row.get(7)?,
+        at: row.get(8)?,
+    })
+}
+
+fn revision_from(db: &mut impl Query, row: RevisionRow) -> StoreResult<StoredRevision> {
+    let content = match row.text {
+        Some(text) => Content::FreeText(text),
+        None => Content::Structured(read_structured(db, &row.id)?.ok_or_else(|| {
+            StoreError::Corrupt {
+                field: "structured_value",
+                reason: format!(
+                    "revision {} has neither text nor a structured value",
+                    row.id
+                ),
+            }
+        })?),
     };
-    Ok(build())
+    Ok(StoredRevision {
+        id: uuid("revision id", &row.id)?,
+        claim_id: ClaimId::from_uuid(uuid("claim id", &row.claim)?),
+        parent: row
+            .parent
+            .map(|p| uuid("parent revision id", &p))
+            .transpose()?,
+        content,
+        duplicate_key: row.duplicate_key,
+        author: Author::from_columns(&row.kind, row.reference)?,
+        reason: row.reason,
+        at: timestamp("revision time", &row.at)?,
+    })
 }
 
 /// Every revision of a claim, oldest first (by time, then id).
-pub fn revisions(conn: &Connection, claim: ClaimId) -> StoreResult<Vec<StoredRevision>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {REVISION_COLUMNS} FROM claim_revision
-         WHERE claim_id = ?1
-           AND NOT EXISTS (SELECT 1 FROM removed_content WHERE id = claim_revision.id
-                           AND kind = 'claim_revision')
-         ORDER BY at, id"
-    ))?;
-    let rows = stmt.query_map([claim.to_string()], |row| revision_from(conn, row))?;
-    rows.map(|row| row?).collect()
+pub fn revisions(db: &mut impl Query, claim: ClaimId) -> StoreResult<Vec<StoredRevision>> {
+    let rows = db.query_map(
+        &format!(
+            "SELECT {REVISION_COLUMNS} FROM claim_revision
+             WHERE claim_id = ?1
+               AND NOT EXISTS (SELECT 1 FROM removed_content WHERE id = claim_revision.id
+                               AND kind = 'claim_revision')
+             ORDER BY at, id"
+        ),
+        &[&claim.to_string()],
+        revision_row,
+    )?;
+    rows.into_iter().map(|row| revision_from(db, row)).collect()
 }
 
 const CURRENT_FILTER: &str = "claim_id = ?1 AND NOT EXISTS (
@@ -334,30 +358,32 @@ const CURRENT_FILTER: &str = "claim_id = ?1 AND NOT EXISTS (
 
 /// The revision no other revision names as its parent. When concurrent edits left several, the
 /// latest by time and then id is the current one.
-pub fn current_revision(conn: &Connection, claim: ClaimId) -> StoreResult<Option<StoredRevision>> {
-    conn.query_row(
+pub fn current_revision(
+    db: &mut impl Query,
+    claim: ClaimId,
+) -> StoreResult<Option<StoredRevision>> {
+    db.query_row(
         &format!(
             "SELECT {REVISION_COLUMNS} FROM claim_revision WHERE {CURRENT_FILTER}
              ORDER BY at DESC, id DESC LIMIT 1"
         ),
-        [claim.to_string()],
-        |row| revision_from(conn, row),
-    )
-    .optional()?
+        &[&claim.to_string()],
+        revision_row,
+    )?
+    .map(|row| revision_from(db, row))
     .transpose()
 }
 
 /// The duplicate key of the current revision of a claim.
-pub(crate) fn current_key(conn: &Connection, claim: ClaimId) -> StoreResult<String> {
-    conn.query_row(
+pub(crate) fn current_key(db: &mut impl Query, claim: ClaimId) -> StoreResult<String> {
+    db.query_row(
         &format!(
             "SELECT duplicate_key FROM claim_revision WHERE {CURRENT_FILTER}
              ORDER BY at DESC, id DESC LIMIT 1"
         ),
-        [claim.to_string()],
+        &[&claim.to_string()],
         |row| row.get(0),
-    )
-    .optional()?
+    )?
     .ok_or_else(|| not_found("revision of claim", claim))
 }
 
@@ -397,30 +423,31 @@ pub fn add_rendering(conn: &Connection, rendering: &NewRendering<'_>) -> StoreRe
     Ok(())
 }
 
-pub fn renderings(conn: &Connection, revision: Uuid) -> StoreResult<Vec<StoredRendering>> {
-    let mut stmt = conn.prepare(
+pub fn renderings(db: &mut impl Query, revision: Uuid) -> StoreResult<Vec<StoredRendering>> {
+    let rows = db.query_map(
         "SELECT id, text, language, machine_made, model_record_id FROM rendering
          WHERE claim_revision_id = ?1 ORDER BY id",
+        &[&revision.to_string()],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, bool>(3)?,
+                row.get::<_, Option<String>>(4)?,
+            ))
+        },
     )?;
-    let rows = stmt.query_map([revision.to_string()], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, bool>(3)?,
-            row.get::<_, Option<String>>(4)?,
-        ))
-    })?;
-    rows.map(|row| {
-        let (id, text, language, machine_made, model_record_id) = row?;
-        Ok(StoredRendering {
-            id: uuid("rendering id", &id)?,
-            revision_id: revision,
-            text,
-            language,
-            machine_made,
-            model_record_id,
+    rows.into_iter()
+        .map(|(id, text, language, machine_made, model_record_id)| {
+            Ok(StoredRendering {
+                id: uuid("rendering id", &id)?,
+                revision_id: revision,
+                text,
+                language,
+                machine_made,
+                model_record_id,
+            })
         })
-    })
-    .collect()
+        .collect()
 }

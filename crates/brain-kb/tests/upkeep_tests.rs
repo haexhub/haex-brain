@@ -11,6 +11,7 @@ use brain_core::intake::Content;
 use brain_core::maintenance::{Decision, Finding, Subject, VisibleState};
 use brain_kb::pages::add_page;
 use brain_kb::upkeep::run;
+use brain_store::db::Raw;
 use brain_store::history_removal::{remove_permanently, OwnerRemoval, RemovalTarget};
 use brain_store::wiki_repo::{self, append_revision, current_revision, Author, NewRevision};
 use brain_store::wiki_repo::{PageKind, QuoteRef};
@@ -34,7 +35,7 @@ fn has_expired(decisions: &[Decision], claim: ClaimId) -> bool {
 
 /// Changes the claim's content by a new revision of the user.
 fn revise(conn: &Connection, world: &World, claim: ClaimId, value: StructuredValue) {
-    let parent = current_revision(conn, claim).unwrap().unwrap().id;
+    let parent = current_revision(&mut Raw(conn), claim).unwrap().unwrap().id;
     append_revision(
         conn,
         vocabulary().units(),
@@ -63,7 +64,7 @@ fn an_expired_claim_is_marked_to_be_rechecked_and_stays() {
     assert!(decisions.iter().any(|decision| {
         decision.subject == Subject::Claim(claim) && decision.state == VisibleState::Recheck
     }));
-    let stored = wiki_repo::claim(&conn, claim).unwrap();
+    let stored = wiki_repo::claim(&mut Raw(&conn), claim).unwrap();
     assert!(stored.recheck);
     assert_eq!(count(&conn, "SELECT COUNT(*) FROM claim"), 1);
 }
@@ -76,7 +77,7 @@ fn a_second_run_does_not_report_a_marked_claim_as_expired_again() {
     world.advance_days(731);
     assert!(has_expired(&run(&mut conn, &world.env()).unwrap(), claim));
     assert!(!has_expired(&run(&mut conn, &world.env()).unwrap(), claim));
-    assert!(wiki_repo::claim(&conn, claim).unwrap().recheck);
+    assert!(wiki_repo::claim(&mut Raw(&conn), claim).unwrap().recheck);
 }
 
 #[test]
@@ -86,7 +87,7 @@ fn a_new_proposal_runs_upkeep_and_marks_an_older_expired_claim() {
     let old = integrate(&mut conn, &world, pendulum(page));
     world.advance_days(731);
     integrate(&mut conn, &world, cart(&world, page));
-    assert!(wiki_repo::claim(&conn, old).unwrap().recheck);
+    assert!(wiki_repo::claim(&mut Raw(&conn), old).unwrap().recheck);
 }
 
 #[test]
@@ -124,7 +125,7 @@ fn a_claim_whose_only_source_version_was_removed_is_without_support_and_stays() 
         Subject::Claim(claim)
     )
     .contains(&Finding::Unsupported));
-    let version = match &wiki_repo::quotes_of_claim(&conn, claim).unwrap()[..] {
+    let version = match &wiki_repo::quotes_of_claim(&mut Raw(&conn), claim).unwrap()[..] {
         [QuoteRef::Present(quote)] => quote.source_version,
         other => panic!("one present quote expected: {other:?}"),
     };
