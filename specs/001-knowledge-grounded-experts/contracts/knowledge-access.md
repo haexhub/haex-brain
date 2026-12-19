@@ -1,6 +1,6 @@
 # Contract: Knowledge-Base Access
 
-The interface of `brain-kb`. It has no dependency on a language model. The assistant's own model, other agents connected through the vault's MCP server, the vault's own agents and the CLI all use it; none has operations the others lack except through the permission level below.
+The interface of `brain-kb`. It has no dependency on a language model. The assistant's own model, other agents connected through the vault's MCP server, and the vault's own agents all use it; none has operations the others lack except through the permission level below.
 
 ## Actors and levels
 

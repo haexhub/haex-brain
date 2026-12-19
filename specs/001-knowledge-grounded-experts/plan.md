@@ -6,7 +6,7 @@
 
 ## Summary
 
-haex-brain becomes a core part of haex-vault, but the knowledge base is deliberately independent of any language model: its crates never depend on a model, and other agents and models can read it and propose to it through the same interface the assistant's own model uses. The logic that decides things (quote verification, claim validation, conflict detection, credibility, intake, routing of results, verification, replay) is written as pure Rust in a workspace of small crates that know nothing about Tauri. haex-vault embeds those crates and supplies the ports they need: its encrypted CRDT-synchronised database for the wiki (including source fingerprints and evidence excerpts), its vault folder for the full copies a user explicitly asks for, its language models, its network access with per-source permission, and its chat as the way to operate everything. A native command-line tool over the same crates serves development, evals and seeding.
+haex-brain becomes a core part of haex-vault, but the knowledge base is deliberately independent of any language model: its crates never depend on a model, and other agents and models can read it and propose to it through the same interface the assistant's own model uses. The logic that decides things (quote verification, claim validation, conflict detection, credibility, intake, routing of results, verification, replay) is written as pure Rust in a workspace of small crates that know nothing about Tauri. haex-vault embeds those crates and supplies the ports they need: its encrypted CRDT-synchronised database for the wiki (including source fingerprints and evidence excerpts), its vault folder for the full copies a user explicitly asks for, its language models, its network access with per-source permission, and its chat as the way to operate everything. The vault is the only host (owner decision 2026-12-19); the crates' own tests run them without a vault.
 
 The language model only proposes (structure of a claim, a rendering, a suspected conflict, a plan, code); deterministic code decides and every model output is recorded with the exact model and adapter identity. That record is also what a later training milestone consumes: verified runs can be exported as examples, and stored evaluation tasks replay against any model version, so a new adapter is promoted only on measured improvement.
 
@@ -24,7 +24,7 @@ Plan depth follows the earlier agreement: Stories 1 to 3 are designed in detail,
 
 **Target Platform**: Desktop first (Linux laptop with 8 GB GPU is the reference), inside haex-vault's Tauri process; the pure crates avoid platform-specific code so mobile targets of the vault stay possible.
 
-**Project Type**: Rust workspace (library crates plus a CLI) embedded in a desktop application as a core module.
+**Project Type**: Rust workspace of library crates embedded in a desktop application as a core module; the vault is the only host.
 
 **Performance Goals**: The quote check and structured validation of a claim run in milliseconds and never call a model; an intake of one claim is dominated by the model call. The spec sets no latency criterion; the working target is a search over a wiki of tens of thousands of claims in under one second on the reference laptop, to be confirmed by a benchmark in the evaluation set. No throughput targets beyond that for this milestone.
 
@@ -44,11 +44,11 @@ Two constitutions exist. The Spec Kit file `.specify/memory/constitution.md` is 
 | 500 LoC as the upper boundary of hand-maintained files (general coding) | Pass | Structure below names one responsibility per file; the Reuse section lists the planned files. Generated artifacts (SQL migrations from schema, fixtures) are excluded from the assessment. |
 | Tests in separate files from production code (general coding) | Pass | Every module has a `*_tests.rs` sibling registered by a `#[cfg(test)] mod` line, or lives under `tests/`. |
 | Side effects at visible boundaries, pure decisions testable without database, network, filesystem or clock (general coding) | Pass | `brain-core` has no I/O dependencies; ports are traits; the clock is a port. A purity check in CI forbids I/O crates in `brain-core`. |
-| Narrow public interfaces, directed dependencies, no circular imports (general coding) | Pass | Dependency direction `core ← store, sources ← kb ← run ← cli`; shared ports are declared in `brain-core`, while `ModelPort` belongs to `brain-run`. `brain-kb` has no dependency on `brain-run` or any model port, enforced by a check; the vault depends on these, never the reverse. |
+| Narrow public interfaces, directed dependencies, no circular imports (general coding) | Pass | Dependency direction `core ← store, sources ← kb ← run`; shared ports are declared in `brain-core`, while `ModelPort` belongs to `brain-run`. `brain-kb` has no dependency on `brain-run` or any model port, enforced by a check; the vault depends on these, never the reverse. |
 | Do not abstract merely because things look similar (general coding) | Pass | Validators per claim type stay separate; shared parts are drawn out only where the rule is the same (for example the quote normaliser). |
 | graphify-first authoring and reuse check (graphify, speckit-reuse-plan) | Pass | The reuse step ran before the plan; its result stands unchanged under `## Reuse`, with an addendum for what haex-vault already offers. The graph of this repository is empty until code exists and is refreshed per the principle. |
 | Phasing discipline: later phases specified in advance but not implemented before their prerequisites are in use (spaex-constitution) | Pass | Stories 7 and 8 constrain the data model only; training is prepared by records and export, not implemented. |
-| No secrets or absolute local paths in git (repo-safety) | Pass | Model credentials stay in the vault's own secret store; wiki, excerpts and full copies are outside the repository; paths come from the vault's path service or CLI arguments. |
+| No secrets or absolute local paths in git (repo-safety) | Pass | Model credentials stay in the vault's own secret store; wiki, excerpts and full copies are outside the repository; paths come from the vault's path service. |
 | No agent self-reference in artifacts, conventional commits (general coding, git-workflow) | Pass | Applied to every commit of this series. |
 | Constitution covers the chosen language | Gap, noted | The constitution has atoms for JavaScript, TypeScript and Python, none for Rust. The general rules above apply; adding a Rust atom is a candidate for the atoms repository, not a blocker. |
 
@@ -98,7 +98,7 @@ The reuse step above searched this repository only. haex-vault was read afterwar
 | Vault folder, encrypted subfolders | `instances::vault_paths::VaultPaths`, `files`, `file_sync` | **Extended**: one new subfolder `brain/` for full copies the user asks for, built only through `VaultPaths`. |
 | Shared notes of agents | `agent_memory` (Markdown pages, `[[links]]`) | **Candidate, not the same thing** (owner approved keeping them separate): notes of agents versus claims with verified quotes. Only the `[[Title]]` link convention is adopted; no code is shared. |
 | Network access | extension web bridge, `providers` | A core module may fetch directly (owner decision: only extensions need separate permissions). The per-source permission of FR-028 is our own rule and is enforced in `brain-sources`. |
-| PDF text | `files/extract/pdf.rs` (`pdf-extract` 0.12 on `lopdf` 0.42, spec 044) | **Ported** (T063n): its per-page extraction with the spell-out of `'` and `"` lives in `brain_sources::pdf_port::extract_pdf_text`, which returns the full text, page starts and one extractor version for `SourceExtraction.extractor_version` (FR-037, FR-052). The CLI's `NativePdfText` and the vault's `PdfTextPort` (T064) both call it, so both hosts give identical text, offsets and extraction ids (R7). |
+| PDF text | `files/extract/pdf.rs` (`pdf-extract` 0.12 on `lopdf` 0.42, spec 044) | **Ported** (T063n): its per-page extraction with the spell-out of `'` and `"` lives in `brain_sources::pdf_port::extract_pdf_text`, which returns the full text, page starts and one extractor version for `SourceExtraction.extractor_version` (FR-037, FR-052). The vault's `PdfTextPort` (T064) calls it, so the vault and the crates' tests give identical text, offsets and extraction ids (R7). |
 | Use by other agents and models | `mcp_server` (external agents, per-profile grants, ADR-0005), rights groups such as `memory` (ADR-0029) | **Extended**: a new rights group `knowledge` (read, propose; off by default) in `agent_profiles` and the tools of `contracts/knowledge-access.md` offered over the MCP server and to the vault's own agents. `agent_memory` stays closed to external agents; the brain's group is a separate decision. |
 | Device-local data, files across devices | ADR-0018 (`*_no_sync` tables with `vault_device_uuid`), `file_sync` rules, ADR-0015 file access between devices | **Reused**: the location of full-copy files and the full-text index live in `_no_sync` tables; keeping full copies on several devices is the user's own sync rule. |
 
@@ -129,10 +129,9 @@ specs/001-knowledge-grounded-experts/
 ├── data-model.md        # Phase 1: entities, identifiers, state transitions
 ├── quickstart.md        # Phase 1: how to validate each story end to end
 ├── contracts/
-│   ├── host-ports.md    # What the crates need from a host (vault or CLI)
+│   ├── host-ports.md    # What the crates need from their host, the vault
 │   ├── knowledge-access.md  # Model-free read/propose interface for any agent
-│   ├── chat-tools.md    # Tools exposed to the vault chat
-│   └── cli.md           # Commands of the native tool
+│   └── chat-tools.md    # Tools exposed to the vault chat
 └── tasks.md             # Phase 2 (/speckit-tasks, not created here)
 ```
 
@@ -166,12 +165,11 @@ crates/
 │       ├── frame.rs               # frames, definitions, dependencies, convention comparison
 │       ├── search_rank.rs         # deterministic order; both sides of a disagreement
 │       └── package/{manifest,license}.rs  # portable ids, license status (P7/P8 constraints)
-├── brain-store/                   # SQLite repositories over a given connection
+├── brain-store/                   # SQLite repositories over the haex-crdt transaction or read view the host passes in
 │   ├── schema/                    # shipped to the vault; numbers follow build order and are final once merged
 │   │   ├── 0000_base.sql  0001_wiki.sql  0002_sources.sql
-│   │   ├── 0003_disagreements.sql  0004_frames.sql  0005_runs.sql
-│   │   └── cli_known_devices.sql  # minimal known_devices stub, applied by the CLI host only
-│   └── src/{lib,migrate,wiki_repo,disagreement_repo,source_repo,run_repo,fts,history_removal,archive_report}.rs   # wiki_repo: quotes with excerpts and checks; source_repo: fingerprints, full copies
+│   │   └── 0003_disagreements.sql  0004_frames.sql  0005_runs.sql
+│   └── src/{lib,db,migrate,wiki_repo,disagreement_repo,source_repo,run_repo,fts,history_removal,archive_report}.rs   # wiki_repo: quotes with excerpts and checks; source_repo: fingerprints, full copies
 ├── brain-sources/                 # I/O edge for sources
 │   └── src/{lib,fetch,archive,web,git,git_stall,pdf_port,permit,license}.rs   # archive: fetch, transient text, fingerprint, full copy on request; git: file at exact commit; git_stall: remote timeout
 ├── brain-kb/                      # model-free facade: the knowledge base's own interface
@@ -190,8 +188,6 @@ crates/
 │       ├── eval/{store,replay,compare,promotion}.rs   # evaluation tasks, replay across model versions, promotion
 │       ├── export_training.rs     # verified runs as training examples (FR-084)
 │       └── research.rs            # permitted-source research (Story 6); no seeding code in this milestone (design in research R14)
-└── brain-cli/
-    └── src/{main,config,model,wiki,intake,run,eval,sources,history,export}.rs
 data/
 ├── vocab/{de,en}/*.toml           # controlled vocabularies, number/negation/hedge/sentence rules per language
 └── freshness/policy.toml          # how long each claim type stays fresh; overridable in settings
@@ -206,7 +202,7 @@ Test files sit next to their module as `*_tests.rs` or under each crate's `tests
 
 The vault side (separate pull requests in haex-vault, tracked by `docs/integration.md`) adds a thin module `src-tauri/src/brain/` with: the migration that includes the SQL of `brain-store`, the port implementations over `llm`, `model_jobs`, the vault folder and the network, and the registration of the chat tools. It contains no domain logic.
 
-**Structure Decision**: A six-crate Rust workspace with one pure crate at the centre and a model-free knowledge-base facade. Rationale: the owner's decision that brain is vault core makes the vault the main host, but rules that decide truth must be testable without a vault, deterministic, and reusable by the CLI for evals and seeding. The crate boundaries follow the spec's boundary between deciding (core), remembering (store), reaching out (sources) and acting (run).
+**Structure Decision**: A five-crate Rust workspace with one pure crate at the centre and a model-free knowledge-base facade. Rationale: brain is the library core of haex-vault and the vault is its only host (owner decision 2026-12-19, research R17), but rules that decide truth must be testable without a vault and deterministic; `brain-kb`'s integration tests run the facade end to end on a haex-crdt database. Where evals and seeding (Stories 5 and 7) run is decided with their milestones. The crate boundaries follow the spec's boundary between deciding (core), remembering (store), reaching out (sources) and acting (run).
 
 ## Phases and Plan Depth
 

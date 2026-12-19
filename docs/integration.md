@@ -6,8 +6,8 @@ holds no domain logic; it embeds the crates of this workspace and supplies what 
 ## Migrations
 
 The vault feeds the numbered migrations of `brain_store::migrate::shared_migrations()` into its
-haex-crdt migration engine; its ledger `haex_app_migrations_no_sync` is authoritative there, and
-brain's own ledger `brain_schema_migrations` exists only in the CLI (task T066).
+haex-crdt migration engine; its ledger `haex_app_migrations_no_sync` is the only one (task T066).
+brain's own ledger `brain_schema_migrations` goes with T063v (research R17).
 
 haex-crdt sets three conditions on these files (task T141l): it runs a migration one statement at
 a time, split at its statement-breakpoint marker lines; it parses every CREATE TABLE, and its
@@ -27,18 +27,20 @@ checks `vault_device_uuid` against `known_devices`.
 The crates need these ports from the program that embeds them; the vault implements them over
 its own modules and holds no domain logic. Source of truth:
 [host-ports.md](../specs/001-knowledge-grounded-experts/contracts/host-ports.md). The traits
-live in `brain-core::ports`, except `ModelPort`, which belongs to `brain-run` alone.
+live in `brain-core::ports`, except `ModelPort`, which belongs to `brain-run` alone. The vault is
+the only host; the crates' own tests use the fakes of `brain_core::ports_fakes` and a haex-crdt
+database opened with the test signer.
 
-| Port | Purpose | Operations | haex-vault implementation | CLI implementation |
-|---|---|---|---|---|
-| `Db` | A SQLite connection with the migrations of `brain-store` applied | open, transaction, run migration | The vault database connection, CRDT-tracked; the migration is applied by the vault's own migration mechanism from the numbered SQL files shipped here | Plain SQLite file; the CLI first applies `cli_known_devices.sql`, a minimal `known_devices` stub, so the shared SQL files carry the same foreign keys as in the vault |
-| `BlobPort` | Content-addressed files of full copies (FR-096) only, local to the device; nothing else is written through it | put (bytes to sha256), get, exists, delete | Files under `brain/` of the vault folder, path built only through `VaultPaths`; the adapter writes files only, while `brain-store` records their presence in `blob_location_no_sync`; synchronised across devices only if the user creates a sync rule | Directory chosen by argument |
-| `PdfTextPort` | Text, extractor version and, where known, page boundaries from a PDF (FR-052) | extract(bytes) to text, extractor_version and page boundaries (optional: byte offset of each page start in the text) | A brain entry point next to `files/extract/pdf.rs` that calls `brain_sources::pdf_port::extract_pdf_text` (T064) | `NativePdfText`, which calls the same function (T063n) |
-| `FetchPort` | Retrieve a web page, a file, or a file of a repository at an exact revision | fetch(locator) to bytes and metadata; list revisions; fetch file at revision (repository, exact commit id, path) to bytes and metadata | The vault's networking; allowed only when the active profile grants network access (FR-028) | `reqwest` and `gix` |
-| `ModelPort` | One structured request to a language model | complete(request) to text and `ModelIdentity` | `llm` and `model_jobs`; identity read from the loaded model and, later, the adapter | OpenAI-compatible endpoint; scripted fake in tests |
-| `ClockPort` | Current time | now() | System clock | System clock; fixed clock in tests |
-| `PermitPort` | Whether a source is permitted for this project (FR-028) | is_permitted(locator) | Vault-wide setting; the project is the vault (spec Assumptions) | Config file argument |
-| `ActorPort` | Who is calling and what they may do (FR-090, FR-091) | resolve(caller) to `Actor` and granted level (`off`, `read`, `read_propose`) | Agent profile rights group `knowledge`; the vault's own agents and the user resolve to their own levels | Fixed actor from the command line |
+| Port | Purpose | Operations | haex-vault implementation |
+|---|---|---|---|
+| `Db` | The haex-crdt database with the migrations of `brain-store` applied | `Transactions` (read and write closures) and `Query` in `brain-store::db` (T063v); brain code opens no transaction itself | `VaultDb` implements `Transactions`, so every write is CRDT-tracked and notifies sync; the migration is applied by the vault's own migration mechanism from the numbered SQL files shipped here |
+| `BlobPort` | Content-addressed files of full copies (FR-096) only, local to the device; nothing else is written through it | put (bytes to sha256), get, exists, delete | Files under `brain/` of the vault folder, path built only through `VaultPaths`; the adapter writes files only, while `brain-store` records their presence in `blob_location_no_sync`; synchronised across devices only if the user creates a sync rule |
+| `PdfTextPort` | Text, extractor version and, where known, page boundaries from a PDF (FR-052) | extract(bytes) to text, extractor_version and page boundaries (optional: byte offset of each page start in the text) | A brain entry point next to `files/extract/pdf.rs` that calls `brain_sources::pdf_port::extract_pdf_text` (T064) |
+| `FetchPort` | Retrieve a web page, a file, or a file of a repository at an exact revision | fetch(locator) to bytes and metadata; list revisions; fetch file at revision (repository, exact commit id, path) to bytes and metadata | The vault's networking; allowed only when the active profile grants network access (FR-028) |
+| `ModelPort` | One structured request to a language model | complete(request) to text and `ModelIdentity` | `llm` and `model_jobs`; identity read from the loaded model and, later, the adapter |
+| `ClockPort` | Current time | now() | System clock |
+| `PermitPort` | Whether a source is permitted for this project (FR-028) | is_permitted(locator) | Vault-wide setting; the project is the vault (spec Assumptions) |
+| `ActorPort` | Who is calling and what they may do (FR-090, FR-091) | resolve(caller) to `Actor` and granted level (`off`, `read`, `read_propose`) | Agent profile rights group `knowledge`; the vault's own agents and the user resolve to their own levels |
 
 Rules that bind every implementation:
 
