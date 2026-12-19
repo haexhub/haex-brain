@@ -3,6 +3,7 @@
 
 use brain_core::actor::Actor;
 use brain_core::ids::{ClaimId, PageId};
+use brain_kb::json::{claim_json, name};
 use brain_kb::read::{ask, search, where_from, Query};
 use brain_kb::view::ClaimView;
 use brain_kb::{pages, KbError};
@@ -14,7 +15,7 @@ use uuid::Uuid;
 use crate::error::{CliError, CliResult};
 use crate::host::Host;
 use crate::output::Report;
-use crate::render::{claim_json, claim_text, name};
+use crate::render::claim_text;
 
 pub fn add_page(host: &mut Host, expert: &str, title: &str, kind: PageKind) -> CliResult<Report> {
     let page = pages::add_page(&mut host.conn, &Actor::User, expert, title, kind)?;

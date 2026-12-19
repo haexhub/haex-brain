@@ -6,6 +6,7 @@ use std::io::{BufRead, Write};
 
 use brain_core::actor::Actor;
 use brain_core::ids::SourceVersionId;
+use brain_kb::json::time;
 use brain_store::history_removal::{
     removal_marker, remove_permanently, OwnerRemoval, RemovalTarget,
 };
@@ -15,7 +16,6 @@ use serde_json::json;
 use crate::error::{CliError, CliResult};
 use crate::host::Host;
 use crate::output::Report;
-use crate::render::time;
 use crate::wiki::parse_id;
 
 #[cfg(test)]

@@ -265,6 +265,7 @@ dependencies = [
  "brain-sources",
  "brain-store",
  "rusqlite",
+ "serde",
  "serde_json",
  "thiserror",
  "uuid",

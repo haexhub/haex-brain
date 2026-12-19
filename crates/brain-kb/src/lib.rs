@@ -6,6 +6,7 @@ pub mod access;
 pub mod env;
 pub mod error;
 pub mod full_copy;
+pub mod json;
 pub mod pages;
 pub mod proposals;
 pub mod propose;

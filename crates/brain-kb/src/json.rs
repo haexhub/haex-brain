@@ -1,0 +1,301 @@
+//! The JSON views of the knowledge base: a claim, a quote's origin with its freshness, removal
+//! and full-copy location, a fetched source, a rating, a re-check and a full copy. The CLI prints
+//! them with `--json` and the vault's chat tools return them (contracts/cli.md,
+//! contracts/chat-tools.md), so both read the same shapes from one place.
+
+use brain_core::credibility::{RatedBy, Rating};
+use brain_core::freshness::Freshness;
+use brain_core::ids::SourceId;
+use brain_core::intake::Content;
+use brain_core::ports::Timestamp;
+use brain_core::recheck::{LastVerification, RecheckReason, RecheckState};
+use brain_store::archive_report::ArchiveLocation;
+use brain_store::history_removal::RemovedMarker;
+use brain_store::time::to_text;
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use crate::full_copy::{FullCopyOutcome, FullCopyResult};
+use crate::ratings::SourceRating;
+use crate::sources::FetchedSource;
+use crate::view::{ClaimView, QuoteOrigin, QuoteView, Warning, QUOTED_NOTE};
+
+#[cfg(test)]
+#[path = "json_tests.rs"]
+mod tests;
+
+/// The serde name of an enum value, such as `measured_value`.
+pub fn name<T: Serialize>(value: &T) -> String {
+    match serde_json::to_value(value) {
+        Ok(Value::String(text)) => text,
+        Ok(other) => other.to_string(),
+        Err(_) => String::new(),
+    }
+}
+
+pub fn time(at: Timestamp) -> String {
+    to_text(at)
+}
+
+fn content_json(content: Option<&Content>) -> Value {
+    match content {
+        Some(Content::Structured(value)) => json!({ "structured": value }),
+        Some(Content::FreeText(text)) => json!({ "free_text": text }),
+        None => Value::Null,
+    }
+}
+
+fn last(verification: &LastVerification) -> String {
+    format!(
+        "verified on {} against version {}",
+        time(verification.at),
+        verification.archive_hash
+    )
+}
+
+/// The re-check state as a sentence (FR-098).
+pub fn recheck_text(state: &RecheckState) -> String {
+    match state {
+        RecheckState::Verified(verification) => last(verification),
+        RecheckState::ToBeRechecked {
+            reason,
+            at,
+            last_success,
+        } => {
+            let why = match reason {
+                RecheckReason::QuoteMissing => "quote not found in the source".to_owned(),
+                RecheckReason::SourceChanged { archive_hash } => {
+                    format!("source changed to version {archive_hash}")
+                }
+            };
+            format!(
+                "to be rechecked since {}: {why}; last {}",
+                time(*at),
+                last(last_success)
+            )
+        }
+        RecheckState::Unreachable { last_success, .. } => {
+            format!("{}, original no longer reachable", last(last_success))
+        }
+    }
+}
+
+pub fn warning_text(warning: &Warning) -> String {
+    match warning {
+        Warning::Expired { since } => format!("expired since {}", time(*since)),
+        Warning::ToBeRechecked => "to be rechecked".into(),
+    }
+}
+
+pub fn freshness_json(freshness: &Freshness) -> Value {
+    match freshness {
+        Freshness::Fresh { until } => json!({ "state": "fresh", "until": until.map(time) }),
+        Freshness::Expired { since } => json!({ "state": "expired", "since": time(*since) }),
+    }
+}
+
+/// Where a full copy is, as a sentence (FR-093).
+pub fn location_text(location: &ArchiveLocation) -> String {
+    match location {
+        ArchiveLocation::Known { holders } => {
+            let holders: Vec<String> = holders
+                .iter()
+                .map(|h| format!("{} (reported {})", h.device, time(h.checked_at)))
+                .collect();
+            format!("held by {}", holders.join(", "))
+        }
+        ArchiveLocation::Unknown { last_checked } => match last_checked {
+            Some(at) => format!("location unknown, last confirmed {}", time(*at)),
+            None => "location unknown".into(),
+        },
+    }
+}
+
+/// Permanently removed content (FR-061), shown as removed, never as missing.
+pub fn removed_json(marker: &RemovedMarker) -> Value {
+    json!({ "removed": {
+        "id": marker.id,
+        "kind": marker.kind,
+        "removed_at": time(marker.removed_at),
+        "reason": marker.reason,
+    }})
+}
+
+pub fn origin_json(origin: &QuoteOrigin) -> Value {
+    let (quote, version, extraction) = (&origin.quote, &origin.version, &origin.extraction);
+    json!({
+        "id": quote.id.to_string(),
+        "text": quote.text,
+        "language": quote.language,
+        "note": QUOTED_NOTE,
+        "excerpt": {
+            "text": quote.excerpt.text,
+            "start": quote.excerpt.span.start(),
+            "end": quote.excerpt.span.end(),
+            "cut": quote.excerpt.cut.as_str(),
+        },
+        "page": quote.page,
+        "path": quote.location.as_ref().map(|(path, _)| path.as_str().to_owned()),
+        "lines": quote.location.as_ref().map(|(_, lines)| [lines.first, lines.last]),
+        "source": {
+            "id": origin.source.id.to_string(),
+            "locator": origin.source.locator,
+            "type": name(&origin.source.ty),
+            "rating": origin.rating.level.label(),
+        },
+        "version": {
+            "id": version.id.to_string(),
+            "original_hash": version.archive_hash.to_string(),
+            "byte_size": version.byte_size,
+            "content_type": version.content_type,
+            "retrieved_at": time(version.retrieved_at),
+            "retrieved_from": version.retrieved_from,
+            "revision": version.revision,
+            "page_count": version.page_count,
+        },
+        "extraction": {
+            "id": extraction.id.to_string(),
+            "text_hash": extraction.fingerprint.text_hash().to_string(),
+            "extractor_version": extraction.fingerprint.extractor_version(),
+            "normalizer_version": extraction.fingerprint.normalizer_version(),
+        },
+        "recheck": recheck_text(&origin.recheck),
+        "verified": origin.recheck.is_verified(),
+        "verified_here": origin.verified_here,
+        "removed_observations": origin.removed_observations.iter().map(removed_json).collect::<Vec<_>>(),
+        "full_copy": origin.full_copy.as_ref().map(|copy| json!({
+            "hash": copy.hash.to_string(),
+            "held_here": copy.held_here,
+            "location": location_text(&copy.location),
+        })),
+    })
+}
+
+pub fn claim_json(view: &ClaimView) -> Value {
+    let claim = &view.claim;
+    let quotes: Vec<Value> = view
+        .quotes
+        .iter()
+        .map(|quote| match quote {
+            QuoteView::Present(origin) => origin_json(origin),
+            QuoteView::Removed(marker) => removed_json(marker),
+        })
+        .collect();
+    json!({
+        "id": claim.id.to_string(),
+        "page": { "id": view.page.id.to_string(), "title": view.page.title },
+        "type": name(&claim.ty),
+        "class": name(&claim.class),
+        "kind": name(&claim.kind),
+        "status": name(&claim.status),
+        "recheck": claim.recheck,
+        "content": content_json(view.content.as_ref()),
+        "frames": view.frames.iter().map(|f| f.frame.to_string()).collect::<Vec<_>>(),
+        "credibility": {
+            "level": view.credibility.level.label(),
+            "independent_sources": view.credibility.independent_sources,
+            "explanation": view.credibility.explain(),
+        },
+        "freshness": freshness_json(&view.freshness),
+        "warnings": view.warnings.iter().map(warning_text).collect::<Vec<_>>(),
+        "quotes": quotes,
+    })
+}
+
+/// The result of a re-check (FR-097): the quote's origin with its re-check state, or the marker
+/// of a removed quote.
+pub fn recheck_json(view: &QuoteView) -> Value {
+    match view {
+        QuoteView::Present(origin) => origin_json(origin),
+        QuoteView::Removed(marker) => {
+            json!({ "removed": { "id": marker.id, "kind": marker.kind } })
+        }
+    }
+}
+
+pub fn rating_json(rating: &Rating) -> Value {
+    let (set_by, rule_id) = match &rating.set_by {
+        RatedBy::User => ("user", None),
+        RatedBy::Rule(rule) => ("rule", Some(rule.as_str())),
+    };
+    json!({
+        "level": rating.level.label(),
+        "set_by": set_by,
+        "rule_id": rule_id,
+        "reasons": rating.reasons,
+        "at": time(rating.at),
+    })
+}
+
+/// The rating just recorded for `source` with the whole rating history (FR-009).
+pub fn source_rating_json(source: SourceId, rated: &SourceRating) -> Value {
+    let history: Vec<Value> = rated.history.iter().map(rating_json).collect();
+    json!({
+        "source": source.to_string(),
+        "rating": rating_json(&rated.rating),
+        "history": history,
+    })
+}
+
+/// A fetched source: its fingerprint and retrieval details.
+pub fn fetched_json(fetched: &FetchedSource) -> Value {
+    let (source, version) = (&fetched.source, &fetched.version);
+    let fingerprint = &fetched.extraction.fingerprint;
+    json!({
+        "source": {
+            "id": source.id.to_string(),
+            "locator": source.locator,
+            "type": name(&source.ty),
+            "new": fetched.new_source,
+            "keep_full_copy": source.keep_full_copy,
+        },
+        "version": {
+            "id": version.id.to_string(),
+            "new": fetched.new_version,
+            "original_hash": version.archive_hash.to_string(),
+            "byte_size": version.byte_size,
+            "content_type": version.content_type,
+            "retrieved_at": time(version.retrieved_at),
+            "retrieved_from": version.retrieved_from,
+        },
+        "extraction": {
+            "id": fetched.extraction.id.to_string(),
+            "text_hash": fingerprint.text_hash().to_string(),
+        },
+    })
+}
+
+/// What a full-copy request did (FR-096).
+pub fn full_copy_json(outcome: &FullCopyOutcome) -> Value {
+    match outcome {
+        FullCopyOutcome::Kept { version, original } => json!({
+            "made": true,
+            "version": version.to_string(),
+            "original_hash": original.to_string(),
+        }),
+        FullCopyOutcome::KeptForNewVersion {
+            version,
+            original,
+            earlier,
+        } => json!({
+            "made": true,
+            "version": version.to_string(),
+            "original_hash": original.to_string(),
+            "earlier_version": earlier.to_string(),
+        }),
+        FullCopyOutcome::NotMade { reason } => json!({ "made": false, "reason": reason }),
+    }
+}
+
+/// The source of a full-copy request with what the request did (FR-096).
+pub fn keep_full_copy_json(result: &FullCopyResult) -> Value {
+    let source = &result.source;
+    json!({
+        "source": {
+            "id": source.id.to_string(),
+            "locator": source.locator,
+            "keep_full_copy": source.keep_full_copy,
+        },
+        "full_copy": full_copy_json(&result.outcome),
+    })
+}
