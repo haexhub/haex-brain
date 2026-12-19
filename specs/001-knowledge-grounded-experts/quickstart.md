@@ -1,6 +1,6 @@
 # Quickstart: Validating the Plan Story by Story
 
-How to see each story work once the matching tasks are done. The vault is the only host (owner decision 2026-12-19), so each scenario is proven twice: once as an integration test of the crates on a haex-crdt test database (the test named with the story), and once by hand in the vault through the chat tools of [contracts/chat-tools.md](contracts/chat-tools.md). Nothing here is implementation; it is the order in which to prove the design.
+How to see each story work once the matching tasks are done. The vault is the only host (owner decision 2026-12-19), so each scenario is proven as an integration test of the crates on a haex-crdt test database (the test named with the story). Workflows with a planned vault interface are also run by hand through the chat tools of [contracts/chat-tools.md](contracts/chat-tools.md); other manual steps stay deferred until their host interface is planned. Nothing here is implementation; it is the order in which to prove the design.
 
 ## Prerequisites
 
@@ -9,9 +9,9 @@ How to see each story work once the matching tasks are done. The vault is the on
 
 ## Story 1: a claim carries its origin
 
-Integration test: `crates/brain-kb/tests/story1_tests.rs`. In the vault: `brain_propose`, `brain_where_from`, `brain_verify` and `brain_keep_full_copy`.
+Integration test: `crates/brain-kb/tests/story1_tests.rs`. In the vault: `brain_add_page`, `brain_propose`, `brain_where_from`, `brain_verify` and `brain_keep_full_copy`.
 
-1. Add a small text file as a source and propose a structured, frame-independent claim with a quote from it.
+1. Create an expert and its first page through the user-authorized `brain_add_page` action. Add a small text file as a source and propose a structured, frame-independent claim with a quote from it.
 2. Expect: stage `integrated`, quote verified against the source's extracted text, an evidence excerpt stored (the paragraph around the quote, at most 1500 characters, quote inside), credibility shown with the source marked `unrated`, and no file written under `brain/`.
 3. Alter the quote by one word and propose again. Expect: rejection with the reason "quote not found".
 4. Ask where the claim comes from (`where_from`). Expect: quote, evidence excerpt with its offsets, source-version fingerprint (original hash, size, content type), source-extraction fingerprint (text hash, extractor version), retrieval time.
@@ -61,7 +61,7 @@ Integration test: `crates/brain-run/tests/story6_tests.rs`. In the vault: `brain
 
 ## Story 9: other agents and models
 
-1. Switch the assistant's own model off (in the tests, no `ModelPort` exists in `brain-kb` at all). Ask, search, re-check a quote and read an earlier wiki state (the last arrives with T118 in Story 5). Expect all to work.
+1. Switch the assistant's own model off (in the tests, no `ModelPort` exists in `brain-kb` at all). In the integration test, ask, search, re-check a quote and read an earlier wiki state (the last arrives with T118 in Story 5). In the vault chat, ask, search and re-check; manual validation of earlier wiki-state reads is deferred until a vault interface is planned. Expect each available operation to work.
 2. Propose a structured claim without a model. Expect the same pass or fail as with the model.
 3. Connect a second agent through the vault's MCP server with the `knowledge` group set to read: it gets answers with provenance, disagreements and the "quoted data" marking; with the group off it gets nothing and the attempt is logged; with read and propose its proposal appears unrated, attributed to it, and is not integrated before the checks.
 

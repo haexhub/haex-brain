@@ -10,7 +10,7 @@ The interface of `brain-kb`. It has no dependency on a language model. The assis
 | `read` | ask, search, where_from, disagreements, viewpoints |
 | `read_propose` | everything in `read`, plus `propose` and listing that agent's own proposals |
 
-The user and the vault's own assistant act with their own rights (the assistant is a normal client with `read_propose`, and the tools of `chat-tools.md` that decide, rate, export or promote stay with the user's approval). No agent can integrate, decide a disagreement, rate a source, request a full copy, export, remove or change a frame.
+The user and the vault's own assistant act with their own rights (the assistant is a normal client with `read_propose`; page creation remains a user-authorized vault action, and tools that decide, rate, export or promote stay with the user's approval). No agent can create pages, integrate, decide a disagreement, rate a source, request a full copy, export, remove or change a frame.
 
 ## Operations
 
@@ -23,6 +23,7 @@ The user and the vault's own assistant act with their own rights (the assistant 
 | `viewpoints` | question | Positions with holders and sources, unranked |
 | `propose` | claim draft (structured or free text), source reference or supplied text, optional expert and frame | `proposal_id`, stage, check results or rejection reason. Attributed to the caller's `Actor`, starts unrated, never integrated directly |
 | `proposals` | optional stage filter | For an agent, only that agent's proposals and their check results; the user may inspect all proposals |
+| `add_page` | expert name, page title and kind | Creates an expert and its wiki when needed, then adds a page; user-authorized in the vault and unavailable to agents |
 
 ## Rules
 
