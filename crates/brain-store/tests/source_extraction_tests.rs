@@ -16,7 +16,7 @@ use brain_store::history_removal::{remove_permanently, OwnerRemoval, RemovalTarg
 use brain_store::source_repo::{self, NewExtraction, NewFullCopy, NewSourceVersion, StoredBlob};
 use brain_store::StoreError;
 use common::fixtures::*;
-use common::{db, rows, DEVICE, OTHER_DEVICE, UNKNOWN_DEVICE};
+use common::{crdt_db, db, read_both, rows, DEVICE, OTHER_DEVICE, UNKNOWN_DEVICE};
 use rusqlite::Connection;
 
 fn fingerprint(text: &str, extractor: &str) -> ExtractionFingerprint {
@@ -25,8 +25,8 @@ fn fingerprint(text: &str, extractor: &str) -> ExtractionFingerprint {
 
 #[test]
 fn a_re_extraction_is_another_extraction_of_the_same_version() {
-    let (conn, version) = seeded();
-    let first = source_repo::extractions_of(&mut Raw(&conn), version).unwrap();
+    let (test, conn, version) = seeded_crdt("a-re-extraction-is");
+    let first = read_both!(test, |db| source_repo::extractions_of(db, version)).unwrap();
     assert_eq!(first.len(), 1, "the fixture recorded one");
     let newer = fingerprint("Neu extrahierter Text", "plain-text/2");
     let new = NewExtraction {
@@ -42,9 +42,9 @@ fn a_re_extraction_is_another_extraction_of_the_same_version() {
         "the same again"
     );
 
-    let all = source_repo::extractions_of(&mut Raw(&conn), version).unwrap();
+    let all = read_both!(test, |db| source_repo::extractions_of(db, version)).unwrap();
     assert_eq!(all.len(), 2);
-    let stored = source_repo::extraction(&mut Raw(&conn), id).unwrap();
+    let stored = read_both!(test, |db| source_repo::extraction(db, id)).unwrap();
     assert_eq!(
         (stored.source_version, stored.path, stored.fingerprint),
         (version, None, newer)
@@ -114,7 +114,7 @@ fn an_extraction_needs_a_stored_version_that_was_not_removed() {
 
 #[test]
 fn a_full_copy_keeps_one_text_per_extraction_and_adds_texts_of_later_ones() {
-    let conn = db();
+    let (test, conn) = crdt_db("a-full-copy-keeps");
     let source = add_kept_source(&conn, 1, "file:paper.pdf");
     let pdf = b"%PDF-1.7";
     let version = add_version(&conn, source, pdf);
@@ -140,7 +140,7 @@ fn a_full_copy_keeps_one_text_per_extraction_and_adds_texts_of_later_ones() {
     ])
     .unwrap();
 
-    let stored = source_repo::full_copy(&mut Raw(&conn), version)
+    let stored = read_both!(test, |db| source_repo::full_copy(db, version))
         .unwrap()
         .unwrap();
     let mut expected = vec![
@@ -156,7 +156,8 @@ fn a_full_copy_keeps_one_text_per_extraction_and_adds_texts_of_later_ones() {
         add_kept_source(&conn, 2, "file:b.pdf"),
         b"%PDF-other",
     );
-    let foreign_extraction = source_repo::extractions_of(&mut Raw(&conn), foreign).unwrap()[0].id;
+    let foreign_extraction =
+        read_both!(test, |db| source_repo::extractions_of(db, foreign)).unwrap()[0].id;
     assert!(copy(&[(foreign_extraction, blob_of(b"x").1)]).is_err());
     assert_eq!(
         (rows(&conn, "full_copy_extraction"), rows(&conn, "blob")),
@@ -270,35 +271,40 @@ fn turning_the_request_off_keeps_the_full_copies_already_made() {
 
 #[test]
 fn a_device_records_where_it_holds_a_file_and_when_it_no_longer_does() {
-    let conn = db();
+    let (test, conn) = crdt_db("a-device-records-where");
     let source = add_kept_source(&conn, 1, "file:a.txt");
     let version = add_version(&conn, source, b"alpha");
     let hash = add_full_copy(&conn, version, b"alpha");
 
     assert_eq!(
-        source_repo::blob_location(&mut Raw(&conn), DEVICE, &hash).unwrap(),
+        read_both!(test, |db| source_repo::blob_location(db, DEVICE, &hash)).unwrap(),
         None
     );
     source_repo::record_blob_location(&conn, DEVICE, &hash, "al/pha").unwrap();
-    let location = source_repo::blob_location(&mut Raw(&conn), DEVICE, &hash)
+    let location = read_both!(test, |db| source_repo::blob_location(db, DEVICE, &hash))
         .unwrap()
         .unwrap();
     assert_eq!((location.path.as_str(), location.present), ("al/pha", true));
     assert_eq!(
-        source_repo::blob_location(&mut Raw(&conn), OTHER_DEVICE, &hash).unwrap(),
+        read_both!(test, |db| source_repo::blob_location(
+            db,
+            OTHER_DEVICE,
+            &hash
+        ))
+        .unwrap(),
         None
     );
 
     source_repo::mark_blob_absent(&conn, DEVICE, &hash).unwrap();
     assert!(
-        !source_repo::blob_location(&mut Raw(&conn), DEVICE, &hash)
+        !read_both!(test, |db| source_repo::blob_location(db, DEVICE, &hash))
             .unwrap()
             .unwrap()
             .present
     );
     source_repo::record_blob_location(&conn, DEVICE, &hash, "al/pha").unwrap();
     assert!(
-        source_repo::blob_location(&mut Raw(&conn), DEVICE, &hash)
+        read_both!(test, |db| source_repo::blob_location(db, DEVICE, &hash))
             .unwrap()
             .unwrap()
             .present

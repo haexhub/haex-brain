@@ -24,7 +24,7 @@ use brain_store::wiki_repo::{
 };
 use brain_store::StoreError;
 use common::fixtures::*;
-use common::{rows, DEVICE};
+use common::{read_both, rows, DEVICE};
 use rusqlite::Connection;
 
 fn proposal(version: brain_core::ids::SourceVersionId) -> Proposal {
@@ -185,18 +185,20 @@ fn a_pdf_quote_keeps_its_page() {
 
 #[test]
 fn the_quotes_of_a_source_are_found_through_their_versions() {
-    let (mut conn, version) = seeded();
+    let (test, mut conn, version) = seeded_crdt("the-quotes-of-a");
     let proposal = proposal(version);
     write(&mut conn, &proposal, &evidence(&proposal)).unwrap();
-    let source = source_repo::source_version(&mut Raw(&conn), version)
+    let source = read_both!(test, |db| source_repo::source_version(db, version))
         .unwrap()
         .source_id;
     let other = add_source(&conn, 9, "notes/anderes.txt");
-    let quotes = wiki_repo::quotes_of_source(&mut Raw(&conn), source).unwrap();
+    let quotes = read_both!(test, |db| wiki_repo::quotes_of_source(db, source)).unwrap();
     assert_eq!(quotes, [stored(&conn)]);
-    assert!(wiki_repo::quotes_of_source(&mut Raw(&conn), other)
-        .unwrap()
-        .is_empty());
+    assert!(
+        read_both!(test, |db| wiki_repo::quotes_of_source(db, other))
+            .unwrap()
+            .is_empty()
+    );
 }
 
 // ---- repository quotes ----
