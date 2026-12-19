@@ -5,12 +5,9 @@
 use std::io::{BufRead, Write};
 
 use brain_core::actor::Actor;
-use brain_core::ids::SourceVersionId;
 use brain_kb::json::time;
-use brain_store::history_removal::{
-    removal_marker, remove_permanently, OwnerRemoval, RemovalTarget,
-};
-use brain_store::{source_repo, StoreError};
+use brain_kb::removal::{removal_target, remove_permanently};
+use brain_store::history_removal::RemovalTarget;
 use serde_json::json;
 
 use crate::error::{CliError, CliResult};
@@ -24,22 +21,6 @@ mod history_tests;
 
 /// The word that confirms a removal.
 pub const CONFIRMATION: &str = "remove";
-
-fn target(host: &Host, id: uuid::Uuid) -> CliResult<RemovalTarget> {
-    if let Some(marker) = removal_marker(&host.conn, &id.to_string())? {
-        return Err(CliError::failed(format!(
-            "{} {id} was removed on {}",
-            marker.kind,
-            time(marker.removed_at)
-        )));
-    }
-    let version = SourceVersionId::from_uuid(id);
-    match source_repo::source_version(&host.conn, version) {
-        Ok(_) => Ok(RemovalTarget::SourceVersion(version)),
-        Err(StoreError::NotFound { .. }) => Ok(RemovalTarget::ClaimRevision(id)),
-        Err(error) => Err(error.into()),
-    }
-}
 
 fn describe(target: RemovalTarget) -> String {
     match target {
@@ -74,20 +55,15 @@ pub fn remove(
     if reason.trim().is_empty() {
         return Err(CliError::usage("a removal needs a reason"));
     }
-    let target = target(host, parse_id(id)?)?;
-    let what = describe(target);
+    let id = parse_id(id)?;
+    let what = describe(removal_target(&host.conn, &Actor::User, id)?);
     if !yes && !confirmed(&what, prompt, answer)? {
         return Err(CliError::failed(format!(
             "{what} was not removed: not confirmed"
         )));
     }
     let env = host.ports.env();
-    let request = OwnerRemoval {
-        actor: &Actor::User,
-        reason,
-        at: env.clock.now(),
-    };
-    let outcome = remove_permanently(&mut host.conn, env.blobs, env.device, &request, target)?;
+    let outcome = remove_permanently(&mut host.conn, &env, &Actor::User, id, reason)?;
     let mut text = vec![format!("removed {what}")];
     text.extend(
         outcome

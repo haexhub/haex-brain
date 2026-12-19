@@ -1,0 +1,62 @@
+//! Permanent removal from the history (FR-061): an explicit owner action, the user's alone
+//! (FR-090), with a reason. The id names a source version or an earlier claim revision. The host
+//! asks for the confirmation, naming what [`removal_target`] found, before it calls
+//! [`remove_permanently`] (haex-vault T068a); brain asks nothing.
+
+use brain_core::actor::Actor;
+use brain_core::ids::SourceVersionId;
+use brain_store::history_removal::{self, OwnerRemoval, RemovalOutcome, RemovalTarget};
+use brain_store::{source_repo, StoreError};
+use rusqlite::Connection;
+use uuid::Uuid;
+
+use crate::access::require_user;
+use crate::env::Env;
+use crate::error::{KbError, KbResult};
+use crate::json::time;
+
+const OPERATION: &str = "remove content permanently";
+
+/// What `id` names: a source version, otherwise an earlier claim revision. Content that was
+/// already removed is refused with the date of its removal.
+pub fn removal_target(conn: &Connection, actor: &Actor, id: Uuid) -> KbResult<RemovalTarget> {
+    require_user(actor, OPERATION)?;
+    if let Some(marker) = history_removal::removal_marker(conn, &id.to_string())? {
+        return Err(KbError::Invalid(format!(
+            "{} {id} was removed on {}",
+            marker.kind,
+            time(marker.removed_at)
+        )));
+    }
+    let version = SourceVersionId::from_uuid(id);
+    match source_repo::source_version(conn, version) {
+        Ok(_) => Ok(RemovalTarget::SourceVersion(version)),
+        Err(StoreError::NotFound { .. }) => Ok(RemovalTarget::ClaimRevision(id)),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Removes what `id` names and everything that depends on it, leaving removal markers with
+/// `reason` in its place. Refused before anything is written unless the actor is the user and
+/// the reason is not blank.
+pub fn remove_permanently(
+    conn: &mut Connection,
+    env: &Env<'_>,
+    actor: &Actor,
+    id: Uuid,
+    reason: &str,
+) -> KbResult<RemovalOutcome> {
+    require_user(actor, OPERATION)?;
+    if reason.trim().is_empty() {
+        return Err(KbError::Invalid("a removal needs a reason".into()));
+    }
+    let target = removal_target(conn, actor, id)?;
+    let request = OwnerRemoval {
+        actor,
+        reason,
+        at: env.clock.now(),
+    };
+    Ok(history_removal::remove_permanently(
+        conn, env.blobs, env.device, &request, target,
+    )?)
+}
