@@ -1,6 +1,6 @@
-//! Lists every `schema/*.sql` file so that the migration runner embeds them without a hand-kept
-//! list. Which of them are numbered shared migrations is decided at run time by
-//! `migrate::select_numbered`, which the tests cover.
+//! Lists every `schema/*.sql` file so that `migrate` embeds them without a hand-kept list. Which
+//! of them are numbered shared migrations is decided at run time by `migrate::select_numbered`,
+//! which the tests cover.
 
 use std::env;
 use std::fs;

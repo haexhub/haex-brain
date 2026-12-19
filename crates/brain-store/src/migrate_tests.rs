@@ -8,10 +8,6 @@ fn connection() -> Connection {
     conn
 }
 
-fn migration<'a>(version: u32, name: &'a str, sql: &'a str) -> Migration<'a> {
-    Migration { version, name, sql }
-}
-
 fn tables(conn: &Connection) -> Vec<String> {
     let mut stmt = conn
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -57,133 +53,6 @@ fn two_files_with_one_number_are_refused() {
     ));
 }
 
-// ---- runner ----
-
-#[test]
-fn migrations_apply_in_order_and_are_recorded() {
-    let mut conn = connection();
-    let migrations = [
-        migration(
-            2,
-            "0002_b.sql",
-            "CREATE TABLE b (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a(id));",
-        ),
-        migration(0, "0000_a.sql", "CREATE TABLE a (id INTEGER PRIMARY KEY);"),
-    ];
-    let applied = migrate(&mut conn, &migrations).unwrap();
-    assert_eq!(applied, vec![0, 2]);
-    assert_eq!(applied_versions(&conn).unwrap(), vec![0, 2]);
-    assert!(has_table(&conn, "a") && has_table(&conn, "b"));
-}
-
-#[test]
-fn a_second_run_applies_nothing_and_never_runs_a_file_twice() {
-    let mut conn = connection();
-    // Without IF NOT EXISTS this file fails when it runs a second time.
-    let migrations = [migration(
-        0,
-        "0000_a.sql",
-        "CREATE TABLE a (id INTEGER PRIMARY KEY);",
-    )];
-    assert_eq!(migrate(&mut conn, &migrations).unwrap(), vec![0]);
-    assert_eq!(migrate(&mut conn, &migrations).unwrap(), Vec::<u32>::new());
-    assert_eq!(applied_versions(&conn).unwrap(), vec![0]);
-}
-
-#[test]
-fn a_later_run_applies_only_the_new_higher_files() {
-    let mut conn = connection();
-    let first = migration(0, "0000_a.sql", "CREATE TABLE a (id INTEGER PRIMARY KEY);");
-    migrate(&mut conn, &[first]).unwrap();
-
-    let second = migration(1, "0001_b.sql", "CREATE TABLE b (id INTEGER PRIMARY KEY);");
-    let applied = migrate(&mut conn, &[first, second]).unwrap();
-    assert_eq!(applied, vec![1]);
-    assert_eq!(applied_versions(&conn).unwrap(), vec![0, 1]);
-}
-
-#[test]
-fn a_file_numbered_lower_than_the_highest_applied_is_refused_and_nothing_runs() {
-    let mut conn = connection();
-    let zero = migration(0, "0000_a.sql", "CREATE TABLE a (id INTEGER PRIMARY KEY);");
-    let two = migration(2, "0002_c.sql", "CREATE TABLE c (id INTEGER PRIMARY KEY);");
-    migrate(&mut conn, &[zero, two]).unwrap();
-
-    // 0001 is new, lower than the applied 0002, and a file after it is fine to be pending too.
-    let one = migration(1, "0001_b.sql", "CREATE TABLE b (id INTEGER PRIMARY KEY);");
-    let three = migration(3, "0003_d.sql", "CREATE TABLE d (id INTEGER PRIMARY KEY);");
-    let error = migrate(&mut conn, &[zero, one, two, three]).unwrap_err();
-    assert!(
-        matches!(
-            error,
-            MigrateError::LowerThanApplied {
-                version: 1,
-                highest: 2
-            }
-        ),
-        "{error:?}"
-    );
-    assert!(!has_table(&conn, "b"));
-    assert!(
-        !has_table(&conn, "d"),
-        "the refusal happens before any pending file runs"
-    );
-    assert_eq!(applied_versions(&conn).unwrap(), vec![0, 2]);
-}
-
-#[test]
-fn duplicate_numbers_in_one_run_are_refused() {
-    let mut conn = connection();
-    let a = migration(1, "0001_a.sql", "CREATE TABLE a (id INTEGER);");
-    let b = migration(1, "0001_b.sql", "CREATE TABLE b (id INTEGER);");
-    assert!(matches!(
-        migrate(&mut conn, &[a, b]),
-        Err(MigrateError::DuplicateNumber { version: 1 })
-    ));
-    assert!(!has_table(&conn, "a"));
-}
-
-#[test]
-fn a_failing_file_rolls_back_and_is_not_recorded() {
-    let mut conn = connection();
-    let good = migration(0, "0000_a.sql", "CREATE TABLE a (id INTEGER PRIMARY KEY);");
-    let bad = migration(
-        1,
-        "0001_bad.sql",
-        "CREATE TABLE half (id INTEGER PRIMARY KEY); CREATE TABLE a (id INTEGER PRIMARY KEY);",
-    );
-    let error = migrate(&mut conn, &[good, bad]).unwrap_err();
-    assert!(
-        matches!(error, MigrateError::Failed { version: 1, .. }),
-        "{error:?}"
-    );
-    assert!(
-        !has_table(&conn, "half"),
-        "partial effects of the failed file are rolled back"
-    );
-    assert_eq!(applied_versions(&conn).unwrap(), vec![0]);
-}
-
-#[test]
-fn transaction_control_in_a_migration_is_rejected_and_partial_changes_roll_back() {
-    let mut conn = connection();
-    let bad = migration(
-        0,
-        "0000_bad.sql",
-        "CREATE TABLE half (id INTEGER); COMMIT; SELECT * FROM missing;",
-    );
-
-    assert!(matches!(
-        migrate(&mut conn, &[bad]),
-        Err(MigrateError::Failed { .. })
-    ));
-    assert!(!has_table(&conn, "half"));
-    assert!(applied_versions(&conn).unwrap().is_empty());
-
-    let retry = migration(0, "0000_good.sql", "CREATE TABLE half (id INTEGER);");
-    assert_eq!(migrate(&mut conn, &[retry]).unwrap(), vec![0]);
-}
-
 // ---- shipped schema ----
 
 #[test]
@@ -198,22 +67,18 @@ fn shipped_migrations_are_the_numbered_files() {
 
 /// A connection with the tests' `known_devices` table and every shipped migration.
 fn migrated_connection() -> Connection {
-    let mut conn = connection();
+    let conn = connection();
     conn.execute_batch(include_str!("../tests/common/known_devices.sql"))
         .unwrap();
-    migrate(&mut conn, &shared_migrations().unwrap()).unwrap();
+    for migration in shared_migrations().unwrap() {
+        conn.execute_batch(migration.sql).unwrap();
+    }
     conn
 }
 
 #[test]
 fn every_numbered_file_applies_to_a_fresh_connection_with_known_devices_present() {
     let conn = migrated_connection();
-    let shipped = shared_migrations().unwrap();
-    let applied = applied_versions(&conn).unwrap();
-    assert_eq!(
-        applied,
-        shipped.iter().map(|m| m.version).collect::<Vec<_>>()
-    );
     for table in ["known_devices", "removed_content", "removed_content_blob"] {
         assert!(has_table(&conn, table), "{table}");
     }
@@ -368,38 +233,6 @@ fn the_first_numbered_files_are_base_wiki_and_sources() {
         &names[..3],
         ["0000_base.sql", "0001_wiki.sql", "0002_sources.sql"]
     );
-}
-
-#[test]
-fn page_link_immutability_is_added_to_databases_that_already_applied_wiki_migration() {
-    let mut conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(
-        "CREATE TABLE brain_schema_migrations (
-             version INTEGER PRIMARY KEY,
-             name TEXT NOT NULL
-         );
-         INSERT INTO brain_schema_migrations (version, name) VALUES
-             (0, '0000_base.sql'), (1, '0001_wiki.sql'), (2, '0002_sources.sql');
-         CREATE TABLE page_link (from_page TEXT NOT NULL, to_page TEXT NOT NULL);
-         INSERT INTO page_link (from_page, to_page) VALUES ('from', 'to');",
-    )
-    .unwrap();
-
-    migrate(&mut conn, &shared_migrations().unwrap()).unwrap();
-    assert_eq!(applied_versions(&conn).unwrap(), [0, 1, 2, 3]);
-    let trigger_count: i64 = conn
-        .query_row(
-            "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name = 'page_link_never_deleted'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(trigger_count, 1);
-    assert!(conn
-        .execute("DELETE FROM page_link", [])
-        .unwrap_err()
-        .to_string()
-        .contains("page_link: append-only"));
 }
 
 #[test]

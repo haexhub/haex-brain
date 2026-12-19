@@ -45,10 +45,12 @@ pub fn vocabulary() -> &'static Vocabulary {
 }
 
 pub fn db() -> Connection {
-    let mut conn = Connection::open_in_memory().unwrap();
+    let conn = Connection::open_in_memory().unwrap();
     conn.pragma_update(None, "foreign_keys", true).unwrap();
     conn.execute_batch(KNOWN_DEVICES).unwrap();
-    migrate::migrate(&mut conn, &migrate::shared_migrations().unwrap()).unwrap();
+    for migration in migrate::shared_migrations().unwrap() {
+        conn.execute_batch(migration.sql).unwrap();
+    }
     for device in [DEVICE, OTHER_DEVICE] {
         conn.execute(
             "INSERT INTO known_devices (vault_device_uuid) VALUES (?1)",
