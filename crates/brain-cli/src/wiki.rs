@@ -3,13 +3,12 @@
 
 use brain_core::actor::Actor;
 use brain_core::ids::{ClaimId, PageId};
-use brain_kb::json::{claim_json, name};
+use brain_kb::json::{claim_json, claims_json, name, page_json, page_view_json};
 use brain_kb::read::{ask, search, where_from, Query};
 use brain_kb::view::ClaimView;
 use brain_kb::{pages, KbError};
 use brain_store::wiki_repo::PageKind;
 use brain_store::StoreError;
-use serde_json::json;
 use uuid::Uuid;
 
 use crate::error::{CliError, CliResult};
@@ -26,7 +25,7 @@ pub fn add_page(host: &mut Host, expert: &str, title: &str, kind: PageKind) -> C
             page.title,
             name(&page.kind)
         ),
-        json!({ "id": page.id.to_string(), "title": page.title, "kind": name(&page.kind) }),
+        page_json(&page),
     ))
 }
 
@@ -60,7 +59,6 @@ pub fn show(host: &Host, id: &str) -> CliResult<Report> {
         name(&page.page.kind),
         page.page.title
     )];
-    let mut claims = Vec::new();
     for claim in &page.claims {
         text.push(format!(
             "  claim {} [{}, {}]",
@@ -68,23 +66,8 @@ pub fn show(host: &Host, id: &str) -> CliResult<Report> {
             name(&claim.status),
             name(&claim.ty)
         ));
-        claims.push(json!({
-            "id": claim.id.to_string(),
-            "status": name(&claim.status),
-            "type": name(&claim.ty),
-        }));
     }
-    Ok(Report::ok(
-        text.join("\n"),
-        json!({
-            "page": {
-                "id": page.page.id.to_string(),
-                "title": page.page.title,
-                "kind": name(&page.page.kind),
-            },
-            "claims": claims,
-        }),
-    ))
+    Ok(Report::ok(text.join("\n"), page_view_json(&page)))
 }
 
 fn claims_report(views: &[ClaimView], gaps: &[String]) -> Report {
@@ -93,10 +76,7 @@ fn claims_report(views: &[ClaimView], gaps: &[String]) -> Report {
     if text.is_empty() {
         text.push("no claim found".into());
     }
-    Report::ok(
-        text.join("\n\n"),
-        json!({ "claims": views.iter().map(claim_json).collect::<Vec<_>>(), "gaps": gaps }),
-    )
+    Report::ok(text.join("\n\n"), claims_json(views, gaps))
 }
 
 pub fn search_claims(host: &Host, query: &str, expert: Option<&str>) -> CliResult<Report> {

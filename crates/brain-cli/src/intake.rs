@@ -25,15 +25,14 @@ use std::path::Path;
 use brain_core::actor::Actor;
 use brain_core::claim::{ClaimType, FactRelease, Position, StructuredValue};
 use brain_core::ids::{ClaimId, RepositoryPath};
-use brain_core::intake::{Check, Content, FrameBasis, FrameLink};
-use brain_kb::json::claim_json;
+use brain_core::intake::{Content, FrameBasis, FrameLink};
+use brain_kb::json::{checks_json, proposal_json};
 use brain_kb::pages::find_page;
-use brain_kb::propose::{propose, ProposalInput, ProposalOutcome, QuoteInput};
+use brain_kb::propose::{propose, ProposalInput, QuoteInput};
 use brain_kb::read::where_from;
 use brain_kb::sources::RepositoryFile;
 use brain_store::wiki_repo::Recorded;
 use serde::Deserialize;
-use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::error::{CliError, CliResult};
@@ -159,47 +158,12 @@ fn input(host: &Host, file: &ProposalFile) -> CliResult<ProposalInput> {
     })
 }
 
-fn check_name(check: Check) -> &'static str {
-    match check {
-        Check::NotRun => "not_run",
-        Check::Passed => "passed",
-        Check::Failed => "failed",
-        Check::NotApplicable => "not_applicable",
-        Check::UserReleased => "user_released",
-    }
-}
-
-fn checks_json(outcome: &ProposalOutcome) -> Value {
-    let c = &outcome.checks;
-    json!({
-        "source": check_name(c.source),
-        "quote": check_name(c.quote),
-        "validation": check_name(c.validation),
-        "duplicate": check_name(c.duplicate),
-        "frame": check_name(c.frame),
-    })
-}
-
-fn recorded_json(recorded: &Recorded) -> Value {
-    match recorded {
-        Recorded::Rejected => json!({ "kind": "rejected" }),
-        Recorded::Pending => json!({ "kind": "pending" }),
-        Recorded::NewClaim(id) => json!({ "kind": "new_claim", "claim": id.to_string() }),
-        Recorded::AttachedSupport { to } => {
-            json!({ "kind": "attached_support", "claim": to.to_string() })
-        }
-        Recorded::ReleasedExisting { to } => {
-            json!({ "kind": "released_existing", "claim": to.to_string() })
-        }
-    }
-}
-
 pub fn propose_file(host: &mut Host, path: &Path) -> CliResult<Report> {
     let file = read_file(path)?;
     let input = input(host, &file)?;
     let env = host.ports.env();
     let outcome = propose(&mut host.conn, &env, &Actor::User, input)?;
-    let checks = checks_json(&outcome);
+    let checks = checks_json(&outcome.checks);
     let mut text = vec![format!(
         "proposal {}: {}",
         outcome.proposal_id,
@@ -230,16 +194,7 @@ pub fn propose_file(host: &mut Host, path: &Path) -> CliResult<Report> {
     }
     Ok(Report {
         text: text.join("\n"),
-        json: json!({
-            "proposal": outcome.proposal_id.to_string(),
-            "stage": outcome.stage.as_str(),
-            "checks": checks,
-            "rejection": outcome.rejection,
-            "not_integrated": outcome.not_integrated,
-            "recorded": recorded_json(&outcome.recorded),
-            "quotes": outcome.quotes.iter().map(ToString::to_string).collect::<Vec<_>>(),
-            "claim": claim.as_ref().map(claim_json),
-        }),
+        json: proposal_json(&outcome, claim.as_ref()),
         code: if outcome.rejection.is_some() { 1 } else { 0 },
     })
 }
