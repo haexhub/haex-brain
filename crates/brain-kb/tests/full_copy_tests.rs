@@ -8,7 +8,7 @@ mod common;
 use brain_core::actor::{AccessLevel, Actor};
 use brain_core::error::PortError;
 use brain_core::ids::{BlobId, ModelIdentityId, SourceId};
-use brain_core::ports::{FetchMetadata, Fetched};
+use brain_core::ports::{BlobPort, FetchMetadata, Fetched};
 use brain_kb::full_copy::{add_source_keeping_full_copy, keep_full_copy, FullCopyOutcome};
 use brain_kb::sources::{add_source, RepositoryFile, SourceRequest};
 use brain_kb::KbError;
@@ -88,6 +88,9 @@ fn changed_bytes_give_the_copy_to_the_new_version_and_name_the_earlier_one() {
     assert_eq!(original, BlobId::of(CHANGED.as_bytes()));
     assert!(source_repo::full_copy(&conn, earlier).unwrap().is_none());
     assert!(source_repo::full_copy(&conn, version).unwrap().is_some());
+    assert!(world.blobs.exists(&original).unwrap());
+    let again = keep_full_copy(&mut conn, &world.env(), &Actor::User, source).unwrap();
+    assert_eq!(again.outcome, FullCopyOutcome::Kept { version, original });
 }
 
 #[test]
@@ -167,6 +170,8 @@ fn a_new_source_added_with_the_option_keeps_its_first_version() {
         panic!("expected a kept copy, got {:?}", result.outcome);
     };
     assert_eq!(result.fetched.unwrap().version.id, version);
+    assert_eq!(original, BlobId::of(SOURCE_TEXT.as_bytes()));
+    assert_eq!(world.blobs.get(&original).unwrap(), SOURCE_TEXT.as_bytes());
     assert!(held_here_and_reported(&conn, &world, &original));
 }
 
