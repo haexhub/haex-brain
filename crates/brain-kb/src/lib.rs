@@ -13,6 +13,7 @@ pub mod propose;
 pub mod ratings;
 pub mod read;
 pub mod recheck;
+pub mod removal;
 pub mod sources;
 pub mod upkeep;
 pub mod view;
