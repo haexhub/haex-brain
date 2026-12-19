@@ -2,8 +2,8 @@
 //!
 //! Only `NNNN_name.sql` files are migrations. They run in number order, each in one transaction,
 //! and the applied version is recorded. A file never runs twice, and a file numbered lower than
-//! the highest applied version is refused: numbers are final once merged. The CLI applies
-//! `cli_known_devices.sql` separately and first; the vault includes only the numbered files.
+//! the highest applied version is refused: numbers are final once merged. The vault feeds the
+//! numbered files to its own migration engine after its `known_devices` table.
 
 use rusqlite::{
     hooks::{AuthAction, Authorization},
@@ -16,8 +16,6 @@ use thiserror::Error;
 mod migrate_tests;
 
 include!(concat!(env!("OUT_DIR"), "/schema_files.rs"));
-
-const CLI_KNOWN_DEVICES: &str = "cli_known_devices.sql";
 
 const CREATE_LEDGER: &str = "CREATE TABLE IF NOT EXISTS brain_schema_migrations (
     version INTEGER PRIMARY KEY NOT NULL,
@@ -104,17 +102,6 @@ fn deny_migration_transaction_control(context: rusqlite::hooks::AuthContext<'_>)
 /// The numbered migrations that ship in `schema/`, the same ones the vault includes.
 pub fn shared_migrations() -> Result<Vec<Migration<'static>>, MigrateError> {
     select_numbered(SCHEMA_FILES)
-}
-
-/// Creates the `known_devices` stub of the CLI host. Safe to repeat.
-pub fn apply_cli_known_devices(conn: &Connection) -> Result<(), MigrateError> {
-    let sql = SCHEMA_FILES
-        .iter()
-        .find(|(name, _)| *name == CLI_KNOWN_DEVICES)
-        .map(|(_, sql)| *sql)
-        .expect("schema/cli_known_devices.sql ships with the crate");
-    conn.execute_batch(sql)?;
-    Ok(())
 }
 
 /// Versions recorded as applied, ascending.

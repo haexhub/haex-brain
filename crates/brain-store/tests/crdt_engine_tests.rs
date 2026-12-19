@@ -12,15 +12,12 @@ use std::sync::Arc;
 
 use brain_store::migrate;
 use common::synced_rows::{self, ROWS};
+use common::KNOWN_DEVICES;
 use haex_crdt::{
     Database, DatabaseConfig, MigrationName, SqlCipherKey, StaticDeviceId, StaticMigrationSource,
     TestSigner, DEFAULT_TRIGGER_VERSION,
 };
 use uuid::Uuid;
-
-/// The vault creates `known_devices` in a migration of its own that sorts before every brain
-/// migration; the CLI stub stands in for it.
-const KNOWN_DEVICES: &str = include_str!("../schema/cli_known_devices.sql");
 
 /// A scratch directory removed when the test ends.
 struct Scratch(PathBuf);
@@ -43,7 +40,8 @@ impl Drop for Scratch {
     }
 }
 
-/// `known_devices` first, then the brain's migrations under the names the vault gives them.
+/// `known_devices` first, as the vault creates it in a migration of its own that sorts before
+/// every brain migration, then the brain's migrations under the names the vault gives them.
 fn migration_source() -> Arc<StaticMigrationSource> {
     let mut migrations = BTreeMap::new();
     migrations.insert(

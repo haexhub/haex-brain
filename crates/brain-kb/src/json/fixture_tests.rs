@@ -52,7 +52,10 @@ pub fn set<'a>(names: &[&'a str]) -> BTreeSet<&'a str> {
 pub fn db() -> Connection {
     let mut conn = Connection::open_in_memory().unwrap();
     conn.pragma_update(None, "foreign_keys", true).unwrap();
-    migrate::apply_cli_known_devices(&conn).unwrap();
+    conn.execute_batch(include_str!(
+        "../../../brain-store/tests/common/known_devices.sql"
+    ))
+    .unwrap();
     migrate::migrate(&mut conn, &migrate::shared_migrations().unwrap()).unwrap();
     conn.execute(
         "INSERT INTO known_devices (vault_device_uuid) VALUES (?1)",

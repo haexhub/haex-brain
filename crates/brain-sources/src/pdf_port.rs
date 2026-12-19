@@ -1,5 +1,5 @@
-//! PDF documents (FR-052). The text comes from `PdfTextPort`, in both hosts from
-//! [`extract_pdf_text`]; the command-line tool reaches it through [`NativePdfText`]. The quote
+//! PDF documents (FR-052). The text comes from `PdfTextPort`, in the vault from
+//! [`extract_pdf_text`], which [`NativePdfText`] wraps as a port. The quote
 //! check runs against that text, and its page boundaries give the page count and a quote's page.
 //! The original file and its text are kept only as a full copy (FR-096). A PDF from which no
 //! usable text comes (no letter or digit at all, as with a scan without a text layer) is refused
@@ -75,7 +75,7 @@ fn archive_pdf_with_empty_text(
     archiver.store(source, retrieved, reading)
 }
 
-/// `PdfTextPort` of the command-line tool over [`extract_pdf_text`].
+/// `PdfTextPort` over [`extract_pdf_text`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NativePdfText;
 
@@ -92,9 +92,9 @@ fn failed(detail: impl std::fmt::Display) -> PortError {
     }
 }
 
-/// The text of a PDF, page by page, as both hosts extract it (research R7): the vault's brain
-/// entry point (T064) calls this routine too, so the same file gives the same text, page starts and extractor version
-/// in the command-line tool and in the vault. The whole text is returned, never cut, since a
+/// The text of a PDF, page by page, as the vault extracts it (research R7): the vault's brain
+/// entry point (T064) calls this routine, so the same file gives the same text, page starts and
+/// extractor version on every device. The whole text is returned, never cut, since a
 /// quote is checked against all of it (FR-037).
 ///
 /// A file encrypted without a user password is opened with the empty one. The pages are

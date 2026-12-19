@@ -37,8 +37,8 @@ pub enum Revalidation {
     NotPermitted { locator: String },
 }
 
-/// Checks one quote against its source fetched again (`brain sources verify`, FR-097). A quote
-/// that was permanently removed cannot be checked.
+/// Checks one quote against its source fetched again (FR-097). A quote that was permanently
+/// removed cannot be checked.
 pub fn recheck_quote(
     conn: &mut Connection,
     env: &Env<'_>,

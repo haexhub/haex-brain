@@ -24,6 +24,9 @@ use brain_store::source_repo::SourceType;
 use brain_store::wiki_repo::{PageKind, Recorded};
 use rusqlite::Connection;
 
+/// The `known_devices` table of the brain-store tests, created before the shared migrations.
+const KNOWN_DEVICES: &str = include_str!("../../../brain-store/tests/common/known_devices.sql");
+
 pub const DEVICE: &str = "0b6c1a52-3f1e-4d34-9d3a-6c1b7e3c9a10";
 pub const OTHER_DEVICE: &str = "5f0e0c8a-9a52-4a0e-8c2f-0a5d9d5f7b11";
 
@@ -44,7 +47,7 @@ pub fn vocabulary() -> &'static Vocabulary {
 pub fn db() -> Connection {
     let mut conn = Connection::open_in_memory().unwrap();
     conn.pragma_update(None, "foreign_keys", true).unwrap();
-    migrate::apply_cli_known_devices(&conn).unwrap();
+    conn.execute_batch(KNOWN_DEVICES).unwrap();
     migrate::migrate(&mut conn, &migrate::shared_migrations().unwrap()).unwrap();
     for device in [DEVICE, OTHER_DEVICE] {
         conn.execute(

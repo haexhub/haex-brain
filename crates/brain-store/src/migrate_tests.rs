@@ -32,7 +32,7 @@ fn has_table(conn: &Connection, name: &str) -> bool {
 fn only_numbered_sql_files_are_selected_and_they_come_sorted() {
     let files = [
         ("0002_sources.sql", "B"),
-        ("cli_known_devices.sql", "STUB"),
+        ("notes.sql", "not numbered"),
         ("0000_base.sql", "A"),
         ("README.md", "doc"),
         ("1_short.sql", "x"),
@@ -187,29 +187,27 @@ fn transaction_control_in_a_migration_is_rejected_and_partial_changes_roll_back(
 // ---- shipped schema ----
 
 #[test]
-fn shipped_migrations_are_the_numbered_files_without_the_cli_stub() {
+fn shipped_migrations_are_the_numbered_files() {
     let shipped = shared_migrations().unwrap();
     assert!(!shipped.is_empty());
     assert_eq!(shipped[0].name, "0000_base.sql");
-    assert!(shipped.iter().all(|m| m.name != "cli_known_devices.sql"));
     assert!(shipped
         .windows(2)
         .all(|pair| pair[0].version < pair[1].version));
-    assert!(SCHEMA_FILES
-        .iter()
-        .any(|(name, _)| *name == "cli_known_devices.sql"));
 }
 
-fn cli_connection() -> Connection {
+/// A connection with the tests' `known_devices` table and every shipped migration.
+fn migrated_connection() -> Connection {
     let mut conn = connection();
-    apply_cli_known_devices(&conn).unwrap();
+    conn.execute_batch(include_str!("../tests/common/known_devices.sql"))
+        .unwrap();
     migrate(&mut conn, &shared_migrations().unwrap()).unwrap();
     conn
 }
 
 #[test]
-fn every_numbered_file_applies_to_a_fresh_connection_with_the_stub_present() {
-    let conn = cli_connection();
+fn every_numbered_file_applies_to_a_fresh_connection_with_known_devices_present() {
+    let conn = migrated_connection();
     let shipped = shared_migrations().unwrap();
     let applied = applied_versions(&conn).unwrap();
     assert_eq!(
@@ -228,27 +226,8 @@ fn every_numbered_file_applies_to_a_fresh_connection_with_the_stub_present() {
 }
 
 #[test]
-fn the_cli_stub_is_not_a_numbered_migration_and_can_be_applied_again() {
-    let conn = connection();
-    apply_cli_known_devices(&conn).unwrap();
-    apply_cli_known_devices(&conn).unwrap();
-    assert!(has_table(&conn, "known_devices"));
-    assert!(!has_table(&conn, "brain_schema_migrations"));
-}
-
-#[test]
-fn the_cli_stub_accepts_a_registered_device() {
-    let conn = cli_connection();
-    conn.execute(
-        "INSERT INTO known_devices (vault_device_uuid) VALUES ('0b6c1a52-3f1e-4d34-9d3a-6c1b7e3c9a10')",
-        [],
-    )
-    .unwrap();
-}
-
-#[test]
 fn removed_content_keeps_hashes_never_file_contents() {
-    let conn = cli_connection();
+    let conn = migrated_connection();
     let hash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
     // A hash mapping needs its removal record.
@@ -304,7 +283,7 @@ fn insert_location(conn: &Connection, device: &str) -> rusqlite::Result<usize> {
 
 #[test]
 fn a_blob_location_write_succeeds_for_the_registered_device_and_is_rejected_for_another() {
-    let conn = cli_connection();
+    let conn = migrated_connection();
     conn.execute(
         "INSERT INTO known_devices (vault_device_uuid) VALUES (?1)",
         [REGISTERED],
@@ -329,7 +308,7 @@ fn foreign_key_targets(conn: &Connection, table: &str) -> Vec<(String, String)> 
 
 #[test]
 fn device_local_tables_reference_known_devices_and_synchronised_tables_never_reference_them() {
-    let conn = cli_connection();
+    let conn = migrated_connection();
     let mut checked_local = 0;
     for table in tables(&conn) {
         let virtual_table: bool = conn
@@ -363,7 +342,7 @@ fn device_local_tables_reference_known_devices_and_synchronised_tables_never_ref
 
 #[test]
 fn the_archive_location_report_is_synchronised() {
-    let conn = cli_connection();
+    let conn = migrated_connection();
     assert!(has_table(&conn, "archive_location_report"));
     let columns: Vec<String> = conn
         .prepare("SELECT name FROM pragma_table_info('archive_location_report') ORDER BY cid")
@@ -425,7 +404,7 @@ fn page_link_immutability_is_added_to_databases_that_already_applied_wiki_migrat
 
 #[test]
 fn the_evidence_tables_are_shipped_synchronised_and_versions_hold_no_content() {
-    let conn = cli_connection();
+    let conn = migrated_connection();
     for table in [
         "source_extraction",
         "full_copy",
