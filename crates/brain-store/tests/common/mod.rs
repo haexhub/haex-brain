@@ -5,8 +5,7 @@
 use brain_store::migrate;
 use rusqlite::{Connection, ToSql};
 
-/// The test's `known_devices` table, shared with the tests of brain-kb.
-pub const KNOWN_DEVICES: &str = include_str!("known_devices.sql");
+pub use crdt_db::KNOWN_DEVICES;
 
 /// A device registered in `known_devices`.
 pub const DEVICE: &str = "0b6c1a52-3f1e-4d34-9d3a-6c1b7e3c9a10";
@@ -47,5 +46,6 @@ pub fn failure(conn: &Connection, sql: &str, params: &[&dyn ToSql]) -> String {
 }
 
 pub mod crdt;
+pub mod crdt_db;
 pub mod fixtures;
 pub mod synced_rows;
