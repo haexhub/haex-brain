@@ -1,56 +1,67 @@
 # Quickstart: Validating the Plan Story by Story
 
-How to see each story work once the matching tasks are done. All commands use the CLI contract in [contracts/cli.md](contracts/cli.md); the same flows run through the chat tools in the vault. Nothing here is implementation; it is the order in which to prove the design.
+How to see each story work once the matching tasks are done. The vault is the only host (owner decision 2026-12-19), so each scenario is proven twice: once as an integration test of the crates on a haex-crdt test database (the test named with the story), and once by hand in the vault through the chat tools of [contracts/chat-tools.md](contracts/chat-tools.md). Nothing here is implementation; it is the order in which to prove the design.
 
 ## Prerequisites
 
-- Rust toolchain; clone of this repository; a scratch directory for `--data`.
-- A model endpoint for the steps that call a model (any OpenAI-compatible local server), or recorded outputs from `evals/` for replay.
-- For network steps, one permitted source in the config file; otherwise knowledge enters only through supplied files.
+- Rust toolchain and a clone of this repository for the integration tests; they open a temporary haex-crdt database with the test signer and use the fakes of `brain_core::ports_fakes` or recorded outputs from `evals/`, so they need no model endpoint and no network.
+- For the vault steps: a haex-vault build with the brain tasks of its User Story 1 merged, a loaded model for the steps that call a model, and, for network steps, one permitted source in the vault-wide setting; otherwise knowledge enters only through supplied files.
 
 ## Story 1: a claim carries its origin
+
+Integration test: `crates/brain-kb/tests/story1_tests.rs`. In the vault: `brain_propose`, `brain_where_from`, `brain_verify` and `brain_keep_full_copy`.
 
 1. Add a small text file as a source and propose a structured, frame-independent claim with a quote from it.
 2. Expect: stage `integrated`, quote verified against the source's extracted text, an evidence excerpt stored (the paragraph around the quote, at most 1500 characters, quote inside), credibility shown with the source marked `unrated`, and no file written under `brain/`.
 3. Alter the quote by one word and propose again. Expect: rejection with the reason "quote not found".
-4. Run `brain wiki show` on the claim. Expect: quote, evidence excerpt with its offsets, source-version fingerprint (original hash, size, content type), source-extraction fingerprint (text hash, extractor version), retrieval time.
-5. Change the file and run `brain sources verify <quote-id>`. Expect: a second source version; the first keeps its fingerprint and the claim keeps its excerpt and is marked to be rechecked.
-6. Remove the file and run `brain sources verify <quote-id>` again. Expect: "verified on <date> against version <hash>, original no longer reachable", the excerpt still shown, no fresh verification.
-7. Add another text file with `brain sources add <locator> --keep-full-copy`. Expect: a full copy under `brain/` and an archive location report for this device; a source added without the option has neither.
+4. Ask where the claim comes from (`where_from`). Expect: quote, evidence excerpt with its offsets, source-version fingerprint (original hash, size, content type), source-extraction fingerprint (text hash, extractor version), retrieval time.
+5. Change the file and re-check the quote (`recheck_quote`, `brain_verify`). Expect: a second source version; the first keeps its fingerprint and the claim keeps its excerpt and is marked to be rechecked.
+6. Remove the file and re-check the quote again. Expect: "verified on <date> against version <hash>, original no longer reachable", the excerpt still shown, no fresh verification.
+7. Add another text file as a source and keep a full copy of it (`brain_keep_full_copy`). Expect: a full copy under `brain/` and an archive location report for this device; a source added without a full copy has neither.
 
 ## Story 2: contradictions are found at intake
 
+Integration test: `crates/brain-run/tests/story2_tests.rs`. In the vault: `brain_propose`, `brain_disagreements` and `brain_ask`.
+
 1. Integrate "boiling point of water at 1 atm is 100 degrees Celsius" with a source.
 2. Propose a second claim with the same subject, property and scope but another value.
-3. Expect: a Disagreement linking both; `brain ask` shows both sides with their sources.
+3. Expect: a Disagreement linking both; `ask` shows both sides with their sources.
 4. Propose two opinions on one topic. Expect: a viewpoint overview, no decision requested.
 
 ## Story 3: coordinated task
 
+Integration test: `crates/brain-run/tests/story3_tests.rs`, with recorded model outputs. In the vault: `brain_solve`.
+
 1. Fill the three wikis from the fixtures in `evals/black-hole`.
-2. `brain run "build a black hole simulation in JavaScript"`.
+2. Solve "build a black hole simulation in JavaScript".
 3. Expect: a runnable result; the report names JavaScript, physics and mathematics, the claims each used and the frames; a mixed-convention fixture (geometric against SI units) is reported before delivery.
 
 ## Story 4: automatic checks
+
+Integration test: `crates/brain-run/tests/story4_tests.rs`.
 
 1. After the run in Story 3, inspect the `Check` entries: code runs headlessly, reference values match within tolerance, conserved quantity holds.
 2. Break the reference value in the fixture. Expect: failed check, a bounded number of revision attempts, and an explicit report of any part without an automatic check.
 
 ## Story 5: evaluation tasks and replay
 
-1. After any run, use `brain eval list`. Expect one evaluation task per run, failures included.
-2. `brain eval replay <task> --outputs recorded` with the recorded outputs. Expect an identical outcome; no model endpoint is needed.
-3. Replay with `--model <identity>`. Expect a stored second result next to the first and a better/equal/worse comparison. Use `--wiki-state <current|ref>` to select the current or an earlier wiki state.
-4. `brain export training` on the passed runs. Expect JSON Lines with model identity and marked wiki-claim parts, and no failed runs.
+Integration test: `crates/brain-run/tests/story5_tests.rs`. Where evaluations run by hand is decided with the Story 5 milestone (owner decision 2026-12-19).
+
+1. After any run, list the evaluation tasks. Expect one evaluation task per run, failures included.
+2. Replay a task with its recorded outputs. Expect an identical outcome; no model is needed.
+3. Replay with a named comparison model. Expect a stored second result next to the first and a better/equal/worse comparison. Select the current or an earlier wiki state for the replay.
+4. Export the passed runs for training. Expect JSON Lines with model identity and marked wiki-claim parts, and no failed runs.
 
 ## Story 6: research
+
+Integration test: `crates/brain-run/tests/story6_tests.rs`. In the vault: `brain_research`.
 
 1. Ask for a topic absent from all wikis with one source permitted.
 2. Expect: fingerprinted sources with an evidence excerpt per quote, proposals through the same intake, new claims in the right wiki, and a result that uses them. With no permitted source, expect a statement of the missing knowledge and no fetch.
 
 ## Story 9: other agents and models
 
-1. Switch the assistant's own model off (CLI: no model endpoint configured). Run `brain ask`, `brain wiki search`, `brain sources verify` and `brain history list` (the last arrives with T118 in Story 5). Expect all to work.
+1. Switch the assistant's own model off (in the tests, no `ModelPort` exists in `brain-kb` at all). Ask, search, re-check a quote and read an earlier wiki state (the last arrives with T118 in Story 5). Expect all to work.
 2. Propose a structured claim without a model. Expect the same pass or fail as with the model.
 3. Connect a second agent through the vault's MCP server with the `knowledge` group set to read: it gets answers with provenance, disagreements and the "quoted data" marking; with the group off it gets nothing and the attempt is logged; with read and propose its proposal appears unrated, attributed to it, and is not integrated before the checks.
 
