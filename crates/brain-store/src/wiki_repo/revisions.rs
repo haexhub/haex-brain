@@ -153,41 +153,6 @@ fn insert_structured(
     Ok(())
 }
 
-fn read_structured(db: &mut impl Query, revision: &str) -> StoreResult<Option<StructuredValue>> {
-    let row = db.query_row(
-        "SELECT subject, property, value, scope, qualifiers, polarity, qualification,
-                bound_qualifiers, position FROM structured_value WHERE claim_revision_id = ?1",
-        &[&revision],
-        |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, String>(6)?,
-                row.get::<_, String>(7)?,
-                row.get::<_, Option<String>>(8)?,
-            ))
-        },
-    )?;
-    row.map(|c| {
-        Ok(StructuredValue {
-            subject: from_json("subject", &c.0)?,
-            property: c.1.map(|p| from_json("property", &p)).transpose()?,
-            value: from_json("value", &c.2)?,
-            scope: from_json("scope", &c.3)?,
-            qualifiers: from_json("qualifiers", &c.4)?,
-            polarity: parse_enum::<Polarity>("polarity", &c.5)?,
-            qualification: from_json("qualification", &c.6)?,
-            bound_qualifiers: from_json("bound_qualifiers", &c.7)?,
-            position: c.8.map(|p| from_json("position", &p)).transpose()?,
-        })
-    })
-    .transpose()
-}
-
 /// Appends a revision to a claim. The first revision has no parent; every later one names an
 /// existing revision of the same claim, so history is a DAG and nothing is replaced. The content
 /// keeps the class of its claim.
@@ -279,10 +244,12 @@ fn check_parent(db: &mut impl Query, revision: &NewRevision<'_>) -> StoreResult<
     }
 }
 
-const REVISION_COLUMNS: &str = "id, claim_id, parent_revision_id, text, duplicate_key,
-     author_kind, author_ref, reason, at";
+const REVISION_COLUMNS: &str = "claim_revision.id, claim_revision.claim_id,
+     claim_revision.parent_revision_id, claim_revision.text, claim_revision.duplicate_key,
+     claim_revision.author_kind, claim_revision.author_ref, claim_revision.reason,
+     claim_revision.at";
 
-/// The columns of a revision row, read before its structured value, which is another query.
+/// A revision and its optional structured value, read from one statement snapshot.
 struct RevisionRow {
     id: String,
     claim: String,
@@ -293,6 +260,17 @@ struct RevisionRow {
     reference: String,
     reason: String,
     at: String,
+    structured: (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ),
 }
 
 fn revision_row(row: &Row<'_>) -> rusqlite::Result<RevisionRow> {
@@ -306,21 +284,56 @@ fn revision_row(row: &Row<'_>) -> rusqlite::Result<RevisionRow> {
         reference: row.get(6)?,
         reason: row.get(7)?,
         at: row.get(8)?,
+        structured: (
+            row.get(9)?,
+            row.get(10)?,
+            row.get(11)?,
+            row.get(12)?,
+            row.get(13)?,
+            row.get(14)?,
+            row.get(15)?,
+            row.get(16)?,
+            row.get(17)?,
+        ),
     })
 }
 
-fn revision_from(db: &mut impl Query, row: RevisionRow) -> StoreResult<StoredRevision> {
+fn revision_from(row: RevisionRow) -> StoreResult<StoredRevision> {
     let content = match row.text {
         Some(text) => Content::FreeText(text),
-        None => Content::Structured(read_structured(db, &row.id)?.ok_or_else(|| {
-            StoreError::Corrupt {
-                field: "structured_value",
-                reason: format!(
-                    "revision {} has neither text nor a structured value",
-                    row.id
-                ),
-            }
-        })?),
+        None => {
+            let (
+                Some(subject),
+                property,
+                Some(value),
+                Some(scope),
+                Some(qualifiers),
+                Some(polarity),
+                Some(qualification),
+                Some(bound_qualifiers),
+                position,
+            ) = row.structured
+            else {
+                return Err(StoreError::Corrupt {
+                    field: "structured_value",
+                    reason: format!(
+                        "revision {} has neither text nor a structured value",
+                        row.id
+                    ),
+                });
+            };
+            Content::Structured(StructuredValue {
+                subject: from_json("subject", &subject)?,
+                property: property.map(|p| from_json("property", &p)).transpose()?,
+                value: from_json("value", &value)?,
+                scope: from_json("scope", &scope)?,
+                qualifiers: from_json("qualifiers", &qualifiers)?,
+                polarity: parse_enum::<Polarity>("polarity", &polarity)?,
+                qualification: from_json("qualification", &qualification)?,
+                bound_qualifiers: from_json("bound_qualifiers", &bound_qualifiers)?,
+                position: position.map(|p| from_json("position", &p)).transpose()?,
+            })
+        }
     };
     Ok(StoredRevision {
         id: uuid("revision id", &row.id)?,
@@ -341,16 +354,21 @@ fn revision_from(db: &mut impl Query, row: RevisionRow) -> StoreResult<StoredRev
 pub fn revisions(db: &mut impl Query, claim: ClaimId) -> StoreResult<Vec<StoredRevision>> {
     let rows = db.query_map(
         &format!(
-            "SELECT {REVISION_COLUMNS} FROM claim_revision
+            "SELECT {REVISION_COLUMNS}, structured_value.subject, structured_value.property,
+                    structured_value.value, structured_value.scope, structured_value.qualifiers,
+                    structured_value.polarity, structured_value.qualification,
+                    structured_value.bound_qualifiers, structured_value.position
+             FROM claim_revision
+             LEFT JOIN structured_value ON structured_value.claim_revision_id = claim_revision.id
              WHERE claim_id = ?1
                AND NOT EXISTS (SELECT 1 FROM removed_content WHERE id = claim_revision.id
                                AND kind = 'claim_revision')
-             ORDER BY at, id"
+             ORDER BY claim_revision.at, claim_revision.id"
         ),
         &[&claim.to_string()],
         revision_row,
     )?;
-    rows.into_iter().map(|row| revision_from(db, row)).collect()
+    rows.into_iter().map(revision_from).collect()
 }
 
 const CURRENT_FILTER: &str = "claim_id = ?1 AND NOT EXISTS (
@@ -364,13 +382,19 @@ pub fn current_revision(
 ) -> StoreResult<Option<StoredRevision>> {
     db.query_row(
         &format!(
-            "SELECT {REVISION_COLUMNS} FROM claim_revision WHERE {CURRENT_FILTER}
-             ORDER BY at DESC, id DESC LIMIT 1"
+            "SELECT {REVISION_COLUMNS}, structured_value.subject, structured_value.property,
+                    structured_value.value, structured_value.scope, structured_value.qualifiers,
+                    structured_value.polarity, structured_value.qualification,
+                    structured_value.bound_qualifiers, structured_value.position
+             FROM claim_revision
+             LEFT JOIN structured_value ON structured_value.claim_revision_id = claim_revision.id
+             WHERE {CURRENT_FILTER}
+             ORDER BY claim_revision.at DESC, claim_revision.id DESC LIMIT 1"
         ),
         &[&claim.to_string()],
         revision_row,
     )?
-    .map(|row| revision_from(db, row))
+    .map(revision_from)
     .transpose()
 }
 
