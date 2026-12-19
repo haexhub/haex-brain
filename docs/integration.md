@@ -7,7 +7,7 @@ holds no domain logic; it embeds the crates of this workspace and supplies what 
 
 The vault feeds the numbered migrations of `brain_store::migrate::shared_migrations()` into its
 haex-crdt migration engine; its ledger `haex_app_migrations_no_sync` is the only one (task T066).
-brain's own ledger `brain_schema_migrations` goes with T063v (research R17).
+brain keeps no ledger of its own (T063v, research R17).
 
 haex-crdt sets three conditions on these files (task T141l): it runs a migration one statement at
 a time, split at its statement-breakpoint marker lines; it parses every CREATE TABLE, and its

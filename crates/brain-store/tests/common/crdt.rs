@@ -7,7 +7,6 @@
 
 #![allow(dead_code)]
 
-use brain_store::migrate;
 use rusqlite::Connection;
 
 /// The row's hybrid logical clock.
@@ -32,9 +31,7 @@ const BOOKKEEPING: &str = "
 /// does not end in `_no_sync`. Virtual tables and their shadow tables are not ordinary.
 pub fn synced_tables() -> Vec<String> {
     let conn = Connection::open_in_memory().unwrap();
-    for migration in migrate::shared_migrations().unwrap() {
-        conn.execute_batch(migration.sql).unwrap();
-    }
+    super::apply_shared_migrations(&conn);
     let mut stmt = conn
         .prepare(
             "SELECT name FROM pragma_table_list
