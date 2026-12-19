@@ -5,6 +5,7 @@
 
 pub mod archive_report;
 mod codec;
+pub mod db;
 pub mod error;
 pub mod fts;
 pub mod history_removal;
