@@ -26,6 +26,7 @@ use brain_core::actor::Actor;
 use brain_core::claim::{ClaimType, FactRelease, Position, StructuredValue};
 use brain_core::ids::{ClaimId, RepositoryPath};
 use brain_core::intake::{Check, Content, FrameBasis, FrameLink};
+use brain_kb::json::claim_json;
 use brain_kb::pages::find_page;
 use brain_kb::propose::{propose, ProposalInput, ProposalOutcome, QuoteInput};
 use brain_kb::read::where_from;
@@ -38,7 +39,7 @@ use uuid::Uuid;
 use crate::error::{CliError, CliResult};
 use crate::host::Host;
 use crate::output::Report;
-use crate::render::{claim_json, claim_text};
+use crate::render::claim_text;
 use crate::sources::request;
 
 #[cfg(test)]
