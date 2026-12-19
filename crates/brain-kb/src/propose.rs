@@ -18,6 +18,7 @@ use brain_core::intake::{
 };
 use brain_core::ports::PdfText;
 use brain_core::quote::{evidence_excerpt, repository_excerpt};
+use brain_store::db::Raw;
 use brain_store::fts;
 use brain_store::wiki_repo::{self, IntakeRecord, QuoteEvidence, Recorded};
 use rusqlite::Connection;
@@ -77,7 +78,7 @@ pub fn propose(
     input: ProposalInput,
 ) -> KbResult<ProposalOutcome> {
     require_propose(actor, "propose")?;
-    let page = wiki_repo::page(conn, input.page)?;
+    let page = wiki_repo::page(&mut Raw(conn), input.page)?;
     for quote in &input.quotes {
         env.vocabulary.language(&quote.language)?;
     }
@@ -96,7 +97,7 @@ pub fn propose(
         })
         .collect();
     let draft = draft(actor, &input, &cited);
-    let existing = wiki_repo::existing_claims(conn, page.wiki_id)?;
+    let existing = wiki_repo::existing_claims(&mut Raw(conn), page.wiki_id)?;
     let now = env.clock.now();
     let ctx = Context {
         vocabulary: env.vocabulary,

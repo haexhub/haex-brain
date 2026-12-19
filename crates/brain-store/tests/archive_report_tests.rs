@@ -9,10 +9,11 @@ use brain_core::ports::ClockPort;
 use brain_core::ports_fakes::FixedClock;
 use brain_core::settings::Settings;
 use brain_store::archive_report::{self, ArchiveLocation, Holder};
+use brain_store::db::Raw;
 use brain_store::source_repo;
 use brain_store::time;
 use common::fixtures::*;
-use common::{count, db, rows, DEVICE, OTHER_DEVICE, UNKNOWN_DEVICE};
+use common::{count, crdt_db, db, read_both, rows, DEVICE, OTHER_DEVICE, UNKNOWN_DEVICE};
 use rusqlite::Connection;
 
 const DAY: i64 = 86_400;
@@ -115,7 +116,7 @@ fn adding_a_file_records_its_location_and_reports_it() {
     let clock = clock(2_000_000);
     archive_report::file_added(&conn, DEVICE, &hash, "al/pha", &clock).unwrap();
 
-    let location = source_repo::blob_location(&conn, DEVICE, &hash)
+    let location = source_repo::blob_location(&mut Raw(&conn), DEVICE, &hash)
         .unwrap()
         .unwrap();
     assert_eq!((location.path.as_str(), location.present), ("al/pha", true));
@@ -135,7 +136,7 @@ fn removing_a_file_marks_it_absent_and_reports_that() {
     archive_report::file_absent(&conn, DEVICE, &hash, &clock).unwrap();
 
     assert!(
-        !source_repo::blob_location(&conn, DEVICE, &hash)
+        !source_repo::blob_location(&mut Raw(&conn), DEVICE, &hash)
             .unwrap()
             .unwrap()
             .present
@@ -169,12 +170,18 @@ fn report(conn: &Connection, device: &str, hash: &BlobId, present: bool, seconds
 
 #[test]
 fn a_fresh_positive_report_names_the_holder_with_its_date() {
-    let conn = db();
+    let (test, conn) = crdt_db("a-fresh-positive-report");
     let hash = blob(&conn, b"alpha");
     report(&conn, OTHER_DEVICE, &hash, true, 1_000_000);
     let now = clock(1_000_000 + 10 * DAY);
     assert_eq!(
-        archive_report::location_of(&conn, &hash, &Settings::default(), &now).unwrap(),
+        read_both!(test, |db| archive_report::location_of(
+            db,
+            &hash,
+            &Settings::default(),
+            &now
+        ))
+        .unwrap(),
         ArchiveLocation::Known {
             holders: vec![Holder {
                 device: OTHER_DEVICE.into(),
@@ -186,12 +193,18 @@ fn a_fresh_positive_report_names_the_holder_with_its_date() {
 
 #[test]
 fn a_report_is_fresh_only_while_it_is_younger_than_the_configured_age() {
-    let conn = db();
+    let (test, conn) = crdt_db("a-report-is-fresh");
     let hash = blob(&conn, b"alpha");
     report(&conn, OTHER_DEVICE, &hash, true, 1_000_000);
     let known = |now: i64, days: u32| {
         matches!(
-            archive_report::location_of(&conn, &hash, &settings(days), &clock(now)).unwrap(),
+            read_both!(test, |db| archive_report::location_of(
+                db,
+                &hash,
+                &settings(days),
+                &clock(now)
+            ))
+            .unwrap(),
             ArchiveLocation::Known { .. }
         )
     };
@@ -210,15 +223,15 @@ fn a_report_is_fresh_only_while_it_is_younger_than_the_configured_age() {
 
 #[test]
 fn a_stale_report_says_unknown_but_still_shows_when_it_was_last_checked() {
-    let conn = db();
+    let (test, conn) = crdt_db("a-stale-report-says");
     let hash = blob(&conn, b"alpha");
     report(&conn, OTHER_DEVICE, &hash, true, 1_000_000);
-    let location = archive_report::location_of(
-        &conn,
+    let location = read_both!(test, |db| archive_report::location_of(
+        db,
         &hash,
         &Settings::default(),
         &clock(1_000_000 + 90 * DAY),
-    )
+    ))
     .unwrap();
     assert_eq!(
         location,
@@ -230,7 +243,7 @@ fn a_stale_report_says_unknown_but_still_shows_when_it_was_last_checked() {
 
 #[test]
 fn without_any_report_the_location_is_unknown() {
-    let conn = db();
+    let (test, conn) = crdt_db("without-any-report-the");
     let hash = blob(&conn, b"alpha");
     // acquired_on_device is recorded provenance and is no proof of presence.
     assert_eq!(
@@ -242,18 +255,30 @@ fn without_any_report_the_location_is_unknown() {
         1
     );
     assert_eq!(
-        archive_report::location_of(&conn, &hash, &Settings::default(), &clock(1)).unwrap(),
+        read_both!(test, |db| archive_report::location_of(
+            db,
+            &hash,
+            &Settings::default(),
+            &clock(1)
+        ))
+        .unwrap(),
         ArchiveLocation::Unknown { last_checked: None }
     );
 }
 
 #[test]
 fn a_fresh_negative_report_is_no_holder() {
-    let conn = db();
+    let (test, conn) = crdt_db("a-fresh-negative-report");
     let hash = blob(&conn, b"alpha");
     report(&conn, OTHER_DEVICE, &hash, false, 1_000_000);
     assert_eq!(
-        archive_report::location_of(&conn, &hash, &Settings::default(), &clock(1_000_100)).unwrap(),
+        read_both!(test, |db| archive_report::location_of(
+            db,
+            &hash,
+            &Settings::default(),
+            &clock(1_000_100)
+        ))
+        .unwrap(),
         ArchiveLocation::Unknown {
             last_checked: Some(at(1_000_000))
         }
@@ -262,16 +287,16 @@ fn a_fresh_negative_report_is_no_holder() {
 
 #[test]
 fn only_the_fresh_positive_reports_of_several_devices_count() {
-    let conn = db();
+    let (test, conn) = crdt_db("only-the-fresh-positive");
     let hash = blob(&conn, b"alpha");
     report(&conn, DEVICE, &hash, true, 1_000_000 + 20 * DAY);
     report(&conn, OTHER_DEVICE, &hash, true, 1_000_000);
-    let location = archive_report::location_of(
-        &conn,
+    let location = read_both!(test, |db| archive_report::location_of(
+        db,
         &hash,
         &Settings::default(),
         &clock(1_000_000 + 40 * DAY),
-    )
+    ))
     .unwrap();
     assert_eq!(
         location,

@@ -8,6 +8,7 @@ use rusqlite::{params, Connection};
 
 use crate::archive_report::mark_reported_absent;
 use crate::codec::{exists, require_device};
+use crate::db::Raw;
 use crate::error::{StoreError, StoreResult};
 
 /// What applying removals did on this device, per full-copy file hash.
@@ -32,7 +33,7 @@ pub fn apply_pending_removals(
     device: &str,
     clock: &dyn ClockPort,
 ) -> StoreResult<ApplyReport> {
-    require_device(conn, device)?;
+    require_device(&mut Raw(conn), device)?;
     let mut stmt =
         conn.prepare("SELECT DISTINCT sha256 FROM removed_content_blob ORDER BY sha256")?;
     let hashes = stmt
@@ -57,7 +58,7 @@ pub(super) fn apply_hashes(
         }
         seen.push(hash);
         let held = exists(
-            conn,
+            &mut Raw(conn),
             "SELECT 1 FROM full_copy WHERE original_blob = ?1
              UNION ALL SELECT 1 FROM full_copy_extraction WHERE text_blob = ?1",
             &[&hash.as_str()],

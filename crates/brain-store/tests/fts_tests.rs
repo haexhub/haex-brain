@@ -5,15 +5,16 @@ mod common;
 
 use brain_core::claim::{Atom, ClaimStatus, Measure, Value};
 use brain_core::intake::Content;
+use brain_store::db::Raw;
 use brain_store::fts::{self, lookup_key};
 use brain_store::wiki_repo::{self, Author, NewRevision};
 use brain_store::StoreError;
 use common::fixtures::*;
-use common::{count, db, rows, DEVICE, OTHER_DEVICE, UNKNOWN_DEVICE};
+use common::{count, db, read_both, rows, DEVICE, OTHER_DEVICE, UNKNOWN_DEVICE};
 use rusqlite::Connection;
 
 fn hits(conn: &Connection, device: &str, query: &str) -> Vec<String> {
-    fts::search(conn, device, query, 20)
+    fts::search(&mut Raw(conn), device, query, 20)
         .unwrap()
         .into_iter()
         .map(|hit| hit.claim_id.to_string())
@@ -152,7 +153,9 @@ fn a_retired_claim_leaves_the_index_when_it_is_reindexed() {
 fn the_index_follows_the_current_revision() {
     let (mut conn, version) = seeded();
     let claim = add_free_text_claim(&mut conn, version, 100, "Das Pendel schwingt.");
-    let first = wiki_repo::current_revision(&conn, claim).unwrap().unwrap();
+    let first = wiki_repo::current_revision(&mut Raw(&conn), claim)
+        .unwrap()
+        .unwrap();
     let changed = Content::FreeText("Das Pendel ruht in der Mitte.".into());
     wiki_repo::append_revision(
         &conn,
@@ -190,7 +193,7 @@ fn an_unregistered_device_cannot_hold_an_index() {
 
 #[test]
 fn equal_matches_come_back_in_a_fixed_order_by_claim_id() {
-    let (mut conn, version) = seeded();
+    let (test, mut conn, version) = seeded_crdt("equal-matches-come-back");
     for n in [105, 103, 104, 101, 102] {
         add_free_text_claim(&mut conn, version, n, "Das Pendel schwingt.");
     }
@@ -203,12 +206,17 @@ fn equal_matches_come_back_in_a_fixed_order_by_claim_id() {
     for _ in 0..3 {
         assert_eq!(hits(&conn, DEVICE, "pendel"), first);
     }
-    assert_eq!(fts::search(&conn, DEVICE, "pendel", 2).unwrap().len(), 2);
+    assert_eq!(
+        read_both!(test, |db| fts::search(db, DEVICE, "pendel", 2))
+            .unwrap()
+            .len(),
+        2
+    );
 }
 
 #[test]
 fn query_text_is_data_not_fts_syntax() {
-    let (mut conn, version) = seeded();
+    let (test, mut conn, version) = seeded_crdt("query-text-is-data");
     add_free_text_claim(&mut conn, version, 100, "Das Pendel schwingt.");
     fts::rebuild(&mut conn, DEVICE).unwrap();
     for query in [
@@ -222,7 +230,7 @@ fn query_text_is_data_not_fts_syntax() {
         "   ",
         "\"\"",
     ] {
-        let result = fts::search(&conn, DEVICE, query, 5);
+        let result = read_both!(test, |db| fts::search(db, DEVICE, query, 5));
         assert!(result.is_ok(), "{query:?}: {result:?}");
     }
     assert_eq!(
@@ -236,30 +244,43 @@ fn query_text_is_data_not_fts_syntax() {
 
 #[test]
 fn a_structured_claim_is_found_by_its_subject_and_property() {
-    let (mut conn, version) = seeded();
+    let (test, mut conn, version) = seeded_crdt("a-structured-claim-is");
     let claim = add_structured_claim(&mut conn, version, 100, 0.5);
     let subject = Atom::Surface("pendel".into());
 
-    let found = fts::lookup_structured(&conn, &subject, Some(&Atom::Term("mass".into()))).unwrap();
+    let found = read_both!(test, |db| fts::lookup_structured(
+        db,
+        &subject,
+        Some(&Atom::Term("mass".into()))
+    ))
+    .unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].claim_id, claim);
-    let revision = wiki_repo::current_revision(&conn, claim).unwrap().unwrap();
+    let revision = read_both!(test, |db| wiki_repo::current_revision(db, claim))
+        .unwrap()
+        .unwrap();
     assert_eq!(found[0].revision_id, revision.id);
 
     assert_eq!(
-        fts::lookup_structured(&conn, &subject, None).unwrap().len(),
+        read_both!(test, |db| fts::lookup_structured(db, &subject, None))
+            .unwrap()
+            .len(),
         1
     );
-    assert!(
-        fts::lookup_structured(&conn, &subject, Some(&Atom::Term("length".into())))
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        fts::lookup_structured(&conn, &Atom::Surface("Feder".into()), None)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(read_both!(test, |db| fts::lookup_structured(
+        db,
+        &subject,
+        Some(&Atom::Term("length".into()))
+    ))
+    .unwrap()
+    .is_empty());
+    assert!(read_both!(test, |db| fts::lookup_structured(
+        db,
+        &Atom::Surface("Feder".into()),
+        None
+    ))
+    .unwrap()
+    .is_empty());
 }
 
 #[test]
@@ -276,9 +297,11 @@ fn the_lookup_key_ignores_case_and_spacing_of_a_phrase_but_not_the_kind_of_atom(
 
 #[test]
 fn the_lookup_sees_only_the_current_revision_of_a_live_claim() {
-    let (mut conn, version) = seeded();
+    let (test, mut conn, version) = seeded_crdt("the-lookup-sees-only");
     let claim = add_structured_claim(&mut conn, version, 100, 0.5);
-    let first = wiki_repo::current_revision(&conn, claim).unwrap().unwrap();
+    let first = read_both!(test, |db| wiki_repo::current_revision(db, claim))
+        .unwrap()
+        .unwrap();
     let mut other = pendulum(0.5);
     other.subject = Atom::Surface("Federpendel".into());
     other.value = Value::Measure(Measure {
@@ -304,42 +327,54 @@ fn the_lookup_sees_only_the_current_revision_of_a_live_claim() {
     )
     .unwrap();
 
-    assert!(
-        fts::lookup_structured(&conn, &Atom::Surface("Pendel".into()), None)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(read_both!(test, |db| fts::lookup_structured(
+        db,
+        &Atom::Surface("Pendel".into()),
+        None
+    ))
+    .unwrap()
+    .is_empty());
     assert_eq!(
-        fts::lookup_structured(&conn, &Atom::Surface("Federpendel".into()), None)
-            .unwrap()
-            .len(),
+        read_both!(test, |db| fts::lookup_structured(
+            db,
+            &Atom::Surface("Federpendel".into()),
+            None
+        ))
+        .unwrap()
+        .len(),
         1
     );
 
     wiki_repo::set_claim_status(&conn, claim, ClaimStatus::Retired).unwrap();
-    assert!(
-        fts::lookup_structured(&conn, &Atom::Surface("Federpendel".into()), None)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(read_both!(test, |db| fts::lookup_structured(
+        db,
+        &Atom::Surface("Federpendel".into()),
+        None
+    ))
+    .unwrap()
+    .is_empty());
 }
 
 #[test]
 fn free_text_claims_have_no_structured_lookup() {
-    let (mut conn, version) = seeded();
+    let (test, mut conn, version) = seeded_crdt("free-text-claims-have");
     add_free_text_claim(&mut conn, version, 100, "Das Pendel schwingt.");
-    assert!(
-        fts::lookup_structured(&conn, &Atom::Surface("Pendel".into()), None)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(read_both!(test, |db| fts::lookup_structured(
+        db,
+        &Atom::Surface("Pendel".into()),
+        None
+    ))
+    .unwrap()
+    .is_empty());
 }
 
 #[test]
 fn the_lookup_picks_the_current_leaf_before_it_filters_by_subject() {
-    let (mut conn, version) = seeded();
+    let (test, mut conn, version) = seeded_crdt("the-lookup-picks-the");
     let claim = add_structured_claim(&mut conn, version, 100, 0.5);
-    let first = wiki_repo::current_revision(&conn, claim).unwrap().unwrap();
+    let first = read_both!(test, |db| wiki_repo::current_revision(db, claim))
+        .unwrap()
+        .unwrap();
     // Two concurrent edits of the first revision: sibling leaves about different subjects.
     for (id, subject, seconds) in [
         (uuid(9_001), "Federpendel", 2_000_000),
@@ -365,11 +400,18 @@ fn the_lookup_picks_the_current_leaf_before_it_filters_by_subject() {
         )
         .unwrap();
     }
-    let current = wiki_repo::current_revision(&conn, claim).unwrap().unwrap();
+    let current = read_both!(test, |db| wiki_repo::current_revision(db, claim))
+        .unwrap()
+        .unwrap();
     assert_eq!(current.id, uuid(9_002), "the later leaf wins");
 
     let lookup = |subject: &str| {
-        fts::lookup_structured(&conn, &Atom::Surface(subject.into()), None).unwrap()
+        read_both!(test, |db| fts::lookup_structured(
+            db,
+            &Atom::Surface(subject.into()),
+            None
+        ))
+        .unwrap()
     };
     assert!(
         lookup("Federpendel").is_empty(),
@@ -383,9 +425,11 @@ fn the_lookup_picks_the_current_leaf_before_it_filters_by_subject() {
 
 #[test]
 fn the_lookup_filters_the_current_leaf_by_property() {
-    let (mut conn, version) = seeded();
+    let (test, mut conn, version) = seeded_crdt("the-lookup-filters-the");
     let claim = add_structured_claim(&mut conn, version, 100, 0.5);
-    let first = wiki_repo::current_revision(&conn, claim).unwrap().unwrap();
+    let first = read_both!(test, |db| wiki_repo::current_revision(db, claim))
+        .unwrap()
+        .unwrap();
     let mut length = pendulum(0.5);
     length.property = Some(Atom::Term("length".into()));
     let content = Content::Structured(length);
@@ -407,15 +451,21 @@ fn the_lookup_filters_the_current_leaf_by_property() {
     .unwrap();
 
     let subject = Atom::Surface("Pendel".into());
-    assert!(
-        fts::lookup_structured(&conn, &subject, Some(&Atom::Term("mass".into())))
-            .unwrap()
-            .is_empty()
-    );
+    assert!(read_both!(test, |db| fts::lookup_structured(
+        db,
+        &subject,
+        Some(&Atom::Term("mass".into()))
+    ))
+    .unwrap()
+    .is_empty());
     assert_eq!(
-        fts::lookup_structured(&conn, &subject, Some(&Atom::Term("length".into())))
-            .unwrap()
-            .len(),
+        read_both!(test, |db| fts::lookup_structured(
+            db,
+            &subject,
+            Some(&Atom::Term("length".into()))
+        ))
+        .unwrap()
+        .len(),
         1
     );
 }

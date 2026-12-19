@@ -14,6 +14,7 @@ use brain_core::freshness::Freshness;
 use brain_core::ids::{ClaimId, QuoteId};
 use brain_core::intake::Content;
 use brain_core::search_rank::{rank, Candidate};
+use brain_store::db::Raw;
 use brain_store::wiki_repo::{self, QuoteRef};
 use brain_store::{fts, StoreError};
 use rusqlite::Connection;
@@ -62,7 +63,7 @@ pub fn ask(
     let wiki = expert_wiki(conn, expert)?;
     let mut relevance: BTreeMap<ClaimId, u32> = BTreeMap::new();
     for word in question_words(env, question)? {
-        for hit in fts::search(conn, env.device, &word, SEARCH_LIMIT)? {
+        for hit in fts::search(&mut Raw(conn), env.device, &word, SEARCH_LIMIT)? {
             *relevance.entry(hit.claim_id).or_default() += 1;
         }
     }
@@ -104,7 +105,7 @@ pub fn search(
             // claims are indexed; a claim found both ways keeps its first place.
             let mut ids: Vec<ClaimId> = Vec::new();
             for query in [terms.clone(), with_term_ids(env, terms)?] {
-                for hit in fts::search(conn, env.device, &query, SEARCH_LIMIT)? {
+                for hit in fts::search(&mut Raw(conn), env.device, &query, SEARCH_LIMIT)? {
                     if !ids.contains(&hit.claim_id) {
                         ids.push(hit.claim_id);
                     }
@@ -122,7 +123,7 @@ pub fn search(
             scope,
         } => {
             let mut hits = Vec::new();
-            for hit in fts::lookup_structured(conn, subject, property.as_ref())? {
+            for hit in fts::lookup_structured(&mut Raw(conn), subject, property.as_ref())? {
                 if in_scope(conn, hit.claim_id, scope)? {
                     hits.push((1, hit.claim_id));
                 }
@@ -160,7 +161,7 @@ pub fn quote_origin(
     quote: QuoteId,
 ) -> KbResult<QuoteView> {
     require_read(actor, "show a quote")?;
-    Ok(match wiki_repo::quote(conn, quote)? {
+    Ok(match wiki_repo::quote(&mut Raw(conn), quote)? {
         QuoteRef::Present(quote) => QuoteView::Present(Box::new(origin(conn, env, *quote)?)),
         QuoteRef::Removed(marker) => QuoteView::Removed(marker),
     })
@@ -245,7 +246,7 @@ fn expert_wiki(conn: &Connection, expert: Option<&str>) -> KbResult<Option<Uuid>
     let Some(name) = expert.map(str::trim) else {
         return Ok(None);
     };
-    match wiki_repo::find_expert(conn, name)? {
+    match wiki_repo::find_expert(&mut Raw(conn), name)? {
         Some(expert) => Ok(Some(expert.wiki_id)),
         None => Err(StoreError::NotFound {
             what: "expert",
@@ -260,7 +261,7 @@ fn in_scope(conn: &Connection, claim: ClaimId, scope: &[Atom]) -> KbResult<bool>
         return Ok(true);
     }
     Ok(
-        match wiki_repo::current_revision(conn, claim)?.map(|r| r.content) {
+        match wiki_repo::current_revision(&mut Raw(conn), claim)?.map(|r| r.content) {
             Some(Content::Structured(value)) => scope.iter().all(|atom| value.scope.contains(atom)),
             _ => false,
         },

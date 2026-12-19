@@ -6,6 +6,7 @@ mod common;
 use brain_core::actor::Actor;
 use brain_kb::pages::{add_page, find_page};
 use brain_kb::read::ask;
+use brain_store::db::Raw;
 use brain_store::wiki_repo::{self, PageKind, StoredPage};
 use common::{db, World};
 use rusqlite::Connection;
@@ -16,7 +17,10 @@ fn page(conn: &mut Connection, expert: &str, title: &str) -> StoredPage {
 }
 
 fn expert_id(conn: &Connection, name: &str) -> Uuid {
-    wiki_repo::find_expert(conn, name).unwrap().unwrap().id
+    wiki_repo::find_expert(&mut Raw(conn), name)
+        .unwrap()
+        .unwrap()
+        .id
 }
 
 #[test]

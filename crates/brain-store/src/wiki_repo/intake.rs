@@ -20,6 +20,7 @@ use super::quotes::{insert_accepted, link_quote, QuoteEvidence};
 use super::revisions::{append_revision, current_key, Author, NewRevision};
 use super::{claim, insert_claim, release_as_fact};
 use crate::codec::{actor_columns, actor_from, from_json, timestamp, to_json, uuid};
+use crate::db::{Query, Raw};
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::time;
 
@@ -97,7 +98,7 @@ fn integrate(
     })?;
     let recorded = match &checked.disposition {
         Disposition::NewClaim(new) => {
-            validate_frame_links(tx, &proposal.draft().frames)?;
+            validate_frame_links(&mut Raw(tx), &proposal.draft().frames)?;
             insert_claim(tx, new)?;
             let draft = proposal.draft();
             append_revision(
@@ -140,18 +141,18 @@ fn integrate(
             Recorded::NewClaim(new.id)
         }
         Disposition::AttachSupport { to } => {
-            claim(tx, *to)?;
+            claim(&mut Raw(tx), *to)?;
             attach_quotes(tx, *to, checked, record.evidence)?;
             Recorded::AttachedSupport { to: *to }
         }
         Disposition::ReleaseExisting { to } => {
-            let target = claim(tx, *to)?;
+            let target = claim(&mut Raw(tx), *to)?;
             let draft = proposal.draft();
             let checked_key = match &draft.content {
                 Content::Structured(value) => duplicate_key(units, target.ty, value),
                 Content::FreeText(text) => free_text_key(target.ty, text),
             };
-            if current_key(tx, *to)? != checked_key {
+            if current_key(&mut Raw(tx), *to)? != checked_key {
                 return Err(invalid(
                     "decision",
                     "the existing claim changed after the duplicate check",
@@ -194,16 +195,15 @@ fn attach_quotes(
 }
 
 fn validate_frame_links(
-    tx: &Transaction<'_>,
+    db: &mut impl Query,
     frames: &[brain_core::intake::FrameLink],
 ) -> StoreResult<()> {
     for frame in frames {
         let id = frame.frame.to_string();
-        let kind: Option<String> = tx
-            .query_row("SELECT kind FROM page WHERE id = ?1", [&id], |row| {
+        let kind: Option<String> =
+            db.query_row("SELECT kind FROM page WHERE id = ?1", &[&id], |row| {
                 row.get(0)
-            })
-            .optional()?;
+            })?;
         match kind.as_deref() {
             None => return Err(not_found("frame page", &id)),
             Some("frame") => {}
@@ -436,7 +436,7 @@ pub struct StoredProposal {
 
 /// The proposals made by `made_by`, only those at `stage` when one is given, by id.
 pub fn proposals(
-    conn: &Connection,
+    db: &mut impl Query,
     made_by: MadeBy<'_>,
     stage: Option<Stage>,
 ) -> StoreResult<Vec<StoredProposal>> {
@@ -445,47 +445,50 @@ pub fn proposals(
         MadeBy::Assistant => (Some("assistant"), None),
         MadeBy::Agent(name) => (Some("agent"), Some(name)),
     };
-    let mut stmt = conn.prepare(
+    let rows = db.query_map(
         "SELECT id, actor_kind, actor_ref, actor_level, stage, check_results, rejection_reason,
                 claim_id, proposed_at
          FROM proposal
          WHERE (?1 IS NULL OR actor_kind = ?1) AND (?2 IS NULL OR actor_ref = ?2)
            AND (?3 IS NULL OR stage = ?3)
          ORDER BY id",
+        params![kind, name, stage.map(|s| s.as_str())],
+        |row| {
+            Ok((
+                [
+                    row.get::<_, String>(0)?,
+                    row.get(1)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(8)?,
+                ],
+                [
+                    row.get::<_, Option<String>>(2)?,
+                    row.get(3)?,
+                    row.get(6)?,
+                    row.get(7)?,
+                ],
+            ))
+        },
     )?;
-    let rows = stmt.query_map(params![kind, name, stage.map(|s| s.as_str())], |row| {
-        Ok((
-            [
-                row.get::<_, String>(0)?,
-                row.get(1)?,
-                row.get(4)?,
-                row.get(5)?,
-                row.get(8)?,
-            ],
-            [
-                row.get::<_, Option<String>>(2)?,
-                row.get(3)?,
-                row.get(6)?,
-                row.get(7)?,
-            ],
-        ))
-    })?;
-    rows.map(|row| {
-        let ([id, kind, stage, checks, at], [reference, level, reason, claim]) = row?;
-        Ok(StoredProposal {
-            id: uuid("proposal id", &id)?,
-            actor: actor_from(&kind, reference, level)?,
-            stage: Stage::parse(&stage).ok_or_else(|| StoreError::Corrupt {
-                field: "proposal stage",
-                reason: stage.clone(),
-            })?,
-            check_results: from_json("check results", &checks)?,
-            rejection_reason: reason,
-            claim_id: claim
-                .map(|c| uuid("claim id", &c).map(ClaimId::from_uuid))
-                .transpose()?,
-            proposed_at: timestamp("proposed_at", &at)?,
-        })
-    })
-    .collect()
+    rows.into_iter()
+        .map(
+            |([id, kind, stage, checks, at], [reference, level, reason, claim])| {
+                Ok(StoredProposal {
+                    id: uuid("proposal id", &id)?,
+                    actor: actor_from(&kind, reference, level)?,
+                    stage: Stage::parse(&stage).ok_or_else(|| StoreError::Corrupt {
+                        field: "proposal stage",
+                        reason: stage.clone(),
+                    })?,
+                    check_results: from_json("check results", &checks)?,
+                    rejection_reason: reason,
+                    claim_id: claim
+                        .map(|c| uuid("claim id", &c).map(ClaimId::from_uuid))
+                        .transpose()?,
+                    proposed_at: timestamp("proposed_at", &at)?,
+                })
+            },
+        )
+        .collect()
 }

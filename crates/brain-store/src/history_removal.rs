@@ -17,10 +17,11 @@ use brain_core::ids::{
     derive_proposal_payload_removal_id, derive_removed_content_blob_id, SourceVersionId,
 };
 use brain_core::ports::{BlobPort, Timestamp};
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, Transaction};
 use uuid::Uuid;
 
 use crate::codec::{exists, from_json, require_device, timestamp};
+use crate::db::{Query, Raw};
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::time;
 use brain_core::actor::Actor;
@@ -38,20 +39,18 @@ pub struct RemovedMarker {
 }
 
 /// The removal record of `id`, if the content was removed.
-pub fn removal_marker(conn: &Connection, id: &str) -> StoreResult<Option<RemovedMarker>> {
-    let row = conn
-        .query_row(
-            "SELECT kind, removed_at, reason FROM removed_content WHERE id = ?1",
-            [id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            },
-        )
-        .optional()?;
+pub fn removal_marker(db: &mut impl Query, id: &str) -> StoreResult<Option<RemovedMarker>> {
+    let row = db.query_row(
+        "SELECT kind, removed_at, reason FROM removed_content WHERE id = ?1",
+        &[&id],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        },
+    )?;
     row.map(|(kind, removed_at, reason)| {
         Ok(RemovedMarker {
             id: id.to_owned(),
@@ -97,14 +96,14 @@ pub enum Reference {
     Missing,
 }
 
-pub fn resolve(conn: &Connection, kind: RemovedKind, id: &str) -> StoreResult<Reference> {
-    if let Some(marker) = removal_marker(conn, id)? {
+pub fn resolve(db: &mut impl Query, kind: RemovedKind, id: &str) -> StoreResult<Reference> {
+    if let Some(marker) = removal_marker(db, id)? {
         if marker.kind == kind.as_str() {
             return Ok(Reference::Removed(marker));
         }
     }
     let sql = format!("SELECT 1 FROM {} WHERE id = ?1", kind.table());
-    Ok(if exists(conn, &sql, &[&id])? {
+    Ok(if exists(db, &sql, &[&id])? {
         Reference::Present
     } else {
         Reference::Missing
@@ -138,19 +137,20 @@ const REFERENCES: [(&str, &str, &str); 6] = [
 
 /// Every logical reference (the ones the schema leaves without a foreign key) that points at
 /// content that is neither there nor recorded as removed. Empty on a sound database.
-pub fn dangling_references(conn: &Connection) -> StoreResult<Vec<DanglingReference>> {
+pub fn dangling_references(db: &mut impl Query) -> StoreResult<Vec<DanglingReference>> {
     let mut found = Vec::new();
     for (table, column, target) in REFERENCES {
-        let mut stmt = conn.prepare(&format!(
-            "SELECT DISTINCT {column} FROM {table}
-             WHERE {column} IS NOT NULL
-               AND {column} NOT IN (SELECT id FROM {target})
-               AND {column} NOT IN (SELECT id FROM removed_content)
-             ORDER BY {column}"
-        ))?;
-        let ids = stmt
-            .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
+        let ids = db.query_map(
+            &format!(
+                "SELECT DISTINCT {column} FROM {table}
+                 WHERE {column} IS NOT NULL
+                   AND {column} NOT IN (SELECT id FROM {target})
+                   AND {column} NOT IN (SELECT id FROM removed_content)
+                 ORDER BY {column}"
+            ),
+            &[],
+            |row| row.get::<_, String>(0),
+        )?;
         found.extend(
             ids.into_iter()
                 .map(|id| DanglingReference { table, column, id }),
@@ -262,7 +262,7 @@ pub fn remove_permanently(
     if request.reason.trim().is_empty() {
         return Err(invalid("reason", "a removal needs a reason"));
     }
-    require_device(conn, device)?;
+    require_device(&mut Raw(conn), device)?;
     let tx = conn.transaction()?;
     let (removed, hashes) = match target {
         RemovalTarget::SourceVersion(id) => remove_source_version(&tx, request, id)?,
@@ -279,13 +279,13 @@ fn remove_source_version(
     id: SourceVersionId,
 ) -> StoreResult<(Vec<RemovedMarker>, Vec<brain_core::ids::BlobId>)> {
     let id_text = id.to_string();
-    if removal_marker(tx, &id_text)?.is_some() {
+    if removal_marker(&mut Raw(tx), &id_text)?.is_some() {
         return Err(StoreError::Removed {
             what: "source version",
             id: id_text,
         });
     }
-    crate::source_repo::source_version(tx, id)?;
+    crate::source_repo::source_version(&mut Raw(tx), id)?;
     let mut removed = vec![insert_marker(
         tx,
         request,
@@ -326,7 +326,7 @@ fn remove_source_version(
     .collect::<StoreResult<Vec<_>>>()?;
     for hash in &hashes {
         let held_elsewhere = exists(
-            tx,
+            &mut Raw(tx),
             "SELECT 1 FROM full_copy WHERE source_version_id <> ?1 AND original_blob = ?2
              UNION ALL
              SELECT 1 FROM full_copy_extraction WHERE source_version_id <> ?1 AND text_blob = ?2",
@@ -364,14 +364,14 @@ fn remove_revision(
     id: Uuid,
 ) -> StoreResult<Vec<RemovedMarker>> {
     let id_text = id.to_string();
-    if removal_marker(tx, &id_text)?.is_some() {
+    if removal_marker(&mut Raw(tx), &id_text)?.is_some() {
         return Err(StoreError::Removed {
             what: "claim revision",
             id: id_text,
         });
     }
     if !exists(
-        tx,
+        &mut Raw(tx),
         "SELECT 1 FROM claim_revision WHERE id = ?1",
         &[&id_text],
     )? {
@@ -383,7 +383,7 @@ fn remove_revision(
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     if !exists(
-        tx,
+        &mut Raw(tx),
         "SELECT 1 FROM claim_revision WHERE parent_revision_id = ?1",
         &[&id_text],
     )? {

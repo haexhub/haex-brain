@@ -6,6 +6,7 @@ mod common;
 use brain_core::actor::Actor;
 use brain_core::intake::{Content, Stage};
 use brain_core::ports_fakes::MemoryBlobs;
+use brain_store::db::Raw;
 use brain_store::history_removal::{remove_permanently, OwnerRemoval, RemovalTarget};
 use brain_store::wiki_repo::{self, Author, NewRevision};
 use common::fixtures::*;
@@ -99,7 +100,9 @@ fn removing_the_first_revision_of_a_claim_removes_its_content_from_the_creating_
     let (mut conn, version) = seeded();
     let claim = add_structured_claim(&mut conn, version, 100, 0.5);
     add_structured_claim(&mut conn, version, 101, 0.5);
-    let first = wiki_repo::current_revision(&conn, claim).unwrap().unwrap();
+    let first = wiki_repo::current_revision(&mut Raw(&conn), claim)
+        .unwrap()
+        .unwrap();
     let content = Content::Structured(pendulum(0.6));
     wiki_repo::append_revision(
         &conn,

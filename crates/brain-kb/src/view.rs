@@ -10,6 +10,7 @@ use brain_core::intake::{Content, FrameLink};
 use brain_core::ports::Timestamp;
 use brain_core::recheck::{recheck_state, CheckResult, QuoteRecord, RecheckState, RecordedCheck};
 use brain_store::archive_report::{location_of, ArchiveLocation};
+use brain_store::db::Raw;
 use brain_store::history_removal::{removal_marker, Reference, RemovedKind, RemovedMarker};
 use brain_store::source_repo::{self, StoredExtraction, StoredSource, StoredSourceVersion};
 use brain_store::wiki_repo::{self, QuoteRef, StoredPage, StoredQuote, StoredQuoteCheck};
@@ -91,11 +92,11 @@ impl ClaimView {
 /// Reads a claim with its quotes and computes what is shown with it. Warnings for freshness are
 /// left to the caller, which knows whether it revalidated.
 pub fn claim_view(conn: &Connection, env: &Env<'_>, id: ClaimId) -> KbResult<ClaimView> {
-    let claim = wiki_repo::claim(conn, id)?;
-    let page = wiki_repo::page(conn, claim.page_id)?;
-    let content = wiki_repo::current_revision(conn, id)?.map(|revision| revision.content);
-    let frames = wiki_repo::frames_of_claim(conn, id)?;
-    let quotes = wiki_repo::quotes_of_claim(conn, id)?
+    let claim = wiki_repo::claim(&mut Raw(conn), id)?;
+    let page = wiki_repo::page(&mut Raw(conn), claim.page_id)?;
+    let content = wiki_repo::current_revision(&mut Raw(conn), id)?.map(|revision| revision.content);
+    let frames = wiki_repo::frames_of_claim(&mut Raw(conn), id)?;
+    let quotes = wiki_repo::quotes_of_claim(&mut Raw(conn), id)?
         .into_iter()
         .map(|quote| match quote {
             QuoteRef::Present(quote) => {
@@ -112,7 +113,7 @@ pub fn claim_view(conn: &Connection, env: &Env<'_>, id: ClaimId) -> KbResult<Cla
         let mut dependencies = origin.relies_on.clone();
         let mut next = 0;
         while next < dependencies.len() {
-            for dependency in source_repo::relies_on(conn, dependencies[next])? {
+            for dependency in source_repo::relies_on(&mut Raw(conn), dependencies[next])? {
                 if dependency != origin.source.id && !dependencies.contains(&dependency) {
                     dependencies.push(dependency);
                 }
@@ -171,17 +172,17 @@ pub(crate) fn origin(
     env: &Env<'_>,
     quote: StoredQuote,
 ) -> KbResult<QuoteOrigin> {
-    let version = source_repo::source_version(conn, quote.source_version)?;
-    let source = source_repo::source(conn, version.source_id)?;
-    let extraction = source_repo::extraction(conn, quote.source_extraction)?;
+    let version = source_repo::source_version(&mut Raw(conn), quote.source_version)?;
+    let source = source_repo::source(&mut Raw(conn), version.source_id)?;
+    let extraction = source_repo::extraction(&mut Raw(conn), quote.source_extraction)?;
     let recheck = recheck_state(
         &quote_record(&quote, &version),
         &recorded_checks(conn, &quote)?,
     );
     let mut removed_observations = Vec::new();
-    for check in wiki_repo::quote_checks(conn, quote.id)? {
+    for check in wiki_repo::quote_checks(&mut Raw(conn), quote.id)? {
         if let Some(observed) = check.observed_version {
-            if let Some(marker) = removal_marker(conn, &observed.to_string())? {
+            if let Some(marker) = removal_marker(&mut Raw(conn), &observed.to_string())? {
                 if marker.kind == RemovedKind::SourceVersion.as_str() {
                     removed_observations.push(marker);
                 }
@@ -190,13 +191,17 @@ pub(crate) fn origin(
     }
     let last = recheck.last_success();
     let verified_here = recheck.is_verified() && last.device == env.device;
-    let rating = current_rating(env, &source_repo::ratings(conn, source.id)?, &version);
-    let relies_on = source_repo::relies_on(conn, source.id)?;
-    let full_copy = match source_repo::full_copy(conn, version.id)? {
+    let rating = current_rating(
+        env,
+        &source_repo::ratings(&mut Raw(conn), source.id)?,
+        &version,
+    );
+    let relies_on = source_repo::relies_on(&mut Raw(conn), source.id)?;
+    let full_copy = match source_repo::full_copy(&mut Raw(conn), version.id)? {
         Some(copy) => {
-            let held_here = source_repo::blob_location(conn, env.device, &copy.original)?
+            let held_here = source_repo::blob_location(&mut Raw(conn), env.device, &copy.original)?
                 .is_some_and(|location| location.present);
-            let location = location_of(conn, &copy.original, env.settings, env.clock)?;
+            let location = location_of(&mut Raw(conn), &copy.original, env.settings, env.clock)?;
             Some(FullCopyState {
                 hash: copy.original,
                 held_here,
@@ -234,7 +239,7 @@ pub(crate) fn recorded_checks(
     conn: &Connection,
     quote: &StoredQuote,
 ) -> KbResult<Vec<RecordedCheck>> {
-    wiki_repo::quote_checks(conn, quote.id)?
+    wiki_repo::quote_checks(&mut Raw(conn), quote.id)?
         .into_iter()
         .map(|check| recorded(conn, check))
         .collect()
@@ -259,10 +264,10 @@ fn recorded(conn: &Connection, check: StoredQuoteCheck) -> KbResult<RecordedChec
         },
         SourceChanged => {
             let version = check.observed_version.ok_or_else(corrupt)?;
-            let archive_hash = match source_repo::source_version(conn, version) {
+            let archive_hash = match source_repo::source_version(&mut Raw(conn), version) {
                 Ok(version) => version.archive_hash,
                 Err(error) => match brain_store::history_removal::resolve(
-                    conn,
+                    &mut Raw(conn),
                     RemovedKind::SourceVersion,
                     &version.to_string(),
                 )? {

@@ -7,6 +7,7 @@ use brain_core::actor::Actor;
 use brain_core::claim::{ClaimKind, ClaimType, FactRelease};
 use brain_core::ids::{ClaimId, ModelIdentityId};
 use brain_core::intake::{Content, Disposition, Proposal, Stage};
+use brain_store::db::Raw;
 use brain_store::wiki_repo::{self, Author, NewRevision};
 use brain_store::StoreError;
 use common::fixtures::*;
@@ -31,7 +32,7 @@ fn position_and_release(
     release.claim_id = claim_id(101);
     release.release = FactRelease::UserReleased;
     release.quotes[0].text = "Ende.".into();
-    let existing = wiki_repo::existing_claims(conn, uuid(2)).unwrap();
+    let existing = wiki_repo::existing_claims(&mut Raw(conn), uuid(2)).unwrap();
     let mut proposal = check(version, release, &existing);
     assert_eq!(
         proposal.checked().unwrap().disposition,
@@ -42,7 +43,7 @@ fn position_and_release(
 }
 
 fn revise(conn: &Connection, text: &str) {
-    let first = wiki_repo::current_revision(conn, claim_id(100))
+    let first = wiki_repo::current_revision(&mut Raw(conn), claim_id(100))
         .unwrap()
         .unwrap();
     let content = Content::FreeText(text.into());
@@ -75,11 +76,11 @@ fn a_release_is_not_applied_to_content_that_changed_after_the_duplicate_check() 
     let result = record(&mut conn, 2, &proposal);
 
     assert!(result.is_err(), "{result:?}");
-    let target = wiki_repo::claim(&conn, claim_id(100)).unwrap();
+    let target = wiki_repo::claim(&mut Raw(&conn), claim_id(100)).unwrap();
     assert_eq!(target.kind, ClaimKind::Position, "not promoted");
     assert_eq!(target.fact_release, FactRelease::None);
     assert_eq!(
-        wiki_repo::quotes_of_claim(&conn, claim_id(100))
+        wiki_repo::quotes_of_claim(&mut Raw(&conn), claim_id(100))
             .unwrap()
             .len(),
         1,
@@ -96,7 +97,7 @@ fn a_release_still_applies_when_a_later_revision_kept_the_checked_content() {
 
     assert!(record(&mut conn, 2, &proposal).is_ok());
 
-    let target = wiki_repo::claim(&conn, claim_id(100)).unwrap();
+    let target = wiki_repo::claim(&mut Raw(&conn), claim_id(100)).unwrap();
     assert_eq!(target.kind, ClaimKind::Fact);
     assert_eq!(target.fact_release, FactRelease::UserReleased);
 }

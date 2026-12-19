@@ -10,17 +10,22 @@ use std::sync::Arc;
 
 use brain_store::migrate;
 use haex_crdt::{
-    Database, DatabaseConfig, MigrationName, SqlCipherKey, StaticDeviceId, StaticMigrationSource,
-    TestSigner, DEFAULT_TRIGGER_VERSION,
+    ConnectionContext, Database, DatabaseConfig, MigrationName, SqlCipherKey, StaticDeviceId,
+    StaticMigrationSource, TestSigner, DEFAULT_TRIGGER_VERSION,
 };
+use rusqlite::Connection;
 use uuid::Uuid;
 
 /// The test's `known_devices` table, shared with the tests of brain-kb.
 pub const KNOWN_DEVICES: &str = include_str!("known_devices.sql");
 
 /// A raw SQLCipher key of 32 bytes, which skips the key derivation of a passphrase.
+fn test_key_text() -> String {
+    format!("x'{}'", "ab".repeat(32))
+}
+
 fn test_key() -> SqlCipherKey {
-    SqlCipherKey::new(format!("x'{}'", "ab".repeat(32)))
+    SqlCipherKey::new(test_key_text())
 }
 
 /// A scratch directory removed when the test ends.
@@ -83,7 +88,7 @@ pub fn open(dir: &Path) -> Database {
 /// A fresh database with its scratch directory; the database closes before the directory goes.
 pub struct TestDb {
     pub db: Database,
-    _scratch: Scratch,
+    scratch: Scratch,
 }
 
 impl TestDb {
@@ -91,7 +96,22 @@ impl TestDb {
         let scratch = Scratch::new(name);
         Self {
             db: open(&scratch.0),
-            _scratch: scratch,
+            scratch,
         }
+    }
+
+    /// A plain connection to the same file, beside haex-crdt's own, for the writers that still
+    /// take a `Connection` until they take the host's transactions (research R17, pull request
+    /// 3). Its rows carry no HLC; the readers under test read them through `db`.
+    pub fn plain(&self) -> Connection {
+        haex_crdt::open_and_init_db(
+            self.scratch.0.join("vault.db").to_str().unwrap(),
+            &test_key_text(),
+            false,
+            self.db.hlc().clone(),
+            Arc::new(TestSigner::new("brain")),
+            ConnectionContext::new(),
+        )
+        .unwrap()
     }
 }

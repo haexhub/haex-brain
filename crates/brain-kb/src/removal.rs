@@ -5,6 +5,7 @@
 
 use brain_core::actor::Actor;
 use brain_core::ids::SourceVersionId;
+use brain_store::db::Raw;
 use brain_store::history_removal::{self, OwnerRemoval, RemovalOutcome, RemovalTarget};
 use brain_store::{source_repo, StoreError};
 use rusqlite::Connection;
@@ -21,7 +22,7 @@ const OPERATION: &str = "remove content permanently";
 /// already removed is refused with the date of its removal.
 pub fn removal_target(conn: &Connection, actor: &Actor, id: Uuid) -> KbResult<RemovalTarget> {
     require_user(actor, OPERATION)?;
-    if let Some(marker) = history_removal::removal_marker(conn, &id.to_string())? {
+    if let Some(marker) = history_removal::removal_marker(&mut Raw(conn), &id.to_string())? {
         return Err(KbError::Invalid(format!(
             "{} {id} was removed on {}",
             marker.kind,
@@ -29,7 +30,7 @@ pub fn removal_target(conn: &Connection, actor: &Actor, id: Uuid) -> KbResult<Re
         )));
     }
     let version = SourceVersionId::from_uuid(id);
-    match source_repo::source_version(conn, version) {
+    match source_repo::source_version(&mut Raw(conn), version) {
         Ok(_) => Ok(RemovalTarget::SourceVersion(version)),
         Err(StoreError::NotFound { .. }) => Ok(RemovalTarget::ClaimRevision(id)),
         Err(error) => Err(error.into()),

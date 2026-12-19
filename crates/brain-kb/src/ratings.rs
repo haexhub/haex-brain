@@ -5,6 +5,7 @@
 use brain_core::actor::Actor;
 use brain_core::credibility::{Level, Rating};
 use brain_core::ids::{new_id, SourceId};
+use brain_store::db::Raw;
 use brain_store::source_repo;
 use rusqlite::Connection;
 
@@ -30,12 +31,12 @@ pub fn rate_source(
     reasons: &[String],
 ) -> KbResult<SourceRating> {
     require_user(actor, "rate a source")?;
-    source_repo::source(conn, source)?;
+    source_repo::source(&mut Raw(conn), source)?;
     let rating = Rating::by_user(level, reasons, env.clock.now())
         .map_err(|error| KbError::Invalid(error.to_string()))?;
     source_repo::add_rating(conn, new_id(), source, &rating)?;
     Ok(SourceRating {
-        history: source_repo::ratings(conn, source)?,
+        history: source_repo::ratings(&mut Raw(conn), source)?,
         rating,
     })
 }

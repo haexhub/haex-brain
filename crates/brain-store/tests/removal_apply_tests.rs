@@ -10,6 +10,7 @@ use brain_core::error::PortError;
 use brain_core::ids::BlobId;
 use brain_core::ports::{BlobPort, PortResult};
 use brain_core::ports_fakes::{FixedClock, MemoryBlobs};
+use brain_store::db::Raw;
 use brain_store::history_removal::{
     apply_pending_removals, remove_permanently, OwnerRemoval, RemovalTarget,
 };
@@ -285,9 +286,11 @@ fn only_this_devices_rows_are_touched() {
     receive_removal(&conn, "v1", &[&hash]);
     apply_pending_removals(&conn, &blobs, DEVICE, &clock()).unwrap();
 
-    assert!(source_repo::blob_location(&conn, OTHER_DEVICE, &hash)
-        .unwrap()
-        .is_some());
+    assert!(
+        source_repo::blob_location(&mut Raw(&conn), OTHER_DEVICE, &hash)
+            .unwrap()
+            .is_some()
+    );
     assert!(report(&conn, OTHER_DEVICE, &hash).unwrap().0);
 }
 

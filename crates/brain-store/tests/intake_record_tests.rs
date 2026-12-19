@@ -7,6 +7,7 @@ use brain_core::actor::{AccessLevel, Actor};
 use brain_core::claim::{ClaimClass, ClaimKind, ClaimStatus, EvidenceStatus, FactRelease};
 use brain_core::ids::{ModelIdentityId, QuoteId};
 use brain_core::intake::{Content, Disposition, Stage};
+use brain_store::db::Raw;
 use brain_store::wiki_repo::{self, Author, QuoteRef, Recorded};
 use brain_store::StoreError;
 use common::fixtures::*;
@@ -22,7 +23,7 @@ fn an_integrated_proposal_persists_claim_revision_value_quote_and_frame() {
     let recorded = record(&mut conn, 1, &proposal).unwrap();
     assert_eq!(recorded, Recorded::NewClaim(claim_id(100)));
 
-    let claim = wiki_repo::claim(&conn, claim_id(100)).unwrap();
+    let claim = wiki_repo::claim(&mut Raw(&conn), claim_id(100)).unwrap();
     assert_eq!(claim.status, ClaimStatus::Integrated);
     assert_eq!(claim.kind, ClaimKind::Fact);
     assert_eq!(claim.class, ClaimClass::Structured);
@@ -30,7 +31,7 @@ fn an_integrated_proposal_persists_claim_revision_value_quote_and_frame() {
     assert_eq!(claim.recorded_at, Some(now()));
     assert!(!claim.frame_independent);
 
-    let revision = wiki_repo::current_revision(&conn, claim_id(100))
+    let revision = wiki_repo::current_revision(&mut Raw(&conn), claim_id(100))
         .unwrap()
         .unwrap();
     assert_eq!(revision.parent, None);
@@ -38,7 +39,7 @@ fn an_integrated_proposal_persists_claim_revision_value_quote_and_frame() {
     assert_eq!(revision.author, Author::User);
     assert_eq!(revision.at, now());
 
-    let quotes = wiki_repo::quotes_of_claim(&conn, claim_id(100)).unwrap();
+    let quotes = wiki_repo::quotes_of_claim(&mut Raw(&conn), claim_id(100)).unwrap();
     assert_eq!(quotes.len(), 1);
     let QuoteRef::Present(quote) = &quotes[0] else {
         panic!("the quote is present");
@@ -134,7 +135,7 @@ fn a_checked_proposal_waits_as_a_proposal_and_is_integrated_by_the_same_row() {
         (stage.as_str(), claim.as_str()),
         ("integrated", claim_id(100).to_string().as_str())
     );
-    let revision = wiki_repo::current_revision(&conn, claim_id(100))
+    let revision = wiki_repo::current_revision(&mut Raw(&conn), claim_id(100))
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -155,7 +156,7 @@ fn an_assistant_proposal_is_authored_by_its_model_identity() {
     };
     let proposal = integrated(version, proposed, &[]);
     record(&mut conn, 1, &proposal).unwrap();
-    let revision = wiki_repo::current_revision(&conn, claim_id(100))
+    let revision = wiki_repo::current_revision(&mut Raw(&conn), claim_id(100))
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -256,7 +257,7 @@ fn a_repeated_claim_attaches_the_new_quote_instead_of_a_second_claim() {
 
     let second_source = add_source(&conn, 11, "file:copy.txt");
     let second_version = add_version(&conn, second_source, SOURCE_TEXT.as_bytes());
-    let existing = wiki_repo::existing_claims(&conn, uuid(2)).unwrap();
+    let existing = wiki_repo::existing_claims(&mut Raw(&conn), uuid(2)).unwrap();
     assert_eq!(existing.len(), 1);
     assert_eq!(existing[0].id, claim_id(100));
     assert!(existing[0].frame_independent);
@@ -275,7 +276,7 @@ fn a_repeated_claim_attaches_the_new_quote_instead_of_a_second_claim() {
 
     assert_eq!(rows(&conn, "claim"), 1);
     assert_eq!(
-        wiki_repo::quotes_of_claim(&conn, claim_id(100))
+        wiki_repo::quotes_of_claim(&mut Raw(&conn), claim_id(100))
             .unwrap()
             .len(),
         2
@@ -321,7 +322,7 @@ fn a_user_release_of_an_existing_position_promotes_it_to_a_fact_and_keeps_its_hi
     position.quotes[0].text = OTHER_QUOTE.into();
     let first = integrated(version, position.clone(), &[]);
     record(&mut conn, 1, &first).unwrap();
-    let before = wiki_repo::claim(&conn, claim_id(100)).unwrap();
+    let before = wiki_repo::claim(&mut Raw(&conn), claim_id(100)).unwrap();
     assert_eq!(
         (before.kind, before.evidence_status),
         (ClaimKind::Position, None)
@@ -331,7 +332,7 @@ fn a_user_release_of_an_existing_position_promotes_it_to_a_fact_and_keeps_its_hi
     release.claim_id = claim_id(101);
     release.release = FactRelease::UserReleased;
     release.quotes[0].text = "Ende.".into();
-    let existing = wiki_repo::existing_claims(&conn, uuid(2)).unwrap();
+    let existing = wiki_repo::existing_claims(&mut Raw(&conn), uuid(2)).unwrap();
     let mut proposal = check(version, release, &existing);
     assert_eq!(
         proposal.checked().unwrap().disposition,
@@ -343,14 +344,19 @@ fn a_user_release_of_an_existing_position_promotes_it_to_a_fact_and_keeps_its_hi
         Recorded::ReleasedExisting { to: claim_id(100) }
     );
 
-    let after = wiki_repo::claim(&conn, claim_id(100)).unwrap();
+    let after = wiki_repo::claim(&mut Raw(&conn), claim_id(100)).unwrap();
     assert_eq!(after.kind, ClaimKind::Fact);
     assert_eq!(after.fact_release, FactRelease::UserReleased);
     assert_eq!(after.evidence_status, Some(EvidenceStatus::SingleSource));
     assert_eq!(rows(&conn, "claim"), 1);
-    assert_eq!(wiki_repo::revisions(&conn, claim_id(100)).unwrap().len(), 1);
     assert_eq!(
-        wiki_repo::quotes_of_claim(&conn, claim_id(100))
+        wiki_repo::revisions(&mut Raw(&conn), claim_id(100))
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        wiki_repo::quotes_of_claim(&mut Raw(&conn), claim_id(100))
             .unwrap()
             .len(),
         2

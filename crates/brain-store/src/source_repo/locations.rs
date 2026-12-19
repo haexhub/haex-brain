@@ -2,8 +2,9 @@
 //! keeps it current; the store only reads and writes the rows.
 
 use brain_core::ids::BlobId;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 
+use crate::db::Query;
 use crate::error::StoreResult;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,21 +41,19 @@ pub fn mark_blob_absent(conn: &Connection, device: &str, hash: &BlobId) -> Store
 }
 
 pub fn blob_location(
-    conn: &Connection,
+    db: &mut impl Query,
     device: &str,
     hash: &BlobId,
 ) -> StoreResult<Option<BlobLocation>> {
-    Ok(conn
-        .query_row(
-            "SELECT path_under_brain_folder, present FROM blob_location_no_sync
-             WHERE sha256 = ?1 AND vault_device_uuid = ?2",
-            params![hash.as_str(), device],
-            |row| {
-                Ok(BlobLocation {
-                    path: row.get(0)?,
-                    present: row.get(1)?,
-                })
-            },
-        )
-        .optional()?)
+    db.query_row(
+        "SELECT path_under_brain_folder, present FROM blob_location_no_sync
+         WHERE sha256 = ?1 AND vault_device_uuid = ?2",
+        params![hash.as_str(), device],
+        |row| {
+            Ok(BlobLocation {
+                path: row.get(0)?,
+                present: row.get(1)?,
+            })
+        },
+    )
 }

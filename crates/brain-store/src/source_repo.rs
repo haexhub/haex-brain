@@ -19,6 +19,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use crate::codec::{enum_text, exists, parse_enum, timestamp, uuid};
+use crate::db::{Query, Raw};
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::time;
 
@@ -243,14 +244,14 @@ pub fn set_license(
     Ok(())
 }
 
-pub fn source(conn: &Connection, id: SourceId) -> StoreResult<StoredSource> {
-    conn.query_row(
+pub fn source(db: &mut impl Query, id: SourceId) -> StoreResult<StoredSource> {
+    db.query_row(
         "SELECT locator, kind, type, publisher_id, license_status, license_name,
                 license_allows_redistribution, license_allows_quotation,
                 license_requires_attribution, license_requires_share_alike, license_text_ref,
                 keep_full_copy
          FROM source WHERE id = ?1",
-        [id.to_string()],
+        &[&id.to_string()],
         |row| {
             Ok((
                 row.get::<_, String>(0)?,
@@ -262,8 +263,7 @@ pub fn source(conn: &Connection, id: SourceId) -> StoreResult<StoredSource> {
                 row.get::<_, bool>(11)?,
             ))
         },
-    )
-    .optional()?
+    )?
     .ok_or_else(|| not_found("source", id))
     .and_then(
         |(locator, kind, ty, publisher_id, license, license_text_ref, keep_full_copy)| {
@@ -282,14 +282,12 @@ pub fn source(conn: &Connection, id: SourceId) -> StoreResult<StoredSource> {
 }
 
 /// The source with this locator (after normalisation), the smallest id when several share it.
-pub fn find_source_by_locator(conn: &Connection, locator: &str) -> StoreResult<Option<SourceId>> {
-    let found: Option<String> = conn
-        .query_row(
-            "SELECT id FROM source WHERE locator = ?1 ORDER BY id LIMIT 1",
-            [normalize_locator(locator)],
-            |row| row.get(0),
-        )
-        .optional()?;
+pub fn find_source_by_locator(db: &mut impl Query, locator: &str) -> StoreResult<Option<SourceId>> {
+    let found: Option<String> = db.query_row(
+        "SELECT id FROM source WHERE locator = ?1 ORDER BY id LIMIT 1",
+        &[&normalize_locator(locator)],
+        |row| row.get(0),
+    )?;
     found
         .map(|id| uuid("source id", &id).map(SourceId::from_uuid))
         .transpose()
@@ -330,7 +328,7 @@ pub fn add_source_version(
     }
     let id = SourceVersionId::derive(&version.source_id, &version.archive_hash);
     if exists(
-        conn,
+        &mut Raw(conn),
         "SELECT 1 FROM removed_content WHERE id = ?1 AND kind = 'source_version'",
         &[&id.to_string()],
     )? {
@@ -340,7 +338,7 @@ pub fn add_source_version(
         });
     }
     if exists(
-        conn,
+        &mut Raw(conn),
         "SELECT 1 FROM source_version WHERE id = ?1",
         &[&id.to_string()],
     )? {
@@ -416,22 +414,28 @@ pub(crate) fn blob_id(text: &str) -> StoreResult<BlobId> {
     BlobId::parse(text).map_err(StoreError::from)
 }
 
-pub fn source_version(conn: &Connection, id: SourceVersionId) -> StoreResult<StoredSourceVersion> {
-    conn.query_row(
+pub fn source_version(
+    db: &mut impl Query,
+    id: SourceVersionId,
+) -> StoreResult<StoredSourceVersion> {
+    db.query_row(
         &format!("SELECT {VERSION_COLUMNS} FROM source_version WHERE id = ?1"),
-        [id.to_string()],
+        &[&id.to_string()],
         version_from,
-    )
-    .optional()?
+    )?
     .ok_or_else(|| not_found("source version", id))?
 }
 
 /// Every version of a source, oldest retrieval first.
-pub fn versions_of(conn: &Connection, source: SourceId) -> StoreResult<Vec<StoredSourceVersion>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {VERSION_COLUMNS} FROM source_version WHERE source_id = ?1
-         ORDER BY retrieved_at, id"
-    ))?;
-    let rows = stmt.query_map([source.to_string()], version_from)?;
-    rows.map(|row| row?).collect()
+pub fn versions_of(db: &mut impl Query, source: SourceId) -> StoreResult<Vec<StoredSourceVersion>> {
+    db.query_map(
+        &format!(
+            "SELECT {VERSION_COLUMNS} FROM source_version WHERE source_id = ?1
+             ORDER BY retrieved_at, id"
+        ),
+        &[&source.to_string()],
+        version_from,
+    )?
+    .into_iter()
+    .collect()
 }
