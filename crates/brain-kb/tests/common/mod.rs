@@ -128,6 +128,13 @@ impl World {
     }
 }
 
+/// Moves the clock to the next second. Times are stored to the second, and checks recorded
+/// within one second are ordered by kind, not by when they were made (T141m), so a test that
+/// wants the latest check to win records it a second later.
+pub fn next_second(world: &World) {
+    world.clock.advance_seconds(1);
+}
+
 /// The physics wiki with the concept page "Pendel"; returns the page.
 pub fn seed(conn: &mut Connection) -> PageId {
     add_page(conn, &Actor::User, "Physik", "Pendel", PageKind::Concept)

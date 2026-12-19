@@ -18,6 +18,7 @@ use brain_kb::view::QuoteOrigin;
 use brain_kb::{Env, KbError};
 use brain_store::source_repo::{self, NewFullCopy, StoredBlob};
 use brain_store::wiki_repo::{self, QuoteRef, StoredQuote};
+use brain_store::StoreError;
 use common::*;
 use rusqlite::Connection;
 
@@ -368,6 +369,14 @@ fn a_source_that_is_not_permitted_is_not_fetched_and_nothing_is_recorded() {
     assert!(matches!(outcome, Revalidation::NotPermitted { .. }));
     assert_eq!(world.fetch.calls().len(), fetches);
     assert_eq!(count(&conn, "SELECT count(*) FROM quote_check"), 0);
+}
+
+#[test]
+fn an_unknown_quote_is_not_found() {
+    let (mut conn, world) = (db(), World::new());
+    let unknown = QuoteId::from_uuid(uuid::Uuid::from_u128(1));
+    let error = recheck_quote(&mut conn, &world.env(), &Actor::User, unknown).unwrap_err();
+    assert!(matches!(error, KbError::Store(StoreError::NotFound { .. })));
 }
 
 #[test]
