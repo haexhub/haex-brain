@@ -42,7 +42,7 @@ pub struct FullCopyResult {
     pub fetched: Option<FetchedSource>,
 }
 
-/// Keeps a full copy of a stored source (`brain sources keep-full-copy`).
+/// Keeps a full copy of a stored source.
 pub fn keep_full_copy(
     conn: &mut Connection,
     env: &Env<'_>,
@@ -73,9 +73,8 @@ pub fn keep_full_copy(
     }
 }
 
-/// Adds a source and keeps its full copy (`brain sources add <locator> --keep-full-copy`). A
-/// source that is already stored is treated like [`keep_full_copy`], except that a failed fetch
-/// is an error, as it is for any source added.
+/// Adds a source and keeps its full copy. A source that is already stored is treated like
+/// [`keep_full_copy`], except that a failed fetch is an error, as it is for any source added.
 pub fn add_source_keeping_full_copy(
     conn: &mut Connection,
     env: &Env<'_>,

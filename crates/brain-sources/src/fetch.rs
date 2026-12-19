@@ -1,8 +1,7 @@
-//! The native `FetchPort` of the command-line tool (FR-074): web pages over `reqwest`, local
-//! files from disk, one file of a local or remote repository at an exact commit through
-//! [`crate::git`]. In the vault the port is the
-//! vault's own networking; permission (FR-028) is checked by the archiver before this port is
-//! called, in both hosts.
+//! A native `FetchPort` (FR-074): web pages over `reqwest`, local files from disk, one file of a
+//! local or remote repository at an exact commit through [`crate::git`]. In the vault the port is
+//! the vault's own networking; permission (FR-028) is checked by the archiver before this port
+//! is called.
 //!
 //! Access rules: requests to one host keep at least the interval that host publishes as its
 //! rate limit ([`AccessRules`]); a request that comes too early is refused with the time to wait,
@@ -123,7 +122,7 @@ impl RateLimiter {
     }
 }
 
-/// `FetchPort` for the command-line tool.
+/// A native `FetchPort` over the network and the file system.
 pub struct NativeFetch<C> {
     client: Client,
     limiter: RateLimiter,

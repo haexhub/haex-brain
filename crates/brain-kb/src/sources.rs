@@ -54,8 +54,8 @@ pub struct FetchedSource {
     pub extraction: Extraction,
 }
 
-/// Fetches a source and records its fingerprint (`brain sources add`). Anyone who may propose
-/// may add a source; whether it may be fetched is the project's permission alone (FR-028).
+/// Fetches a source and records its fingerprint. Anyone who may propose may add a source;
+/// whether it may be fetched is the project's permission alone (FR-028).
 pub fn add_source(
     conn: &mut Connection,
     env: &Env<'_>,
