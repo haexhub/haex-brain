@@ -457,3 +457,11 @@ pub fn seeded() -> (Connection, SourceVersionId) {
     let version = seed_source(&conn);
     (conn, version)
 }
+
+/// The data of [`seeded`] in a haex-crdt database, written through its plain connection.
+pub fn seeded_crdt(name: &str) -> (super::TestDb, Connection, SourceVersionId) {
+    let (test, mut conn) = super::crdt_db(name);
+    seed_wiki(&mut conn);
+    let version = seed_source(&conn);
+    (test, conn, version)
+}

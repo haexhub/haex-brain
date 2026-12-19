@@ -20,7 +20,7 @@ use brain_store::source_repo;
 use brain_store::wiki_repo::{self, Author, NewRevision, QuoteRef};
 use brain_store::StoreError;
 use common::fixtures::*;
-use common::{count, rows, DEVICE, OTHER_DEVICE};
+use common::{count, read_both, rows, TestDb, DEVICE, OTHER_DEVICE};
 use rusqlite::Connection;
 
 struct World {
@@ -32,7 +32,17 @@ struct World {
 
 /// A claim citing a quote of a version whose full copy this device holds.
 fn world() -> World {
-    let (mut conn, version) = seeded();
+    let (conn, version) = seeded();
+    world_on(conn, version)
+}
+
+/// The data of [`world`] in a haex-crdt database, written through its plain connection.
+fn world_crdt(name: &str) -> (TestDb, World) {
+    let (test, conn, version) = seeded_crdt(name);
+    (test, world_on(conn, version))
+}
+
+fn world_on(mut conn: Connection, version: SourceVersionId) -> World {
     add_structured_claim(&mut conn, version, 100, 0.5);
     source_repo::set_keep_full_copy(&conn, source_id(10), true).unwrap();
     add_full_copy(&conn, version, SOURCE_TEXT.as_bytes());
@@ -198,10 +208,10 @@ fn bytes_that_another_full_copy_still_holds_keep_their_file_and_hash_row() {
 
 #[test]
 fn a_claim_that_cited_a_removed_quote_shows_it_as_removed() {
-    let mut w = world();
+    let (test, mut w) = world_crdt("a-claim-that-cited");
     remove_version(&mut w, "license withdrawn").unwrap();
 
-    let quotes = wiki_repo::quotes_of_claim(&mut Raw(&w.conn), claim_id(100)).unwrap();
+    let quotes = read_both!(test, |db| wiki_repo::quotes_of_claim(db, claim_id(100))).unwrap();
     assert_eq!(quotes.len(), 1);
     let QuoteRef::Removed(marker) = &quotes[0] else {
         panic!("the reference reads removed: {quotes:?}");
@@ -211,7 +221,7 @@ fn a_claim_that_cited_a_removed_quote_shows_it_as_removed() {
     assert_eq!(marker.removed_at, at(3_000_000));
     // The claim itself and its history are still there.
     assert!(
-        wiki_repo::current_revision(&mut Raw(&w.conn), claim_id(100))
+        read_both!(test, |db| wiki_repo::current_revision(db, claim_id(100)))
             .unwrap()
             .is_some()
     );
@@ -219,23 +229,23 @@ fn a_claim_that_cited_a_removed_quote_shows_it_as_removed() {
 
 #[test]
 fn a_reference_resolves_to_present_removed_or_missing() {
-    let mut w = world();
+    let (test, mut w) = world_crdt("a-reference-resolves-to");
     let version = w.version.to_string();
     assert_eq!(
-        resolve(&mut Raw(&w.conn), RemovedKind::SourceVersion, &version).unwrap(),
+        read_both!(test, |db| resolve(db, RemovedKind::SourceVersion, &version)).unwrap(),
         Reference::Present
     );
     remove_version(&mut w, "x").unwrap();
     assert!(matches!(
-        resolve(&mut Raw(&w.conn), RemovedKind::SourceVersion, &version).unwrap(),
+        read_both!(test, |db| resolve(db, RemovedKind::SourceVersion, &version)).unwrap(),
         Reference::Removed(marker) if marker.id == version && marker.kind == "source_version"
     ));
     assert_eq!(
-        resolve(
-            &mut Raw(&w.conn),
+        read_both!(test, |db| resolve(
+            db,
             RemovedKind::SourceVersion,
             "never-existed"
-        )
+        ))
         .unwrap(),
         Reference::Missing
     );
@@ -243,15 +253,19 @@ fn a_reference_resolves_to_present_removed_or_missing() {
 
 #[test]
 fn no_reference_dangles_after_a_removal() {
-    let mut w = world();
-    assert!(dangling_references(&mut Raw(&w.conn)).unwrap().is_empty());
+    let (test, mut w) = world_crdt("no-reference-dangles-after");
+    assert!(read_both!(test, |db| dangling_references(db))
+        .unwrap()
+        .is_empty());
     remove_version(&mut w, "x").unwrap();
-    assert!(dangling_references(&mut Raw(&w.conn)).unwrap().is_empty());
+    assert!(read_both!(test, |db| dangling_references(db))
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
 fn a_reference_that_is_neither_stored_nor_removed_is_reported_as_dangling() {
-    let w = world();
+    let (test, w) = world_crdt("a-reference-that-is");
     // A row that arrived without its target and without a removal record.
     w.conn
         .execute(
@@ -259,7 +273,7 @@ fn a_reference_that_is_neither_stored_nor_removed_is_reported_as_dangling() {
             [claim_id(100).to_string()],
         )
         .unwrap();
-    let dangling = dangling_references(&mut Raw(&w.conn)).unwrap();
+    let dangling = read_both!(test, |db| dangling_references(db)).unwrap();
     assert_eq!(dangling.len(), 1);
     assert_eq!(
         (
@@ -270,7 +284,7 @@ fn a_reference_that_is_neither_stored_nor_removed_is_reported_as_dangling() {
         ("claim_quote", "quote_id", "ghost")
     );
     assert!(matches!(
-        wiki_repo::quotes_of_claim(&mut Raw(&w.conn), claim_id(100)),
+        read_both!(test, |db| wiki_repo::quotes_of_claim(db, claim_id(100))),
         Err(StoreError::Corrupt { .. })
     ));
 }
