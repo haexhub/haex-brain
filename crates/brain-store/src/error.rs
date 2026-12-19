@@ -5,8 +5,12 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum StoreError {
+    /// An error of haex-crdt's read view, or of a plain connection.
     #[error(transparent)]
     Sql(#[from] rusqlite::Error),
+    /// An error of haex-crdt's write path or of its transactions.
+    #[error(transparent)]
+    Crdt(#[from] haex_crdt::Error),
     #[error("{operation}; savepoint rollback also failed: {rollback}")]
     AtomicWriteRollback {
         operation: Box<StoreError>,
