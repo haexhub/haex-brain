@@ -9,6 +9,7 @@ use brain_core::claim::Atom;
 use brain_core::ids::{BlobId, ClaimId, SourceVersionId};
 use brain_core::intake::Content;
 use brain_core::ports_fakes::MemoryBlobs;
+use brain_store::db::Raw;
 use brain_store::fts;
 use brain_store::history_removal::{
     dangling_references, remove_permanently, resolve, OwnerRemoval, Reference, RemovalTarget,
@@ -34,7 +35,7 @@ struct Chain {
 fn chain(b_at: i64, c_at: i64) -> Chain {
     let (mut conn, version) = seeded();
     let claim = add_structured_claim(&mut conn, version, 100, 0.5);
-    let a = wiki_repo::current_revision(&conn, claim)
+    let a = wiki_repo::current_revision(&mut Raw(&conn), claim)
         .unwrap()
         .unwrap()
         .id;
@@ -97,7 +98,7 @@ fn remove_revision(conn: &mut Connection, id: Uuid) -> Result<(), StoreError> {
 }
 
 fn pendulum_lookup(conn: &Connection) -> Vec<(ClaimId, Uuid)> {
-    fts::lookup_structured(conn, &Atom::Surface("Pendel".into()), None)
+    fts::lookup_structured(&mut Raw(conn), &Atom::Surface("Pendel".into()), None)
         .unwrap()
         .into_iter()
         .map(|hit| (hit.claim_id, hit.revision_id))
@@ -124,14 +125,14 @@ fn removing_an_intermediate_revision_does_not_make_its_parent_current_for_the_lo
 fn removing_an_intermediate_revision_does_not_change_the_current_revision() {
     // A sorts after C by time; only the ancestry says that A is not current.
     let mut chain = chain(500, 600);
-    let current = wiki_repo::current_revision(&chain.conn, chain.claim)
+    let current = wiki_repo::current_revision(&mut Raw(&chain.conn), chain.claim)
         .unwrap()
         .unwrap();
     assert_eq!(current.id, chain.c);
 
     remove_revision(&mut chain.conn, chain.b).unwrap();
 
-    let current = wiki_repo::current_revision(&chain.conn, chain.claim)
+    let current = wiki_repo::current_revision(&mut Raw(&chain.conn), chain.claim)
         .unwrap()
         .unwrap();
     assert_eq!(current.id, chain.c);
@@ -143,7 +144,7 @@ fn the_removed_revision_is_gone_from_the_history_but_not_from_the_ancestry() {
     let mut chain = chain(2_000_000, 3_000_000);
     remove_revision(&mut chain.conn, chain.b).unwrap();
 
-    let history: Vec<Uuid> = wiki_repo::revisions(&chain.conn, chain.claim)
+    let history: Vec<Uuid> = wiki_repo::revisions(&mut Raw(&chain.conn), chain.claim)
         .unwrap()
         .into_iter()
         .map(|revision| revision.id)
@@ -172,8 +173,10 @@ fn an_earlier_revision_stays_removable_after_its_child_was_removed() {
     remove_revision(&mut chain.conn, chain.a).unwrap();
 
     assert_eq!(rows(&chain.conn, "removed_content"), 2);
-    assert!(dangling_references(&chain.conn).unwrap().is_empty());
-    let current = wiki_repo::current_revision(&chain.conn, chain.claim)
+    assert!(dangling_references(&mut Raw(&chain.conn))
+        .unwrap()
+        .is_empty());
+    let current = wiki_repo::current_revision(&mut Raw(&chain.conn), chain.claim)
         .unwrap()
         .unwrap();
     assert_eq!(current.id, chain.c);
@@ -247,7 +250,12 @@ fn re_importing_the_removed_bytes_is_refused_and_the_reference_stays_removed() {
     );
     assert_eq!(rows(&conn, "source_version"), 0);
     assert!(matches!(
-        resolve(&conn, RemovedKind::SourceVersion, &version.to_string()).unwrap(),
+        resolve(
+            &mut Raw(&conn),
+            RemovedKind::SourceVersion,
+            &version.to_string()
+        )
+        .unwrap(),
         Reference::Removed(_)
     ));
     // Other bytes of the same source are a different version and stay importable.

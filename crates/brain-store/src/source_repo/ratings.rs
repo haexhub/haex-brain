@@ -6,6 +6,7 @@ use rusqlite::{params, Connection};
 use uuid::Uuid;
 
 use crate::codec::{enum_text, from_json, parse_enum, timestamp, to_json, uuid};
+use crate::db::Query;
 use crate::error::StoreResult;
 use crate::time;
 
@@ -37,34 +38,35 @@ pub fn add_rating(
 }
 
 /// The ratings of a source, oldest first.
-pub fn ratings(conn: &Connection, source: SourceId) -> StoreResult<Vec<Rating>> {
-    let mut stmt = conn.prepare(
+pub fn ratings(db: &mut impl Query, source: SourceId) -> StoreResult<Vec<Rating>> {
+    let rows = db.query_map(
         "SELECT level, reasons, set_by, rule_id, at FROM credibility_rating
          WHERE source_id = ?1 ORDER BY at, id",
+        &[&source.to_string()],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        },
     )?;
-    let rows = stmt.query_map([source.to_string()], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, Option<String>>(3)?,
-            row.get::<_, String>(4)?,
-        ))
-    })?;
-    rows.map(|row| {
-        let (level, reasons, set_by, rule_id, at) = row?;
-        let set_by = match (set_by.as_str(), rule_id) {
-            ("rule", Some(rule)) => RatedBy::Rule(rule),
-            _ => RatedBy::User,
-        };
-        Ok(Rating {
-            level: parse_enum("rating level", &level)?,
-            at: timestamp("rating time", &at)?,
-            set_by,
-            reasons: from_json("rating reasons", &reasons)?,
+    rows.into_iter()
+        .map(|(level, reasons, set_by, rule_id, at)| {
+            let set_by = match (set_by.as_str(), rule_id) {
+                ("rule", Some(rule)) => RatedBy::Rule(rule),
+                _ => RatedBy::User,
+            };
+            Ok(Rating {
+                level: parse_enum("rating level", &level)?,
+                at: timestamp("rating time", &at)?,
+                set_by,
+                reasons: from_json("rating reasons", &reasons)?,
+            })
         })
-    })
-    .collect()
+        .collect()
 }
 
 /// Records that `source` relies on `primary`; recording it again changes nothing.
@@ -82,11 +84,13 @@ pub fn add_relies_on(conn: &Connection, source: SourceId, primary: SourceId) -> 
 }
 
 /// The sources `source` relies on, by id.
-pub fn relies_on(conn: &Connection, source: SourceId) -> StoreResult<Vec<SourceId>> {
-    let mut stmt = conn.prepare(
+pub fn relies_on(db: &mut impl Query, source: SourceId) -> StoreResult<Vec<SourceId>> {
+    db.query_map(
         "SELECT primary_source_id FROM relies_on WHERE source_id = ?1 ORDER BY primary_source_id",
-    )?;
-    let rows = stmt.query_map([source.to_string()], |row| row.get::<_, String>(0))?;
-    rows.map(|row| Ok(SourceId::from_uuid(uuid("source id", &row?)?)))
-        .collect()
+        &[&source.to_string()],
+        |row| row.get::<_, String>(0),
+    )?
+    .iter()
+    .map(|id| Ok(SourceId::from_uuid(uuid("source id", id)?)))
+    .collect()
 }

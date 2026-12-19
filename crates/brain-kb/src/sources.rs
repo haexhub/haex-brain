@@ -9,6 +9,7 @@ use brain_core::package::license::LicenseStatus;
 use brain_sources::archive::{Archived, Extraction, SourceFetch, SourceRef};
 use brain_sources::{git, pdf_port, web};
 use brain_store::archive_report;
+use brain_store::db::Raw;
 use brain_store::source_repo::{
     self, NewExtraction, NewFullCopy, NewSource, NewSourceVersion, SourceKind, SourceType,
     StoredBlob, StoredSource, StoredSourceVersion,
@@ -74,8 +75,8 @@ pub(crate) fn fetch_and_record(
     request: &SourceRequest,
     keep_full_copy: bool,
 ) -> KbResult<FetchedSource> {
-    let known = match source_repo::find_source_by_locator(conn, &request.locator)? {
-        Some(id) => Some(source_repo::source(conn, id)?),
+    let known = match source_repo::find_source_by_locator(&mut Raw(conn), &request.locator)? {
+        Some(id) => Some(source_repo::source(&mut Raw(conn), id)?),
         None => None,
     };
     let (id, ty, kept) = match &known {
@@ -83,7 +84,7 @@ pub(crate) fn fetch_and_record(
         None => (SourceId::new_random(), request.ty, false),
     };
     let versions: Vec<SourceVersionId> = match &known {
-        Some(source) => source_repo::versions_of(conn, source.id)?
+        Some(source) => source_repo::versions_of(&mut Raw(conn), source.id)?
             .iter()
             .map(|version| version.id)
             .collect(),
@@ -117,8 +118,8 @@ pub(crate) fn fetch_and_record(
     let (version, new_version) = record_version(&tx, env, &fetched)?;
     tx.commit()?;
     Ok(FetchedSource {
-        source: source_repo::source(conn, id)?,
-        version: source_repo::source_version(conn, version)?,
+        source: source_repo::source(&mut Raw(conn), id)?,
+        version: source_repo::source_version(&mut Raw(conn), version)?,
         new_source: known.is_none(),
         new_version,
         extraction: fetched.extraction,

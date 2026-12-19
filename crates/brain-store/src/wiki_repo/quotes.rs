@@ -10,9 +10,10 @@ use brain_core::ids::{
 use brain_core::intake::AcceptedQuote;
 use brain_core::ports::Timestamp;
 use brain_core::quote::{Excerpt, ExcerptCut, LineSpan};
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, Connection, Row};
 
 use crate::codec::{exists, timestamp, uuid};
+use crate::db::{Query, Raw};
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::history_removal::{removal_marker, RemovedMarker};
 use crate::source_repo::extraction;
@@ -83,11 +84,11 @@ pub(crate) fn insert_accepted(
 ) -> StoreResult<()> {
     let version = quote.source_version.to_string();
     if !exists(
-        conn,
+        &mut Raw(conn),
         "SELECT 1 FROM source_version WHERE id = ?1",
         &[&version],
     )? {
-        return Err(match removal_marker(conn, &version)? {
+        return Err(match removal_marker(&mut Raw(conn), &version)? {
             Some(_) => StoreError::Removed {
                 what: "source version",
                 id: version,
@@ -95,7 +96,7 @@ pub(crate) fn insert_accepted(
             None => not_found("source version", version),
         });
     }
-    let stored = extraction(conn, evidence.extraction)?;
+    let stored = extraction(&mut Raw(conn), evidence.extraction)?;
     if stored.source_version != quote.source_version {
         return Err(invalid(
             "source extraction",
@@ -297,47 +298,50 @@ fn quote_from(row: &Row<'_>) -> rusqlite::Result<StoreResult<StoredQuote>> {
 }
 
 /// The quote `id`, if it is stored.
-pub(crate) fn read_quote(conn: &Connection, id: &str) -> StoreResult<Option<StoredQuote>> {
-    conn.query_row(
+pub(crate) fn read_quote(db: &mut impl Query, id: &str) -> StoreResult<Option<StoredQuote>> {
+    db.query_row(
         &format!(
             "SELECT {QUOTE_COLUMNS} FROM quote q
              JOIN source_extraction e ON e.id = q.source_extraction_id
              WHERE q.id = ?1"
         ),
-        [id],
+        &[&id],
         quote_from,
-    )
-    .optional()?
+    )?
     .transpose()
 }
 
 /// The quotes taken from any version of `source`, by quote id; a removed quote is not stored and
 /// so not returned.
-pub fn quotes_of_source(conn: &Connection, source: SourceId) -> StoreResult<Vec<StoredQuote>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {QUOTE_COLUMNS} FROM quote q
-         JOIN source_extraction e ON e.id = q.source_extraction_id
-         JOIN source_version v ON v.id = e.source_version_id
-         WHERE v.source_id = ?1 ORDER BY q.id"
-    ))?;
-    let rows = stmt.query_map([source.to_string()], quote_from)?;
-    rows.map(|row| row?).collect()
+pub fn quotes_of_source(db: &mut impl Query, source: SourceId) -> StoreResult<Vec<StoredQuote>> {
+    db.query_map(
+        &format!(
+            "SELECT {QUOTE_COLUMNS} FROM quote q
+             JOIN source_extraction e ON e.id = q.source_extraction_id
+             JOIN source_version v ON v.id = e.source_version_id
+             WHERE v.source_id = ?1 ORDER BY q.id"
+        ),
+        &[&source.to_string()],
+        quote_from,
+    )?
+    .into_iter()
+    .collect()
 }
 
 /// The quotes a claim cites, by quote id. A quote that was permanently removed is returned as
 /// [`QuoteRef::Removed`] with its marker, so the reference reads "removed" instead of breaking.
-pub fn quotes_of_claim(conn: &Connection, claim: ClaimId) -> StoreResult<Vec<QuoteRef>> {
-    let mut stmt =
-        conn.prepare("SELECT quote_id FROM claim_quote WHERE claim_id = ?1 ORDER BY quote_id")?;
-    let ids = stmt
-        .query_map([claim.to_string()], |row| row.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
+pub fn quotes_of_claim(db: &mut impl Query, claim: ClaimId) -> StoreResult<Vec<QuoteRef>> {
+    let ids = db.query_map(
+        "SELECT quote_id FROM claim_quote WHERE claim_id = ?1 ORDER BY quote_id",
+        &[&claim.to_string()],
+        |row| row.get::<_, String>(0),
+    )?;
     ids.iter()
         .map(|id| {
-            if let Some(quote) = read_quote(conn, id)? {
+            if let Some(quote) = read_quote(db, id)? {
                 return Ok(QuoteRef::Present(Box::new(quote)));
             }
-            match removal_marker(conn, id)? {
+            match removal_marker(db, id)? {
                 Some(marker) => Ok(QuoteRef::Removed(marker)),
                 None => Err(StoreError::Corrupt {
                     field: "claim_quote.quote_id",

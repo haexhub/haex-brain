@@ -19,9 +19,10 @@ use brain_kb::pages::add_page;
 use brain_kb::propose::{propose, ProposalInput, ProposalOutcome, QuoteInput};
 use brain_kb::sources::SourceRequest;
 use brain_kb::Env;
+use brain_store::db::Raw;
 use brain_store::migrate;
 use brain_store::source_repo::SourceType;
-use brain_store::wiki_repo::{PageKind, Recorded};
+use brain_store::wiki_repo::{self, PageKind, Recorded};
 use rusqlite::Connection;
 
 /// The `known_devices` table of the brain-store tests, created before the shared migrations.
@@ -224,4 +225,9 @@ pub fn new_claim(outcome: &ProposalOutcome) -> ClaimId {
 
 pub fn count(conn: &Connection, sql: &str) -> i64 {
     conn.query_row(sql, [], |row| row.get(0)).unwrap()
+}
+
+/// Whether the claim carries the re-check mark.
+pub fn marked_for_recheck(conn: &Connection, claim: ClaimId) -> bool {
+    wiki_repo::claim(&mut Raw(conn), claim).unwrap().recheck
 }

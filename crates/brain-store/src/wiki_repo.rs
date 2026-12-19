@@ -1,9 +1,10 @@
 //! Experts, wikis, pages and claims over a connection (data-model.md, "Wiki structure").
 //!
 //! History is append-only: a claim's content lives in revisions that point at their parent, and
-//! only the status columns of a claim change in place. Every function takes `&Connection`, so it
-//! also runs inside a transaction the caller owns; the one entry point that opens its own is
-//! [`record_decision`], which writes everything of one intake decision atomically.
+//! only the status columns of a claim change in place. Readers take `&mut impl Query`, so they run
+//! on the read view and inside a write; writers take `&Connection`, so they also run inside a
+//! transaction the caller owns; the one entry point that opens its own is [`record_decision`],
+//! which writes everything of one intake decision atomically.
 
 mod browse;
 mod intake;
@@ -16,11 +17,12 @@ use brain_core::claim::{
 };
 use brain_core::ids::{derive_page_link_id, ClaimId, PageId};
 use brain_core::intake::ExistingClaim;
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, Connection, Row};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::codec::{enum_text, optional_timestamp, parse_enum, uuid};
+use crate::db::{Query, Raw};
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::time;
 
@@ -83,14 +85,12 @@ pub fn create_expert_with_wiki(conn: &mut Connection, expert: &NewExpert<'_>) ->
     Ok(())
 }
 
-pub fn wiki_of_expert(conn: &Connection, expert_id: Uuid) -> StoreResult<Uuid> {
-    let wiki: Option<String> = conn
-        .query_row(
-            "SELECT id FROM wiki WHERE expert_id = ?1",
-            [expert_id.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
+pub fn wiki_of_expert(db: &mut impl Query, expert_id: Uuid) -> StoreResult<Uuid> {
+    let wiki: Option<String> = db.query_row(
+        "SELECT id FROM wiki WHERE expert_id = ?1",
+        &[&expert_id.to_string()],
+        |row| row.get(0),
+    )?;
     wiki.ok_or_else(|| not_found("wiki of expert", expert_id))
         .and_then(|id| uuid("wiki id", &id))
 }
@@ -109,14 +109,12 @@ pub fn add_page(conn: &Connection, page: &NewPage<'_>) -> StoreResult<()> {
 }
 
 /// The page of a wiki with this title, which is how `[[Title]]` links resolve.
-pub fn find_page(conn: &Connection, wiki_id: Uuid, title: &str) -> StoreResult<Option<PageId>> {
-    let found: Option<String> = conn
-        .query_row(
-            "SELECT id FROM page WHERE wiki_id = ?1 AND title = ?2",
-            params![wiki_id.to_string(), title],
-            |row| row.get(0),
-        )
-        .optional()?;
+pub fn find_page(db: &mut impl Query, wiki_id: Uuid, title: &str) -> StoreResult<Option<PageId>> {
+    let found: Option<String> = db.query_row(
+        "SELECT id FROM page WHERE wiki_id = ?1 AND title = ?2",
+        params![wiki_id.to_string(), title],
+        |row| row.get(0),
+    )?;
     found
         .map(|id| uuid("page id", &id).map(PageId::from_uuid))
         .transpose()
@@ -136,12 +134,15 @@ pub fn add_page_link(conn: &Connection, from: PageId, to: PageId) -> StoreResult
     Ok(())
 }
 
-pub fn links_from(conn: &Connection, page: PageId) -> StoreResult<Vec<PageId>> {
-    let mut stmt =
-        conn.prepare("SELECT to_page FROM page_link WHERE from_page = ?1 ORDER BY to_page")?;
-    let rows = stmt.query_map([page.to_string()], |row| row.get::<_, String>(0))?;
-    rows.map(|row| Ok(PageId::from_uuid(uuid("page id", &row?)?)))
-        .collect()
+pub fn links_from(db: &mut impl Query, page: PageId) -> StoreResult<Vec<PageId>> {
+    db.query_map(
+        "SELECT to_page FROM page_link WHERE from_page = ?1 ORDER BY to_page",
+        &[&page.to_string()],
+        |row| row.get::<_, String>(0),
+    )?
+    .iter()
+    .map(|id| Ok(PageId::from_uuid(uuid("page id", id)?)))
+    .collect()
 }
 
 const CLAIM_COLUMNS: &str = "id, page_id, class, type, kind, status, evidence_status, fact_release,
@@ -184,13 +185,12 @@ fn claim_from(row: &Row<'_>) -> rusqlite::Result<StoreResult<Claim>> {
 }
 
 /// The header of a claim; its content is in [`current_revision`].
-pub fn claim(conn: &Connection, id: ClaimId) -> StoreResult<Claim> {
-    conn.query_row(
+pub fn claim(db: &mut impl Query, id: ClaimId) -> StoreResult<Claim> {
+    db.query_row(
         &format!("SELECT {CLAIM_COLUMNS} FROM claim WHERE id = ?1"),
-        [id.to_string()],
+        &[&id.to_string()],
         claim_from,
-    )
-    .optional()?
+    )?
     .ok_or_else(|| not_found("claim", id))?
 }
 
@@ -263,7 +263,7 @@ pub fn set_evidence_status(
     id: ClaimId,
     status: EvidenceStatus,
 ) -> StoreResult<()> {
-    let mut header = claim(conn, id)?;
+    let mut header = claim(&mut Raw(conn), id)?;
     header.set_evidence_status(status)?;
     update_claim(conn, id, "evidence_status = ?2", &[&enum_text(&status)])
 }
@@ -275,7 +275,7 @@ pub fn set_recheck(conn: &Connection, id: ClaimId, recheck: bool) -> StoreResult
 /// The user released an existing claim as a fact (FR-058): kind, release and evidence status
 /// follow from `brain-core`'s rule; the revisions stay as they are.
 pub(crate) fn release_as_fact(conn: &Connection, id: ClaimId) -> StoreResult<()> {
-    let header = claim(conn, id)?;
+    let header = claim(&mut Raw(conn), id)?;
     let release = FactRelease::UserReleased;
     let kind = ClaimKind::determine(header.class, header.ty, release)?;
     let evidence = header
@@ -295,24 +295,22 @@ pub(crate) fn release_as_fact(conn: &Connection, id: ClaimId) -> StoreResult<()>
 
 /// The live claims of a wiki, reduced to what the duplicate check of intake compares. A claim is
 /// live while it is neither proposed nor retired.
-pub fn existing_claims(conn: &Connection, wiki_id: Uuid) -> StoreResult<Vec<ExistingClaim>> {
-    let mut stmt = conn.prepare(
+pub fn existing_claims(db: &mut impl Query, wiki_id: Uuid) -> StoreResult<Vec<ExistingClaim>> {
+    let live = db.query_map(
         "SELECT c.id, c.frame_independent FROM claim c JOIN page p ON p.id = c.page_id
          WHERE p.wiki_id = ?1 AND c.status IN ('integrated', 'disagreeing') ORDER BY c.id",
+        &[&wiki_id.to_string()],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
     )?;
-    let live = stmt
-        .query_map([wiki_id.to_string()], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut frames = conn.prepare("SELECT frame_id FROM claim_frame WHERE claim_id = ?1")?;
     live.into_iter()
         .map(|(id, frame_independent)| {
             let claim_id = ClaimId::from_uuid(uuid("claim id", &id)?);
-            let key = revisions::current_key(conn, claim_id)?;
-            let frame_ids = frames
-                .query_map([&id], |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
+            let key = revisions::current_key(db, claim_id)?;
+            let frame_ids = db.query_map(
+                "SELECT frame_id FROM claim_frame WHERE claim_id = ?1",
+                &[&id],
+                |row| row.get::<_, String>(0),
+            )?;
             Ok(ExistingClaim {
                 id: claim_id,
                 key,
@@ -326,7 +324,10 @@ pub fn existing_claims(conn: &Connection, wiki_id: Uuid) -> StoreResult<Vec<Exis
         .collect()
 }
 
-pub(crate) fn claim_class(conn: &Connection, id: ClaimId) -> StoreResult<(ClaimClass, ClaimType)> {
-    let header = claim(conn, id)?;
+pub(crate) fn claim_class(
+    db: &mut impl Query,
+    id: ClaimId,
+) -> StoreResult<(ClaimClass, ClaimType)> {
+    let header = claim(db, id)?;
     Ok((header.class, header.ty))
 }

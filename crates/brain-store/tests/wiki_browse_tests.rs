@@ -9,6 +9,7 @@ use brain_core::claim::ClaimStatus;
 use brain_core::ids::{QuoteId, SourceExtractionId};
 use brain_core::intake::{Content, FrameBasis, FrameLink};
 use brain_core::ports_fakes::MemoryBlobs;
+use brain_store::db::Raw;
 use brain_store::history_removal::{remove_permanently, OwnerRemoval, RemovalTarget};
 use brain_store::wiki_repo::{self, NewExpert, NewPage, PageKind, QuoteRef};
 use brain_store::StoreError;
@@ -42,31 +43,36 @@ fn experts_are_listed_by_name_and_found_by_their_exact_name() {
         },
     )
     .unwrap();
-    let experts = wiki_repo::experts(&conn).unwrap();
+    let experts = wiki_repo::experts(&mut Raw(&conn)).unwrap();
     let names: Vec<&str> = experts.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(names, ["Mathematik", "Physik"]);
-    let physics = wiki_repo::find_expert(&conn, "Physik").unwrap().unwrap();
+    let physics = wiki_repo::find_expert(&mut Raw(&conn), "Physik")
+        .unwrap()
+        .unwrap();
     assert_eq!((physics.id, physics.wiki_id), (uuid(1), uuid(2)));
-    assert_eq!(wiki_repo::find_expert(&conn, "physik").unwrap(), None);
+    assert_eq!(
+        wiki_repo::find_expert(&mut Raw(&conn), "physik").unwrap(),
+        None
+    );
 }
 
 #[test]
 fn a_page_is_read_by_id_and_the_pages_of_a_wiki_come_in_title_order() {
     let (conn, _) = seeded();
     add_page(&conn, 210, "Arbeit", PageKind::Overview);
-    let page = wiki_repo::page(&conn, page_id(PAGE)).unwrap();
+    let page = wiki_repo::page(&mut Raw(&conn), page_id(PAGE)).unwrap();
     assert_eq!(
         (page.wiki_id, page.title.as_str(), page.kind),
         (uuid(2), "Pendel", PageKind::Concept)
     );
-    let titles: Vec<String> = wiki_repo::pages_of_wiki(&conn, uuid(2))
+    let titles: Vec<String> = wiki_repo::pages_of_wiki(&mut Raw(&conn), uuid(2))
         .unwrap()
         .into_iter()
         .map(|p| p.title)
         .collect();
     assert_eq!(titles, ["Arbeit", "Pendel", "SI-Einheiten"]);
     assert!(matches!(
-        wiki_repo::page(&conn, page_id(999)),
+        wiki_repo::page(&mut Raw(&conn), page_id(999)),
         Err(StoreError::NotFound { .. })
     ));
 }
@@ -75,14 +81,26 @@ fn a_page_is_read_by_id_and_the_pages_of_a_wiki_come_in_title_order() {
 fn links_from_other_pages_and_from_claims_reach_a_page() {
     let (mut conn, version) = seeded();
     add_page(&conn, 210, "Arbeit", PageKind::Overview);
-    assert_eq!(wiki_repo::inbound_links(&conn, page_id(FRAME)).unwrap(), 0);
+    assert_eq!(
+        wiki_repo::inbound_links(&mut Raw(&conn), page_id(FRAME)).unwrap(),
+        0
+    );
     wiki_repo::add_page_link(&conn, page_id(210), page_id(FRAME)).unwrap();
-    assert_eq!(wiki_repo::inbound_links(&conn, page_id(FRAME)).unwrap(), 1);
+    assert_eq!(
+        wiki_repo::inbound_links(&mut Raw(&conn), page_id(FRAME)).unwrap(),
+        1
+    );
     let draft = with_frame(draft(version, 1, Content::Structured(pendulum(0.5))));
     let proposal = integrated(version, draft, &[]);
     record(&mut conn, 7_000, &proposal).unwrap();
-    assert_eq!(wiki_repo::inbound_links(&conn, page_id(FRAME)).unwrap(), 2);
-    assert_eq!(wiki_repo::inbound_links(&conn, page_id(PAGE)).unwrap(), 0);
+    assert_eq!(
+        wiki_repo::inbound_links(&mut Raw(&conn), page_id(FRAME)).unwrap(),
+        2
+    );
+    assert_eq!(
+        wiki_repo::inbound_links(&mut Raw(&conn), page_id(PAGE)).unwrap(),
+        0
+    );
 }
 
 #[test]
@@ -92,24 +110,24 @@ fn the_claims_of_a_page_come_in_id_order_with_their_frames() {
     let draft = with_frame(draft(version, 10, Content::Structured(pendulum_length())));
     let proposal = integrated(version, draft, &[]);
     record(&mut conn, 7_001, &proposal).unwrap();
-    let claims = wiki_repo::claims_of_page(&conn, page_id(PAGE)).unwrap();
+    let claims = wiki_repo::claims_of_page(&mut Raw(&conn), page_id(PAGE)).unwrap();
     let ids: Vec<_> = claims.iter().map(|c| c.id).collect();
     assert_eq!(ids, [claim_id(10), second]);
     assert!(claims.iter().all(|c| c.status == ClaimStatus::Integrated));
     assert_eq!(
-        wiki_repo::frames_of_claim(&conn, claim_id(10)).unwrap(),
+        wiki_repo::frames_of_claim(&mut Raw(&conn), claim_id(10)).unwrap(),
         [FrameLink {
             frame: page_id(FRAME),
             basis: FrameBasis::StatedBySource
         }]
     );
-    assert!(wiki_repo::frames_of_claim(&conn, second)
+    assert!(wiki_repo::frames_of_claim(&mut Raw(&conn), second)
         .unwrap()
         .is_empty());
 }
 
 fn first_quote(conn: &Connection, claim: brain_core::ids::ClaimId) -> QuoteId {
-    match &wiki_repo::quotes_of_claim(conn, claim).unwrap()[0] {
+    match &wiki_repo::quotes_of_claim(&mut Raw(conn), claim).unwrap()[0] {
         QuoteRef::Present(quote) => quote.id,
         QuoteRef::Removed(marker) => panic!("removed: {marker:?}"),
     }
@@ -124,16 +142,16 @@ fn the_claims_citing_a_quote_are_listed_and_one_quote_is_read_by_id() {
     record(&mut conn, 7_002, &proposal).unwrap();
     let quote = first_quote(&conn, mass);
     assert_eq!(
-        wiki_repo::claims_citing_quote(&conn, quote).unwrap(),
+        wiki_repo::claims_citing_quote(&mut Raw(&conn), quote).unwrap(),
         [mass, claim_id(2)]
     );
-    match wiki_repo::quote(&conn, quote).unwrap() {
+    match wiki_repo::quote(&mut Raw(&conn), quote).unwrap() {
         QuoteRef::Present(stored) => assert_eq!(stored.text, QUOTE),
         QuoteRef::Removed(marker) => panic!("removed: {marker:?}"),
     }
     let unknown = QuoteId::from_uuid(uuid(4_242));
     assert!(matches!(
-        wiki_repo::quote(&conn, unknown),
+        wiki_repo::quote(&mut Raw(&conn), unknown),
         Err(StoreError::NotFound { .. })
     ));
 }
@@ -156,7 +174,7 @@ fn a_removed_quote_reads_as_removed() {
     )
     .unwrap();
     assert!(matches!(
-        wiki_repo::quote(&conn, quote).unwrap(),
+        wiki_repo::quote(&mut Raw(&conn), quote).unwrap(),
         QuoteRef::Removed(_)
     ));
 }

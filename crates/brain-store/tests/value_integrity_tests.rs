@@ -8,6 +8,7 @@ use brain_core::intake::Content;
 use brain_core::ports_fakes::FixedClock;
 use brain_core::settings::Settings;
 use brain_store::archive_report::{self, ArchiveLocation};
+use brain_store::db::Raw;
 use brain_store::wiki_repo::{self, Author, NewRevision};
 use brain_store::StoreError;
 use common::fixtures::*;
@@ -31,7 +32,7 @@ fn with_value(measure: Measure) -> StructuredValue {
 }
 
 fn append(conn: &Connection, value: StructuredValue) -> Result<(), StoreError> {
-    let first = wiki_repo::current_revision(conn, claim_id(100))
+    let first = wiki_repo::current_revision(&mut Raw(conn), claim_id(100))
         .unwrap()
         .unwrap();
     let content = Content::Structured(value);
@@ -106,7 +107,7 @@ fn a_nonfinite_measurement_is_refused_before_anything_is_written() {
         assert_eq!(rows(&conn, "structured_value"), 1, "{what}");
     }
     // The claim still reads; nothing unreadable was stored.
-    assert!(wiki_repo::current_revision(&conn, claim_id(100))
+    assert!(wiki_repo::current_revision(&mut Raw(&conn), claim_id(100))
         .unwrap()
         .is_some());
 }
@@ -118,7 +119,7 @@ fn finite_measurements_with_and_without_uncertainty_are_stored_and_read_back() {
 
     append(&conn, value.clone()).unwrap();
 
-    let current = wiki_repo::current_revision(&conn, claim_id(100))
+    let current = wiki_repo::current_revision(&mut Raw(&conn), claim_id(100))
         .unwrap()
         .unwrap();
     assert_eq!(current.content, Content::Structured(value));
@@ -135,7 +136,8 @@ fn a_report_written_at_the_start_of_year_10000_can_be_read_back() {
     let clock = FixedClock::new(at(year_10000));
 
     archive_report::file_added(&conn, DEVICE, &hash, "al/pha", &clock).unwrap();
-    let location = archive_report::location_of(&conn, &hash, &Settings::default(), &clock).unwrap();
+    let location =
+        archive_report::location_of(&mut Raw(&conn), &hash, &Settings::default(), &clock).unwrap();
 
     let ArchiveLocation::Known { holders } = location else {
         panic!("{location:?}");

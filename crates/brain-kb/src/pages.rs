@@ -4,6 +4,7 @@
 use brain_core::actor::Actor;
 use brain_core::claim::Claim;
 use brain_core::ids::{derive_expert_id, derive_wiki_id, PageId};
+use brain_store::db::Raw;
 use brain_store::wiki_repo::{self, NewExpert, NewPage, PageKind, StoredExpert, StoredPage};
 use brain_store::StoreError;
 use rusqlite::Connection;
@@ -36,11 +37,11 @@ pub fn add_page(
             "a page needs an expert and a title".into(),
         ));
     }
-    let wiki_id = match wiki_repo::find_expert(conn, expert)? {
+    let wiki_id = match wiki_repo::find_expert(&mut Raw(conn), expert)? {
         Some(found) => found.wiki_id,
         None => create_expert(conn, expert)?.wiki_id,
     };
-    if wiki_repo::find_page(conn, wiki_id, title)?.is_some() {
+    if wiki_repo::find_page(&mut Raw(conn), wiki_id, title)?.is_some() {
         return Err(KbError::Invalid(format!(
             "the wiki of {expert} already has a page {title:?}"
         )));
@@ -55,7 +56,7 @@ pub fn add_page(
             kind,
         },
     )?;
-    Ok(wiki_repo::page(conn, id)?)
+    Ok(wiki_repo::page(&mut Raw(conn), id)?)
 }
 
 fn create_expert(conn: &mut Connection, name: &str) -> KbResult<StoredExpert> {
@@ -69,7 +70,7 @@ fn create_expert(conn: &mut Connection, name: &str) -> KbResult<StoredExpert> {
             domain_description: "",
         },
     )?;
-    wiki_repo::find_expert(conn, name)?.ok_or_else(|| {
+    wiki_repo::find_expert(&mut Raw(conn), name)?.ok_or_else(|| {
         KbError::Store(StoreError::NotFound {
             what: "expert",
             id: name.to_owned(),
@@ -92,16 +93,17 @@ pub fn find_page(
             id: id.to_owned(),
         })
     };
-    let expert = wiki_repo::find_expert(conn, expert)?.ok_or_else(|| missing("expert", expert))?;
-    let id =
-        wiki_repo::find_page(conn, expert.wiki_id, title)?.ok_or_else(|| missing("page", title))?;
-    Ok(wiki_repo::page(conn, id)?)
+    let expert =
+        wiki_repo::find_expert(&mut Raw(conn), expert)?.ok_or_else(|| missing("expert", expert))?;
+    let id = wiki_repo::find_page(&mut Raw(conn), expert.wiki_id, title)?
+        .ok_or_else(|| missing("page", title))?;
+    Ok(wiki_repo::page(&mut Raw(conn), id)?)
 }
 
 pub fn page_view(conn: &Connection, actor: &Actor, id: PageId) -> KbResult<PageView> {
     require_read(actor, "read a page")?;
     Ok(PageView {
-        page: wiki_repo::page(conn, id)?,
-        claims: wiki_repo::claims_of_page(conn, id)?,
+        page: wiki_repo::page(&mut Raw(conn), id)?,
+        claims: wiki_repo::claims_of_page(&mut Raw(conn), id)?,
     })
 }

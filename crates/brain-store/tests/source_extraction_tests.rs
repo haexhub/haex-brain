@@ -11,6 +11,7 @@ use brain_core::ids::{
     BlobId, ExtractionFingerprint, SourceExtractionId, SourceId, SourceVersionId,
 };
 use brain_core::ports_fakes::MemoryBlobs;
+use brain_store::db::Raw;
 use brain_store::history_removal::{remove_permanently, OwnerRemoval, RemovalTarget};
 use brain_store::source_repo::{self, NewExtraction, NewFullCopy, NewSourceVersion, StoredBlob};
 use brain_store::StoreError;
@@ -25,7 +26,7 @@ fn fingerprint(text: &str, extractor: &str) -> ExtractionFingerprint {
 #[test]
 fn a_re_extraction_is_another_extraction_of_the_same_version() {
     let (conn, version) = seeded();
-    let first = source_repo::extractions_of(&conn, version).unwrap();
+    let first = source_repo::extractions_of(&mut Raw(&conn), version).unwrap();
     assert_eq!(first.len(), 1, "the fixture recorded one");
     let newer = fingerprint("Neu extrahierter Text", "plain-text/2");
     let new = NewExtraction {
@@ -41,9 +42,9 @@ fn a_re_extraction_is_another_extraction_of_the_same_version() {
         "the same again"
     );
 
-    let all = source_repo::extractions_of(&conn, version).unwrap();
+    let all = source_repo::extractions_of(&mut Raw(&conn), version).unwrap();
     assert_eq!(all.len(), 2);
-    let stored = source_repo::extraction(&conn, id).unwrap();
+    let stored = source_repo::extraction(&mut Raw(&conn), id).unwrap();
     assert_eq!(
         (stored.source_version, stored.path, stored.fingerprint),
         (version, None, newer)
@@ -100,7 +101,10 @@ fn an_extraction_needs_a_stored_version_that_was_not_removed() {
         "{result:?}"
     );
     assert!(matches!(
-        source_repo::extraction(&conn, SourceExtractionId::derive(&version, None, &print)),
+        source_repo::extraction(
+            &mut Raw(&conn),
+            SourceExtractionId::derive(&version, None, &print)
+        ),
         Err(StoreError::NotFound {
             what: "source extraction",
             ..
@@ -136,7 +140,9 @@ fn a_full_copy_keeps_one_text_per_extraction_and_adds_texts_of_later_ones() {
     ])
     .unwrap();
 
-    let stored = source_repo::full_copy(&conn, version).unwrap().unwrap();
+    let stored = source_repo::full_copy(&mut Raw(&conn), version)
+        .unwrap()
+        .unwrap();
     let mut expected = vec![
         (old, BlobId::of(b"alter Text")),
         (new, BlobId::of(b"neuer Text")),
@@ -150,7 +156,7 @@ fn a_full_copy_keeps_one_text_per_extraction_and_adds_texts_of_later_ones() {
         add_kept_source(&conn, 2, "file:b.pdf"),
         b"%PDF-other",
     );
-    let foreign_extraction = source_repo::extractions_of(&conn, foreign).unwrap()[0].id;
+    let foreign_extraction = source_repo::extractions_of(&mut Raw(&conn), foreign).unwrap()[0].id;
     assert!(copy(&[(foreign_extraction, blob_of(b"x").1)]).is_err());
     assert_eq!(
         (rows(&conn, "full_copy_extraction"), rows(&conn, "blob")),
@@ -251,7 +257,9 @@ fn turning_the_request_off_keeps_the_full_copies_already_made() {
     let added = source_repo::add_source_version(&conn, &version(source, b"alpha")).unwrap();
     full_copy(&conn, added.id, &blob_of(b"alpha").1).unwrap();
     source_repo::set_keep_full_copy(&conn, source, false).unwrap();
-    assert!(source_repo::full_copy(&conn, added.id).unwrap().is_some());
+    assert!(source_repo::full_copy(&mut Raw(&conn), added.id)
+        .unwrap()
+        .is_some());
     assert!(matches!(
         source_repo::set_keep_full_copy(&conn, source_id(404), true),
         Err(StoreError::NotFound { what: "source", .. })
@@ -268,29 +276,29 @@ fn a_device_records_where_it_holds_a_file_and_when_it_no_longer_does() {
     let hash = add_full_copy(&conn, version, b"alpha");
 
     assert_eq!(
-        source_repo::blob_location(&conn, DEVICE, &hash).unwrap(),
+        source_repo::blob_location(&mut Raw(&conn), DEVICE, &hash).unwrap(),
         None
     );
     source_repo::record_blob_location(&conn, DEVICE, &hash, "al/pha").unwrap();
-    let location = source_repo::blob_location(&conn, DEVICE, &hash)
+    let location = source_repo::blob_location(&mut Raw(&conn), DEVICE, &hash)
         .unwrap()
         .unwrap();
     assert_eq!((location.path.as_str(), location.present), ("al/pha", true));
     assert_eq!(
-        source_repo::blob_location(&conn, OTHER_DEVICE, &hash).unwrap(),
+        source_repo::blob_location(&mut Raw(&conn), OTHER_DEVICE, &hash).unwrap(),
         None
     );
 
     source_repo::mark_blob_absent(&conn, DEVICE, &hash).unwrap();
     assert!(
-        !source_repo::blob_location(&conn, DEVICE, &hash)
+        !source_repo::blob_location(&mut Raw(&conn), DEVICE, &hash)
             .unwrap()
             .unwrap()
             .present
     );
     source_repo::record_blob_location(&conn, DEVICE, &hash, "al/pha").unwrap();
     assert!(
-        source_repo::blob_location(&conn, DEVICE, &hash)
+        source_repo::blob_location(&mut Raw(&conn), DEVICE, &hash)
             .unwrap()
             .unwrap()
             .present

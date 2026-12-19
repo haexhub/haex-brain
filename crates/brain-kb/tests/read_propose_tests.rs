@@ -16,6 +16,7 @@ use brain_kb::upkeep;
 use brain_kb::view::{QuoteOrigin, QuoteView, Warning, QUOTED_NOTE};
 use brain_kb::KbError;
 use brain_sources::archive::SourcesError;
+use brain_store::db::Raw;
 use brain_store::wiki_repo::{self, Recorded};
 use common::*;
 
@@ -39,7 +40,7 @@ fn a_structured_claim_from_the_user_is_integrated_with_its_verified_quote_and_ex
     assert_eq!(outcome.stage, Stage::Integrated);
     assert_eq!(outcome.rejection, None);
     let claim = new_claim(&outcome);
-    let header = wiki_repo::claim(&conn, claim).unwrap();
+    let header = wiki_repo::claim(&mut Raw(&conn), claim).unwrap();
     assert_eq!(
         (header.status, header.kind, header.class),
         (
@@ -151,7 +152,7 @@ fn free_text_is_stored_as_a_free_text_proposal_without_a_model() {
     });
     let outcome = propose(&mut conn, &world.env(), &Actor::User, input).unwrap();
     assert_eq!(outcome.checks.validation, Check::NotApplicable);
-    let header = wiki_repo::claim(&conn, new_claim(&outcome)).unwrap();
+    let header = wiki_repo::claim(&mut Raw(&conn), new_claim(&outcome)).unwrap();
     assert_eq!(
         (header.class, header.kind),
         (ClaimClass::FreeText, ClaimKind::Position)
@@ -437,7 +438,7 @@ fn ask_marks_a_claim_whose_source_changed_and_keeps_its_excerpt() {
     let claim = expired_claim(&mut conn, &world);
     world.serve(LOCATOR, &SOURCE_TEXT.replace("Nachwort.", "Anhang."));
     let view = ask_one(&mut conn, &world.env());
-    assert!(wiki_repo::claim(&conn, claim).unwrap().recheck);
+    assert!(wiki_repo::claim(&mut Raw(&conn), claim).unwrap().recheck);
     assert!(view.warnings.contains(&Warning::ToBeRechecked));
     assert_eq!(count(&conn, "SELECT count(*) FROM source_version"), 2);
     assert_eq!(only_origin(&view).quote.excerpt.text, PARAGRAPH);
@@ -446,7 +447,7 @@ fn ask_marks_a_claim_whose_source_changed_and_keeps_its_excerpt() {
         let origin = only_origin(&view);
         (origin.source.id, origin.version.id)
     };
-    let changed = brain_store::source_repo::versions_of(&conn, source)
+    let changed = brain_store::source_repo::versions_of(&mut Raw(&conn), source)
         .unwrap()
         .into_iter()
         .find(|version| version.id != original_version)
@@ -479,8 +480,8 @@ fn a_successful_revalidation_lifts_the_recheck_mark_that_upkeep_set_for_age() {
     let (mut conn, world) = (db(), World::new());
     let claim = expired_claim(&mut conn, &world);
     brain_kb::upkeep::run(&mut conn, &world.env()).unwrap();
-    assert!(wiki_repo::claim(&conn, claim).unwrap().recheck);
+    assert!(wiki_repo::claim(&mut Raw(&conn), claim).unwrap().recheck);
     let view = ask_one(&mut conn, &world.env());
-    assert!(!wiki_repo::claim(&conn, claim).unwrap().recheck);
+    assert!(!wiki_repo::claim(&mut Raw(&conn), claim).unwrap().recheck);
     assert!(view.warnings.is_empty(), "{:?}", view.warnings);
 }

@@ -12,6 +12,7 @@ use brain_core::settings::Settings;
 use rusqlite::{params, Connection};
 
 use crate::codec::{require_device, timestamp, with_savepoint};
+use crate::db::{Query, Raw};
 use crate::error::StoreResult;
 use crate::source_repo::{blob_id, blob_location, mark_blob_absent, record_blob_location};
 use crate::time;
@@ -35,7 +36,7 @@ pub enum ArchiveLocation {
 /// Reports every location of `device` as it stands now and returns how many rows it wrote. Run
 /// at host start; rows of other devices are never touched.
 pub fn refresh(conn: &Connection, device: &str, clock: &dyn ClockPort) -> StoreResult<usize> {
-    require_device(conn, device)?;
+    require_device(&mut Raw(conn), device)?;
     let now = clock.now();
     with_savepoint(conn, || {
         let mut stmt = conn.prepare(
@@ -97,7 +98,7 @@ pub fn file_absent(
     hash: &BlobId,
     clock: &dyn ClockPort,
 ) -> StoreResult<()> {
-    let held = blob_location(conn, device, hash)?.is_some();
+    let held = blob_location(&mut Raw(conn), device, hash)?.is_some();
     mark_blob_absent(conn, device, hash)?;
     if held {
         report(conn, device, hash, false, clock.now())
@@ -124,24 +125,23 @@ pub(crate) fn mark_reported_absent(
 
 /// Where the archived file for `hash` is, judged on the reports of all devices.
 pub fn location_of(
-    conn: &Connection,
+    db: &mut impl Query,
     hash: &BlobId,
     settings: &Settings,
     clock: &dyn ClockPort,
 ) -> StoreResult<ArchiveLocation> {
-    let mut stmt = conn.prepare(
+    let rows = db.query_map(
         "SELECT vault_device_uuid, present, checked_at FROM archive_location_report
          WHERE sha256 = ?1 ORDER BY vault_device_uuid",
-    )?;
-    let rows = stmt
-        .query_map([hash.as_str()], |row| {
+        &[&hash.as_str()],
+        |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, bool>(1)?,
                 row.get::<_, String>(2)?,
             ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
+        },
+    )?;
     let now = clock.now();
     let max_age = i64::from(settings.archive_report_max_age_days);
     let mut holders = Vec::new();
