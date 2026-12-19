@@ -260,17 +260,15 @@ struct RevisionRow {
     reference: String,
     reason: String,
     at: String,
-    structured: (
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-    ),
+    structured_subject: Option<String>,
+    structured_property: Option<String>,
+    structured_value: Option<String>,
+    structured_scope: Option<String>,
+    structured_qualifiers: Option<String>,
+    structured_polarity: Option<String>,
+    structured_qualification: Option<String>,
+    structured_bound_qualifiers: Option<String>,
+    structured_position: Option<String>,
 }
 
 fn revision_row(row: &Row<'_>) -> rusqlite::Result<RevisionRow> {
@@ -284,17 +282,15 @@ fn revision_row(row: &Row<'_>) -> rusqlite::Result<RevisionRow> {
         reference: row.get(6)?,
         reason: row.get(7)?,
         at: row.get(8)?,
-        structured: (
-            row.get(9)?,
-            row.get(10)?,
-            row.get(11)?,
-            row.get(12)?,
-            row.get(13)?,
-            row.get(14)?,
-            row.get(15)?,
-            row.get(16)?,
-            row.get(17)?,
-        ),
+        structured_subject: row.get(9)?,
+        structured_property: row.get(10)?,
+        structured_value: row.get(11)?,
+        structured_scope: row.get(12)?,
+        structured_qualifiers: row.get(13)?,
+        structured_polarity: row.get(14)?,
+        structured_qualification: row.get(15)?,
+        structured_bound_qualifiers: row.get(16)?,
+        structured_position: row.get(17)?,
     })
 }
 
@@ -312,7 +308,17 @@ fn revision_from(row: RevisionRow) -> StoreResult<StoredRevision> {
                 Some(qualification),
                 Some(bound_qualifiers),
                 position,
-            ) = row.structured
+            ) = (
+                row.structured_subject,
+                row.structured_property,
+                row.structured_value,
+                row.structured_scope,
+                row.structured_qualifiers,
+                row.structured_polarity,
+                row.structured_qualification,
+                row.structured_bound_qualifiers,
+                row.structured_position,
+            )
             else {
                 return Err(StoreError::Corrupt {
                     field: "structured_value",
