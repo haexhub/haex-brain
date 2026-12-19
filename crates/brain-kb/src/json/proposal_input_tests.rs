@@ -71,6 +71,42 @@ fn an_unknown_key_is_refused() {
 }
 
 #[test]
+fn unknown_keys_inside_structured_values_are_refused() {
+    let mut unknown_structured_key = structured();
+    unknown_structured_key["structured"]["qualifers"] = json!([]);
+    assert!(is_invalid(parse(&unknown_structured_key)));
+
+    let mut unknown_atom_key = structured();
+    unknown_atom_key["structured"]["subject"]["language"] = json!("de");
+    assert!(is_invalid(parse(&unknown_atom_key)));
+
+    let mut unknown_measure_key = structured();
+    unknown_measure_key["structured"]["value"]["value"]["precision"] = json!(2);
+    assert!(is_invalid(parse(&unknown_measure_key)));
+
+    let mut unknown_position_date_key = structured();
+    unknown_position_date_key["structured"]["position"] = json!({
+        "holder": "Messung",
+        "given_on": { "year": 2026, "timezone": "UTC" }
+    });
+    assert!(is_invalid(parse(&unknown_position_date_key)));
+
+    let mut unknown_claim_date_key = structured();
+    unknown_claim_date_key["structured"]["value"] = json!({
+        "kind": "date",
+        "value": { "year": 2026, "timezone": "UTC" }
+    });
+    assert!(is_invalid(parse(&unknown_claim_date_key)));
+
+    let mut unknown_top_level_position_key = structured();
+    unknown_top_level_position_key["position"] = json!({
+        "holder": "Messung",
+        "given_on": { "year": 2026, "timezone": "UTC" }
+    });
+    assert!(is_invalid(parse(&unknown_top_level_position_key)));
+}
+
+#[test]
 fn the_source_type_follows_the_locator() {
     assert_eq!(request("https://example.org/a", None).ty, SourceType::Web);
     assert_eq!(request("HTTP://example.org/a", None).ty, SourceType::Web);

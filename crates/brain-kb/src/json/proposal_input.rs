@@ -20,13 +20,17 @@
 //! ```
 
 use brain_core::actor::Actor;
-use brain_core::claim::{ClaimType, FactRelease, Position, StructuredValue};
+use brain_core::claim::{
+    ClaimType, FactRelease, OrderRelation, Polarity, Position, StructuredValue,
+};
 use brain_core::ids::{ClaimId, RepositoryPath};
 use brain_core::intake::{Content, FrameBasis, FrameLink};
+use brain_core::lang::{BoundRelation, HedgeKind};
 use brain_store::source_repo::SourceType;
 use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 use crate::error::{KbError, KbResult};
@@ -45,8 +49,10 @@ struct ProposalJson {
     page: String,
     #[serde(rename = "type")]
     ty: ClaimType,
+    #[serde(default, deserialize_with = "deserialize_strict_optional_structured")]
     structured: Option<StructuredValue>,
     free_text: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_strict_optional_position")]
     position: Option<Position>,
     #[serde(default)]
     frame_independent: bool,
@@ -59,6 +65,127 @@ struct ProposalJson {
     release: Option<FactRelease>,
     #[serde(default)]
     quotes: Vec<QuoteEntry>,
+}
+
+#[allow(dead_code)]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrictMeasure {
+    value: f64,
+    #[serde(default)]
+    unit: String,
+    #[serde(default)]
+    uncertainty: Option<f64>,
+}
+
+#[allow(dead_code)]
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+enum StrictAtom {
+    Term(String),
+    Surface(String),
+    Measure(StrictMeasure),
+    Version(String),
+}
+
+#[allow(dead_code)]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrictPartialDate {
+    year: i32,
+    #[serde(default)]
+    month: Option<u8>,
+    #[serde(default)]
+    day: Option<u8>,
+}
+
+#[allow(dead_code)]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrictPosition {
+    holder: String,
+    #[serde(default)]
+    given_on: Option<StrictPartialDate>,
+}
+
+#[allow(dead_code)]
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+enum StrictClaimValue {
+    Measure(StrictMeasure),
+    Term(String),
+    Text(String),
+    Expression(String),
+    Date(StrictPartialDate),
+    Order {
+        relation: OrderRelation,
+        other: StrictAtom,
+    },
+    Steps(Vec<String>),
+}
+
+#[allow(dead_code)]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrictStructuredValue {
+    subject: StrictAtom,
+    #[serde(default)]
+    property: Option<StrictAtom>,
+    value: StrictClaimValue,
+    #[serde(default)]
+    scope: Vec<StrictAtom>,
+    #[serde(default)]
+    qualifiers: Vec<StrictAtom>,
+    #[serde(default)]
+    polarity: Polarity,
+    #[serde(default)]
+    qualification: BTreeSet<HedgeKind>,
+    #[serde(default)]
+    bound_qualifiers: BTreeSet<BoundRelation>,
+    #[serde(default)]
+    position: Option<StrictPosition>,
+}
+
+fn deserialize_strict_optional_structured<'de, D>(
+    deserializer: D,
+) -> Result<Option<StructuredValue>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<Value>::deserialize(deserializer)?;
+    value
+        .map(|value| {
+            let _: StrictStructuredValue =
+                serde_json::from_value(value.clone()).map_err(serde::de::Error::custom)?;
+            serde_json::from_value(value).map_err(serde::de::Error::custom)
+        })
+        .transpose()
+}
+
+fn deserialize_strict_optional_position<'de, D>(
+    deserializer: D,
+) -> Result<Option<Position>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<Value>::deserialize(deserializer)?;
+    value
+        .map(|value| {
+            let _: StrictPosition =
+                serde_json::from_value(value.clone()).map_err(serde::de::Error::custom)?;
+            serde_json::from_value(value).map_err(serde::de::Error::custom)
+        })
+        .transpose()
 }
 
 #[derive(Debug, Deserialize)]
