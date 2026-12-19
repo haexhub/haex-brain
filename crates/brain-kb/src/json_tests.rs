@@ -1,52 +1,15 @@
-use std::collections::BTreeSet;
-
 use brain_core::actor::Actor;
-use brain_core::claim::{Atom, ClaimType, FactRelease, Measure, StructuredValue, Value as Claim};
-use brain_core::credibility::{Level, Rules};
-use brain_core::freshness::FreshnessPolicy;
+use brain_core::claim::ClaimType;
+use brain_core::credibility::Level;
 use brain_core::ids::{BlobId, SourceVersionId};
-use brain_core::lang::Vocabulary;
-use brain_core::ports::{FetchMetadata, Fetched};
-use brain_core::ports_fakes::{FakePdfText, FakePermit, FixedClock, MemoryBlobs, ScriptedFetch};
 use brain_core::recheck::VerifiedBy;
-use brain_core::settings::Settings;
 use brain_store::archive_report::Holder;
-use brain_store::migrate;
-use brain_store::source_repo::SourceType;
-use brain_store::wiki_repo::{PageKind, Recorded};
-use rusqlite::Connection;
 
+use super::fixture::*;
 use super::*;
 use crate::full_copy::keep_full_copy;
-use crate::pages::add_page;
-use crate::propose::{propose, ProposalInput, QuoteInput};
-use crate::read::{quote_origin, where_from};
-use crate::sources::{add_source, SourceRequest};
-use crate::Env;
-
-const DEVICE: &str = "0b6c1a52-3f1e-4d34-9d3a-6c1b7e3c9a10";
-const LOCATOR: &str = "notes/pendel.txt";
-const SOURCE: &str = "Vorwort.\n\nEin mathematisches Pendel mit der Masse m = 0,50 kg wird ausgelenkt. Ende.\n\nNachwort.";
-const QUOTE: &str = "Ein mathematisches Pendel mit der Masse m = 0,50 kg wird ausgelenkt.";
-const START: i64 = 1_800_000_000;
-const START_TEXT: &str = "2027-01-15T08:00:00Z";
-
-fn at(seconds: i64) -> Timestamp {
-    Timestamp::from_unix_seconds(seconds)
-}
-
-fn keys(value: &Value) -> BTreeSet<&str> {
-    value
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect()
-}
-
-fn set<'a>(names: &[&'a str]) -> BTreeSet<&'a str> {
-    names.iter().copied().collect()
-}
+use crate::read::quote_origin;
+use crate::sources::add_source;
 
 fn verification() -> LastVerification {
     LastVerification {
@@ -55,124 +18,6 @@ fn verification() -> LastVerification {
         version: SourceVersionId::from_uuid(uuid::Uuid::nil()),
         archive_hash: BlobId::of(b"v1"),
         by: VerifiedBy::Intake,
-    }
-}
-
-fn db() -> Connection {
-    let mut conn = Connection::open_in_memory().unwrap();
-    conn.pragma_update(None, "foreign_keys", true).unwrap();
-    migrate::apply_cli_known_devices(&conn).unwrap();
-    migrate::migrate(&mut conn, &migrate::shared_migrations().unwrap()).unwrap();
-    conn.execute(
-        "INSERT INTO known_devices (vault_device_uuid) VALUES (?1)",
-        [DEVICE],
-    )
-    .unwrap();
-    conn
-}
-
-/// Fake ports that serve the pendulum text.
-struct World {
-    permit: FakePermit,
-    fetch: ScriptedFetch,
-    pdf: FakePdfText,
-    blobs: MemoryBlobs,
-    clock: FixedClock,
-    settings: Settings,
-    vocabulary: Vocabulary,
-    freshness: FreshnessPolicy,
-    rules: Rules,
-}
-
-impl World {
-    fn new() -> Self {
-        let world = Self {
-            permit: FakePermit::new(),
-            fetch: ScriptedFetch::new(),
-            pdf: FakePdfText::new(),
-            blobs: MemoryBlobs::new(),
-            clock: FixedClock::new(at(START)),
-            settings: Settings::default(),
-            vocabulary: Vocabulary::builtin().unwrap(),
-            freshness: FreshnessPolicy::builtin().unwrap(),
-            rules: Rules::builtin().unwrap(),
-        };
-        world.permit.allow(LOCATOR);
-        world.serve(SOURCE);
-        world
-    }
-
-    fn serve(&self, text: &str) {
-        self.fetch.respond(
-            LOCATOR,
-            Fetched {
-                bytes: text.as_bytes().to_vec(),
-                metadata: FetchMetadata {
-                    retrieved_from: LOCATOR.to_owned(),
-                    content_type: Some("text/plain".into()),
-                    revision: None,
-                },
-            },
-        );
-    }
-
-    fn env(&self) -> Env<'_> {
-        Env {
-            permit: &self.permit,
-            fetch: &self.fetch,
-            pdf: &self.pdf,
-            blobs: &self.blobs,
-            clock: &self.clock,
-            settings: &self.settings,
-            vocabulary: &self.vocabulary,
-            freshness: &self.freshness,
-            rules: &self.rules,
-            device: DEVICE,
-        }
-    }
-
-    /// The integrated pendulum claim as `where_from` reads it.
-    fn claim(&self, conn: &mut Connection) -> ClaimView {
-        let page = add_page(conn, &Actor::User, "Physik", "Pendel", PageKind::Concept)
-            .unwrap()
-            .id;
-        let input = ProposalInput {
-            page,
-            ty: ClaimType::MeasuredValue,
-            content: Content::Structured(StructuredValue::new(
-                Atom::Surface("Pendel".into()),
-                Some(Atom::Term("mass".into())),
-                Claim::Measure(Measure {
-                    value: 0.5,
-                    unit: "kg".into(),
-                    uncertainty: None,
-                }),
-            )),
-            position: None,
-            quotes: vec![QuoteInput {
-                source: request(),
-                text: QUOTE.to_owned(),
-                language: "de".to_owned(),
-            }],
-            frame_independent: true,
-            frames: Vec::new(),
-            derived: false,
-            derived_from: Vec::new(),
-            release: FactRelease::None,
-        };
-        let outcome = propose(conn, &self.env(), &Actor::User, input).unwrap();
-        let Recorded::NewClaim(claim) = outcome.recorded else {
-            panic!("no new claim: {:?}", outcome.rejection);
-        };
-        where_from(conn, &self.env(), &Actor::User, claim).unwrap()
-    }
-}
-
-fn request() -> SourceRequest {
-    SourceRequest {
-        locator: LOCATOR.to_owned(),
-        ty: SourceType::TextFile,
-        file: None,
     }
 }
 
