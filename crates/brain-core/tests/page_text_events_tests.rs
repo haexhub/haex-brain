@@ -56,9 +56,12 @@ fn wiki_targets(text: &str) -> Vec<(bool, String, String)> {
 fn scanned_text(text: &str) -> Vec<String> {
     let mut blocks = Vec::new();
     let mut current = String::new();
+    let mut in_code_block = false;
     for event in events(text) {
         match event {
-            Event::Text(part) => current.push_str(&part),
+            Event::Start(Tag::CodeBlock(_)) => in_code_block = true,
+            Event::End(TagEnd::CodeBlock) => in_code_block = false,
+            Event::Text(part) if !in_code_block => current.push_str(&part),
             Event::End(
                 TagEnd::Emphasis
                 | TagEnd::Strong
@@ -123,12 +126,14 @@ fn a_tag_and_a_claim_reference_stay_plain_text() {
 #[test]
 fn a_claim_reference_in_a_code_span_or_fenced_block_is_not_scanned_text() {
     assert!(scanned_text("`{{claim:abc}}`").is_empty());
-    let events = events("```\n{{claim:abc}}\n```");
+    let fenced = "```\n{{claim:abc}}\n```";
+    let events = events(fenced);
     assert!(matches!(events[0], Event::Start(Tag::CodeBlock(_))));
     // A fenced block's content is a Text event inside a code block, so a scan has to skip it.
     assert!(events
         .iter()
         .any(|e| matches!(e, Event::Text(t) if t.contains("{{claim:abc}}"))));
+    assert!(scanned_text(fenced).is_empty());
 }
 
 #[test]
