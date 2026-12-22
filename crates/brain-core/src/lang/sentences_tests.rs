@@ -364,3 +364,20 @@ fn sentence_rules_of_an_unknown_language_are_a_typed_error() {
         LangError::UnknownLanguage("fr".into())
     );
 }
+
+#[test]
+fn a_protected_range_keeps_its_marks_from_ending_a_sentence() {
+    let rules = rules("de");
+    let text = "Siehe [[A. B]] hier. Dann Ende.";
+    let title = text.find("[[").unwrap()..text.find("]]").unwrap() + 2;
+    let protected = [title];
+    let spans = |protected: &[std::ops::Range<usize>]| -> Vec<&str> {
+        rules
+            .sentence_spans_around(text, protected)
+            .into_iter()
+            .map(|range| &text[range])
+            .collect()
+    };
+    assert_eq!(spans(&protected), ["Siehe [[A. B]] hier.", "Dann Ende."]);
+    assert!(spans(&[]).len() > 2, "without protection the title is cut");
+}

@@ -61,16 +61,38 @@ const HORIZONTAL: [char; 3] = [' ', '\t', '\r'];
 /// Longest token an abbreviation part or an ordinal can be; longer tokens are never compared.
 const MAX_TOKEN_BYTES: usize = 64;
 
+/// `ranges` in order with the overlapping ones joined, so that a position is looked up by
+/// bisection and a text with thousands of them stays linear.
+fn merged(ranges: &[Range<usize>]) -> Vec<Range<usize>> {
+    let mut sorted: Vec<Range<usize>> =
+        ranges.iter().filter(|r| r.start < r.end).cloned().collect();
+    sorted.sort_by_key(|range| range.start);
+    let mut out: Vec<Range<usize>> = Vec::with_capacity(sorted.len());
+    for range in sorted {
+        match out.last_mut() {
+            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+            _ => out.push(range),
+        }
+    }
+    out
+}
+
+fn is_protected(merged: &[Range<usize>], at: usize) -> bool {
+    let after = merged.partition_point(|range| range.start <= at);
+    after > 0 && merged[after - 1].end > at
+}
+
 impl SentenceRules {
     /// Every paragraph, sentence and clause boundary of `text`, in order. Nothing inside a
     /// `protected` range (a date such as `12. März 2026`) is a boundary.
     pub fn boundaries(&self, text: &str, protected: &[Range<usize>]) -> Vec<Boundary> {
         let abbreviations = self.abbreviation_keys();
         let max_parts = self.max_abbreviation_parts();
+        let protected = merged(protected);
         let mut out = Vec::new();
         let mut skip_until = 0;
         for (i, c) in text.char_indices() {
-            if i < skip_until || protected.iter().any(|range| range.contains(&i)) {
+            if i < skip_until || is_protected(&protected, i) {
                 continue;
             }
             let after_mark = i + c.len_utf8();
@@ -139,9 +161,19 @@ impl SentenceRules {
     /// The sentences of `text`, each with its final mark and closing marks and without the
     /// whitespace around it. A paragraph break ends a sentence too; empty ones are left out.
     pub fn sentence_spans(&self, text: &str) -> Vec<Range<usize>> {
+        self.sentence_spans_around(text, &[])
+    }
+
+    /// [`Self::sentence_spans`], where no sentence ends inside a `protected` range (a link, a
+    /// code span or a reference that a mark must not cut).
+    pub fn sentence_spans_around(
+        &self,
+        text: &str,
+        protected: &[Range<usize>],
+    ) -> Vec<Range<usize>> {
         let mut out = Vec::new();
         let mut start = 0;
-        for boundary in self.boundaries(text, &[]) {
+        for boundary in self.boundaries(text, protected) {
             if boundary.kind == BoundaryKind::Clause {
                 continue;
             }
