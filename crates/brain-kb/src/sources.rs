@@ -69,7 +69,9 @@ pub fn add_source(
 
 /// Fetches and records a source: one read of what is known about it, the fetch with no
 /// transaction open, then one write. With `keep_full_copy` the source is set to keep a full copy,
-/// in the transaction that records this fetch, so a fetch that fails changes nothing.
+/// in the transaction that records this fetch, so a fetch that fails changes nothing. The write
+/// looks up every source under the locator again and fails with [`KbError::ChangedWhileFetching`]
+/// when the set differs from the read; a version recorded meanwhile is the same row.
 pub(crate) fn fetch_and_record(
     db: &impl Transactions,
     env: &Env<'_>,
@@ -102,6 +104,15 @@ pub(crate) fn fetch_and_record(
     };
     let fetched = fetch(env, &source_ref, ty, request.file.as_ref())?;
     let (source, version, new_version) = db.write(|tx| -> KbResult<_> {
+        // The fetched version's id derives from the source id, so a source another device added
+        // under this locator since the read leaves the fetch under the wrong source.
+        let expected = known.as_ref().map(|source| source.id);
+        let expected = expected.into_iter().collect::<Vec<_>>();
+        if source_repo::source_ids_by_locator(tx, &request.locator)? != expected {
+            return Err(KbError::ChangedWhileFetching {
+                locator: request.locator.clone(),
+            });
+        }
         if known.is_none() {
             source_repo::add_source(
                 tx,

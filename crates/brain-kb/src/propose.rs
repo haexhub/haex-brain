@@ -7,7 +7,9 @@
 //! that same fetch (FR-097). The proposal is attributed to its actor (FR-091). A proposal from
 //! another agent is checked like any other and stays `checked`: only the user and the assistant
 //! integrate (FR-090). The decision, with the extractions and verified quotes it rests on, is
-//! recorded for offline replay (SC-014); upkeep runs after every intake (FR-048).
+//! recorded for offline replay (SC-014); upkeep runs after every intake (FR-048), in a write of
+//! its own. The checks of the known sources' quotes, the intake and the decision are one write
+//! after every fetch, so the decision rests on the claims as they are at that write (research R17).
 
 use brain_core::actor::Actor;
 use brain_core::claim::{ClaimType, FactRelease, Position};
@@ -82,9 +84,6 @@ pub fn propose(
         env.vocabulary.language(&quote.language)?;
     }
     let cited = fetch_sources(db, env, &input.quotes)?;
-    for c in cited.iter().filter(|c| !c.source.new_source) {
-        db.write(|tx| recheck_against(tx, env, &c.source))?;
-    }
     let materials: Vec<SourceMaterial<'_>> = cited
         .iter()
         .map(|c| SourceMaterial {
@@ -96,40 +95,44 @@ pub fn propose(
         })
         .collect();
     let draft = draft(actor, &input, &cited);
-    let existing =
-        db.read(|r| -> KbResult<_> { Ok(wiki_repo::existing_claims(r, page.wiki_id)?) })?;
-    let now = env.clock.now();
-    let ctx = Context {
-        vocabulary: env.vocabulary,
-        sources: &materials,
-        existing: &existing,
-        now,
-        device: env.device,
-    };
-    let mut proposal = intake(&ctx, draft);
-    let mut not_integrated = None;
-    if proposal.stage() == Stage::Checked && !matches!(actor, Actor::Agent { .. }) {
-        if let Err(error) = proposal.integrate(actor, now) {
-            not_integrated = Some(error.to_string());
-        }
-    }
-    let accepted: Vec<AcceptedQuote> = proposal
-        .checked()
-        .map(|checked| checked.quotes.clone())
-        .unwrap_or_default();
-    let evidence = accepted
-        .iter()
-        .map(|quote| quote_evidence(env, quote, &cited))
-        .collect::<KbResult<Vec<_>>>()?;
     let mut extractions: Vec<SourceExtractionId> = Vec::new();
     for c in &cited {
         if !extractions.contains(&c.source.extraction.id) {
             extractions.push(c.source.extraction.id);
         }
     }
+    let now = env.clock.now();
     let proposal_id = Uuid::new_v4();
-    // The decision and the index entry of its claim commit together.
-    let recorded = db.write(|tx| -> KbResult<_> {
+    // One write after the fetches: the earlier quotes of the known sources are checked, and the
+    // duplicate check sees the claims as they are now; the decision and the index entry of its
+    // claim commit with them.
+    let (proposal, not_integrated, accepted, recorded) = db.write(|tx| -> KbResult<_> {
+        for c in cited.iter().filter(|c| !c.source.new_source) {
+            recheck_against(tx, env, &c.source)?;
+        }
+        let existing = wiki_repo::existing_claims(tx, page.wiki_id)?;
+        let ctx = Context {
+            vocabulary: env.vocabulary,
+            sources: &materials,
+            existing: &existing,
+            now,
+            device: env.device,
+        };
+        let mut proposal = intake(&ctx, draft);
+        let mut not_integrated = None;
+        if proposal.stage() == Stage::Checked && !matches!(actor, Actor::Agent { .. }) {
+            if let Err(error) = proposal.integrate(actor, now) {
+                not_integrated = Some(error.to_string());
+            }
+        }
+        let accepted: Vec<AcceptedQuote> = proposal
+            .checked()
+            .map(|checked| checked.quotes.clone())
+            .unwrap_or_default();
+        let evidence = accepted
+            .iter()
+            .map(|quote| quote_evidence(env, quote, &cited))
+            .collect::<KbResult<Vec<_>>>()?;
         let recorded = wiki_repo::record_decision(
             tx,
             env.vocabulary.units(),
@@ -147,7 +150,7 @@ pub fn propose(
             Recorded::AttachedSupport { to } => fts::reindex_claim(tx, env.device, *to)?,
             Recorded::Rejected | Recorded::Pending | Recorded::ReleasedExisting { .. } => {}
         }
-        Ok(recorded)
+        Ok((proposal, not_integrated, accepted, recorded))
     })?;
     db.write(|tx| upkeep::run(tx, env))?;
     Ok(ProposalOutcome {
