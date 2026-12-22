@@ -144,7 +144,7 @@ pub struct FtsHit {
 
 /// FTS5 syntax in user text would be read as operators. Every word is quoted as a phrase and all
 /// words must match.
-fn match_expression(query: &str) -> Option<String> {
+pub(crate) fn match_expression(query: &str) -> Option<String> {
     let words: Vec<String> = query
         .split_whitespace()
         .map(|word| format!("\"{}\"", word.replace('"', "\"\"")))
