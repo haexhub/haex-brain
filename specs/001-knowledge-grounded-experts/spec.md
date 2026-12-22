@@ -49,6 +49,17 @@ This session supersedes the earlier statements that the original source is alway
 
 - Q: May the brain components bring their own versions of third-party crates into haex-vault? → A: No. haex-vault and haex-brain use the same version of every crate; embedding the brain crates in the vault must not add a second version of any crate to the vault's build. Where a newer version is wanted, both move together.
 
+### Session 2026-12-22
+
+- Q: Can a user browse and shape the wiki like an encyclopedia? → A: Yes, as User Story 10. The wiki becomes its own app in the vault's launcher, like the vault's other built-in apps; that app is specified and built in the vault, and this milestone provides the contract it builds on.
+- Q: What is the body of a wiki page? → A: A versioned prose text with references to claims. Claims stay the only evidence; prose is the user's own text and not knowledge, so the rule that knowledge is not kept as unstructured bulk text (FR-002) is unchanged.
+- Q: How does a user edit? → A: Prose is saved at once as a new page version. A statement that should become knowledge is proposed as a claim, also from the editor, and passes the normal intake.
+- Q: In which format is the prose written? → A: CommonMark with GFM extensions (tables, task lists, footnotes) and wiki syntax for links, tags, properties, embeds and claim references. Raw HTML is not allowed. A revision holds at most 256 KiB of text.
+- Q: Which functions of a personal-knowledge tool such as Obsidian are in scope? → A: Backlinks, tags and properties, graph data, unlinked mentions, embeds and claim cards. Templates and nested folders may follow later. Canvas, plugins and files on disk are not planned because they contradict the synchronised database model.
+- Q: What if a page is edited offline on two devices? → A: The fork is detected and shown as a conflict with both versions; nothing is lost until the user saves a merge.
+- Q: What happens to a link the user later removes from the text? → A: It no longer counts for the current backlinks and graph; the earlier version of the page keeps its link.
+- Q: Who may search prose? → A: Everyone who may search, including agents, with prose marked as the user's own text and returned apart from claims. An answer never rests on prose alone.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Curated wiki where every claim carries its origin (Priority: P1)
@@ -218,6 +229,31 @@ The knowledge base is not tied to the assistant's own language model. Other agen
 
 ---
 
+### User Story 10 - Browse and edit your wiki like an encyclopedia (Priority: P10)
+
+A user opens a page of their wiki and reads its text. They follow links to related pages, see which pages link to this one, see the claims behind each statement with their origin, credibility and open disagreements, filter pages by tag and property, look at the link graph, and edit the text. A change to the text is saved as a new page version. A new statement that should count as knowledge is proposed as a claim from the editor and goes through intake like every other proposal.
+
+**Why this priority**: It makes the wiki usable by the person who owns it. It needs the core (Stories 1 and 2) and adds no new knowledge handling, only a readable, editable surface over it.
+
+**Independent Test**: Create a page, write text with two claim references and one unreferenced sentence, follow a link to a second page, and check the backlink there. Edit the text and check that the earlier version stays retrievable. Add a sentence with a new source and check that it does not count as knowledge until intake integrates it. Edit one page on two devices offline, synchronise, and check that both versions are shown as a conflict and neither is lost.
+
+**Acceptance Scenarios**:
+
+1. **Given** a page with text, **When** the user opens it, **Then** each statement that references a claim shows that claim with its quote and evidence excerpt, source, credibility and open disagreements, and each statement without a reference is marked as an own note.
+2. **Given** a link in the text, **When** the user follows it, **Then** the target page opens, and its backlinks include the page the user came from.
+3. **Given** a link removed in a later edit, **When** the user opens the former target page, **Then** the backlink is gone, and the earlier version of the linking page still shows the link.
+4. **Given** a saved edit, **When** the user views the page history, **Then** every earlier version is retrievable with who or what wrote it, when and why.
+5. **Given** a statement in the editor that is meant to be knowledge, **When** the user submits it with a source, **Then** it enters intake as a proposal and appears as a claim reference only after it is integrated.
+6. **Given** a referenced claim that is later retired, disputed or removed from the history, **When** the page is opened, **Then** the reference is shown with that state and is not dropped.
+7. **Given** an embedded claim in the text, **When** the page is shown, **Then** a card shows the claim with its source, quote, credibility and open disagreements, never the bare statement.
+8. **Given** tags and properties in several pages, **When** the user filters by a tag or a property value, **Then** exactly the matching pages are listed.
+9. **Given** a page title mentioned in another page's text without a link, **When** the user opens the page with that title, **Then** the mention is listed as an unlinked mention.
+10. **Given** the same page edited offline on two devices, **When** the devices synchronise, **Then** both versions are shown as a conflict, and saving a merge resolves it without losing either version.
+11. **Given** the language model is unavailable, **When** the user browses, searches and edits, **Then** everything above still works.
+12. **Given** a search that matches claims and prose, **When** the user or an agent searches, **Then** claim hits and prose hits come in separate lists, prose marked as the user's own text, and an answer part never rests on prose alone.
+
+---
+
 ### Edge Cases
 
 - A source is corrected or removed after it was read: the fingerprint of the earlier source version and the evidence excerpts of its quotes stay; a re-fetch with different content is recorded as a new version of the source, and claims that rest on the earlier version keep their excerpts and are marked to be rechecked. If the source can no longer be fetched, its claims keep their excerpts and say when and against which version they were last verified.
@@ -257,6 +293,11 @@ The knowledge base is not tied to the assistant's own language model. Other agen
 - A publisher releases an update to an accepted package: the update arrives as proposals and never overwrites the importer's own claims, decisions, positions or ratings.
 - A seeded public page is vandalized or unstable at the time of seeding: the seeded content is pinned to one exact revision, and later revisions arrive as updates through intake.
 - A seeded encyclopedic page cites primary sources: the chain is recorded but the claim is not presented as verified against them unless that was checked.
+- A page's text states something as fact without a claim reference: it is shown as an own note, never as verified, and is not offered to an answer as evidence.
+- The text references a claim that does not exist, or that was removed from the history: the reference is shown as missing or removed, and saving the text is not blocked.
+- A text contains raw HTML or exceeds the size bound: raw HTML is rejected or neutralised on save, an oversized text is refused with the reason, and the previous version stays current.
+- Two devices edit the same page offline and one of them also deletes a linked page's link: both versions stay, the conflict is shown, and backlinks follow the version the user saves as the merge.
+- A prose version contains something the owner wants removed permanently: it falls under the same exceptional removal from the history as any other content (FR-061).
 - Content is removed from the history at the owner's request: every reference to it (a claim, a stored evaluation task, an earlier wiki state) is shown as "removed" and never silently points elsewhere.
 - The assistant's own earlier answer or a page generated by a language model is offered as a source: it is rated low by default and a statement derived from the assistant's own output is never accepted as a source.
 
@@ -427,10 +468,24 @@ The knowledge base is not tied to the assistant's own language model. Other agen
 - **FR-099**: For a web page the quote check and the evidence excerpt MUST use text extracted from the HTML, with block elements (paragraphs, headings, list items, table cells) read as paragraph boundaries and markup, scripts and styles removed; the raw HTML is never the text a quote is checked against and is kept only as a full copy (FR-096). The extractor version MUST be recorded with the fingerprint.
 - **FR-100**: The brain components embedded in haex-vault MUST use the same version of every third-party crate the vault uses: embedding them MUST NOT add a second version of any crate to the vault's build, including multiple versions among brain dependencies for a crate absent from the vault lockfile. Automated checks in both repositories MUST refuse a dependency change that would add a second version to the combined vault build until the affected dependencies use a compatible version.
 
+**Wiki pages, prose and browsing**
+
+- **FR-101**: A page MUST be able to hold a versioned prose body. Every change MUST be stored as a new immutable version with who or what wrote it, when, why and which version(s) it followed; earlier versions MUST stay retrievable.
+- **FR-102**: Prose MUST NOT be evidence. Only claims are evidence, and prose MUST NOT count as knowledge in answers, checks or disagreement handling.
+- **FR-103**: A statement in prose MUST be shown as verified only if it references an integrated claim. Other statements MUST be shown as own notes.
+- **FR-104**: Saving prose MUST NOT create or change a claim. A claim MUST enter only through intake (FR-003), also when it is proposed from the editor.
+- **FR-105**: The system MUST search titles, prose, tags, properties and claims without a language model. Prose hits MUST be returned apart from claim hits and marked as the user's own text, also for agents; an answer part MUST NOT rest on prose alone, and the answer MUST say when only prose matched.
+- **FR-106**: A reference to a retired, disputed or removed claim MUST be shown with that state (FR-061) and MUST NOT be dropped silently.
+- **FR-107**: Links, claim references, tags and properties MUST be derived from the text on save, together with the new version, so that index and text never disagree. Backlinks, unlinked mentions and graph data MUST be answerable for the current versions, while earlier versions keep their own links.
+- **FR-108**: The text format MUST be CommonMark with GFM extensions and wiki syntax for links, tags, properties, embeds and claim references. Raw HTML MUST be rejected or neutralised on save. A version MUST NOT exceed 256 KiB of text.
+- **FR-109**: When a page has more than one current version after synchronisation, the system MUST report a conflict and return all of them, and MUST NOT discard any. A merge MUST name every version it merges.
+- **FR-110**: An embedded claim MUST be shown with its source, quote, credibility and open disagreements (FR-018 and FR-092 apply), never as bare text.
+- **FR-111**: Every function of this story that does not need a language model MUST work without one (FR-088). The graphical interface is the vault's own wiki app in its launcher; the system MUST offer that app what it needs to read pages, save prose, show conflicts, submit editor proposals, search, filter, and list backlinks and graph data.
+
 ### Key Entities
 
 - **Wiki**: The curated, versioned collection of pages belonging to one expert.
-- **Wiki Page**: The home of one concept, holding its claims and links to related pages.
+- **Wiki Page**: The home of one concept, holding its claims, links to related pages and an optional versioned prose text with references to its claims.
 - **Claim**: One self-contained statement with its scope or period of validity, status (proposed, integrated, disagreeing, retired), kind (fact or position), for facts an evidence status (single source, corroborated, contested, superseded), supporting sources and history of changes.
 - **Source**: A place knowledge came from (publication, page, document, person), with a kind (primary or secondary), a credibility rating and its history.
 - **Source Version**: The fingerprint of a source as retrieved at one point in time (hash of the original bytes, size, content type, retrieval details, for repositories the exact commit id, for PDFs the page count where known); a record, not a copy of the content. *(revised 2026-12-15)*
@@ -457,6 +512,10 @@ The knowledge base is not tied to the assistant's own language model. Other agen
 - **Model Identity**: The name, version and, where used, the tuned-weights (adapter) version and settings of the language model behind a model output or a run.
 - **Actor**: Who proposed or accessed something: the user, the assistant with its model identity, or another named agent, with the permission the user gave it.
 - **Archive Location**: Which device holds the files of a full copy, and whether this device holds them.
+- **Page Version**: One immutable state of a page's prose with who or what wrote it, when, why and which version(s) it followed; a page with more than one current version is in conflict until a merge names them.
+- **Own Note**: A statement in prose that references no integrated claim; shown as the user's own text and never as verified.
+- **Claim Reference and Embed**: A reference from prose to one claim, either inline or as a card that shows the claim with its provenance.
+- **Page Tag and Property**: A tag or a key-value property given in the text of a page, usable to filter pages.
 - **Training Export**: A user-triggered set of verified runs written as examples for a later training, with provenance and license status of everything it contains.
 
 ## Success Criteria *(mandatory)*
@@ -504,9 +563,15 @@ The knowledge base is not tied to the assistant's own language model. Other agen
 - **SC-039**: After intake of claims from a test set of sources of very different size (including a PDF of about 100 MB) without a full-copy request, the data stored per source is the fingerprint plus the excerpts of its quotes, and its size does not grow with the size of the source.
 - **SC-040**: In a re-check test, 100% of unchanged sources are re-verified as the same version, 100% of changed sources yield a new version with the dependent claims marked to be rechecked and their excerpts kept, and 100% of unreachable sources show "verified on <date> against version <hash>, original no longer reachable" and no fresh verification.
 
+- **SC-041**: In a test wiki with prose pages, 100% of statements with a claim reference show that claim's quote, source, credibility and open disagreements, 100% of statements without one are marked as own notes, and no prose is used as evidence in any answer or check.
+- **SC-042**: In a test with repeated edits that add and remove links, tags and properties, 100% of earlier versions stay retrievable, and the backlinks, unlinked mentions, tag and property filters and graph data match the current text in 100% of cases.
+- **SC-043**: In a test where two devices edit the same page offline, 100% of runs show both versions as a conflict after synchronisation, none is lost, and a saved merge resolves the conflict.
+- **SC-044**: Across a test series of prose edits, 100% leave all claims unchanged unless the editor submitted a proposal that intake then integrated; 100% of prose search hits are marked and listed apart from claim hits, and no answer part rests on prose alone.
+- **SC-045**: With the assistant's language model unavailable, 100% of the browse, edit, search, filter and history functions of Story 10 in a test list still work.
+
 ## Assumptions
 
-- The primary user is the project owner, who interacts with the assistant through plain text requests in the chat of the host application (haex-vault); no dedicated graphical interface for the wiki is part of this milestone.
+- The primary user is the project owner, who interacts with the assistant through plain text requests in the chat of the host application (haex-vault); no dedicated graphical interface for the wiki is part of this milestone; Story 10 defines the contract that the vault's wiki app builds on.
 - The three experts of this milestone are JavaScript, physics and mathematics; adding further experts later must not require changing the others.
 - Credibility ratings use a coarse scale (for example low, medium, high, with reasons) and published criteria such as the type of publisher, review process and track record. A rating is a judgment, so the user can always override it.
 - Permitted external sources are declared per project and empty by default; until a source is permitted, knowledge enters only through user-supplied material.
@@ -526,4 +591,4 @@ The knowledge base is not tied to the assistant's own language model. Other agen
 - The wiki is written in German; sources are expected in English and German first. Vocabularies and the rules for numbers, negation and hedging are maintained as data per supported language; further languages can be added later.
 - Domains of this milestone (constants, formulas, software interfaces, versions) are largely structurable; where a statement cannot be structured it is stored as free text with a lower depth of checking rather than excluded.
 - Wherever a task can be solved by deterministic code, it is; a language model is used only where no deterministic method exists (reading text into structure, wording, suspected conflicts in free text, planning and producing results).
-- Out of scope for this milestone: any training or fine-tuning of model weights, experts for biology and chemistry, and any dedicated graphical interface for the wiki.
+- Out of scope for this milestone: any training or fine-tuning of model weights, experts for biology and chemistry, and any dedicated graphical interface for the wiki (the wiki is its own app in the vault's launcher, specified and built in the vault; Story 10 covers only what the knowledge base offers it). Page templates, nested page folders, canvas views, plugins and notes kept as files on disk are not part of this milestone.
