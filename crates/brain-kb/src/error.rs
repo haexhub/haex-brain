@@ -22,6 +22,11 @@ pub enum KbError {
     Lang(#[from] LangError),
     #[error(transparent)]
     Quote(#[from] QuoteError),
+    /// A source with the fetched locator was added under another id while it was fetched,
+    /// perhaps by another device; nothing was recorded, and running the operation again fetches
+    /// for the source stored now (research R17).
+    #[error("source {locator} changed while it was fetched; run it again")]
+    ChangedWhileFetching { locator: String },
     #[error("{0}")]
     Invalid(String),
 }
