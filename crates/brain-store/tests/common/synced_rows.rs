@@ -29,6 +29,36 @@ pub const ROWS: &[(&str, &str, &str)] = &[
     ),
     ("page_link", "id, from_page, to_page", "'pl1', 'p1', 'f1'"),
     (
+        "page_version",
+        "id, page_id, text, size, author_kind, author_ref, reason, at",
+        "'pv1', 'p1', 'Ein Satz.', 9, 'user', 'me', 'edit', 't'",
+    ),
+    (
+        "page_version_parent",
+        "id, version_id, parent_version_id",
+        "'pvp1', 'pv1', 'pv0'",
+    ),
+    (
+        "page_version_link",
+        "id, version_id, to_page_id, heading, alias, embed",
+        "'pvl1', 'pv1', 'f1', '', '', 0",
+    ),
+    (
+        "page_version_claim_ref",
+        "id, version_id, claim_id, embed",
+        "'pvc1', 'pv1', 'c1', 0",
+    ),
+    (
+        "page_version_tag",
+        "id, version_id, tag",
+        "'pvt1', 'pv1', 'physik'",
+    ),
+    (
+        "page_version_property",
+        "id, version_id, key, value, position",
+        "'pvq1', 'pv1', 'status', 'draft', 0",
+    ),
+    (
         "claim",
         "id, origin_id, page_id, class, type, kind, status, evidence_status, fact_release,
          frame_independent, recheck, derived",
