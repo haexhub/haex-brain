@@ -65,6 +65,19 @@ Integration test: `crates/brain-run/tests/story6_tests.rs`. In the vault: `brain
 2. Propose a structured claim without a model. Expect the same pass or fail as with the model.
 3. Connect a second agent through the vault's MCP server with the `knowledge` group set to read: it gets answers with provenance, disagreements and the "quoted data" marking; with the group off it gets nothing and the attempt is logged; with read and propose its proposal appears unrated, attributed to it, and is not integrated before the checks.
 
+## Story 10: browse and edit the wiki
+
+Integration tests: `crates/brain-kb/tests/story10_tests.rs` (and `crates/brain-store/tests/` for versions and derived rows). In the vault: the wiki app and `brain_page_*`.
+
+1. Create a page, save a text with two `{{claim:id}}` references, one unreferenced sentence, a `[[Link]]`, a `#tag` and a property block. Expect: the referenced sentences verified with their claim cards, the other an own note; the target page lists the backlink; the tag and property filter find the page.
+2. Edit the text, remove the link, save. Expect: the earlier version still reads and still shows the link; the backlink is gone for the current version.
+3. Retire a referenced claim, remove another from the history. Expect: both references shown as retired and removed, saving not blocked.
+4. Propose a sentence with a source from the editor. Expect: an intake proposal, no claim and no reference until it is integrated.
+5. Save text with raw HTML, a text over 256 KiB, and a nested property. Expect: refusal with a reason each time, the previous version still current.
+6. Save two versions with the same parent on two replicas (haex-crdt test signer), then sync. Expect: both heads returned and a conflict flag, nothing lost; a merge version naming both clears it.
+7. Search a word that is in a claim and in prose. Expect: two lists, the prose hit marked as own text; a word only in prose: the answer says only prose matched.
+8. Run steps 1 to 7 with no `ModelPort` in the process. Expect: identical results (FR-111).
+
 ## Evidence and full copies on another device
 
 On a second device without `brain/` files, open a claim. Expect quote, evidence excerpt, source reference, fingerprint, retrieval details and re-check state on every claim; for a source with a full copy, also the last confirmed location of the copy or "location unknown" when no current holder can be confirmed. Do not expect on-demand retrieval in this milestone, and do not show a local "verified" mark unless verification was recorded for this device.

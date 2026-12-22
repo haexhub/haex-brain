@@ -9,6 +9,11 @@ The chat of haex-vault is the way to operate brain. The vault's agent sees these
 | `brain_search` | Search the wiki without a model (Story 9) | terms or structured query | Ranked claims with the same evidence fields as `brain_ask` |
 | `brain_viewpoints` | Read positions on a question without a model | `question` | Positions with holders and sources, unranked |
 | `brain_add_page` | Create an expert and its first page, or add a page to an existing expert | expert name, page title, page kind | Created page; user-authorized vault action, never offered to agents |
+| `brain_page_open` | Read a page with its text (Story 10) | `expert` and `title`, or `page_id` | The head version(s) with text, author, time; statements marked verified or own note, each with claim ids; links, backlinks, unlinked mentions, tags, properties; `conflict: true` with every head when edits forked. Prose is marked as the owner's own text |
+| `brain_page_history` | Earlier versions of a page | `page_id` | Versions with author, time, reason and parents |
+| `brain_page_find` | Filter and search pages | optional `tag`, property `key`/`value`, `terms`, `expert` | Pages; text hits marked as own text and listed apart from claim hits |
+| `brain_graph` | Graph data of a wiki | optional `expert`, optional `page_id` and depth | Pages as nodes; page-to-page and page-to-claim edges |
+| `brain_page_save` | Save the text of a page as a new version | `page_id`, `text`, `reason`, parent version id(s) | New version, or the refusal reason (raw HTML, size, nested property); never creates a claim. User and assistant only; the assistant's call goes through the vault's approval path |
 | `brain_propose` | Offer knowledge for intake (Story 1) | claim text, source (locator or text), optional expert and frame | `proposal_id`, stage, check results or rejection reason |
 | `brain_proposals` | List and inspect proposals | optional stage filter | For an agent, only its own proposals; for the user, all proposals with check results |
 | `brain_disagreements` | List open disagreements | optional expert | Disagreements with claims side by side |
@@ -25,7 +30,7 @@ The chat of haex-vault is the way to operate brain. The vault's agent sees these
 ## Rules
 
 1. Tools never bypass intake: `brain_propose` and `brain_research` end in the same checks as anything else.
-2. A tool that changes user-owned decisions (`brain_decide`, `brain_add_page`, `brain_rate_source`, `brain_keep_full_copy`, `brain_promote_model`, `brain_export_training`) goes through the vault's approval, not auto-approval; the vault orchestrator of ADR-0021 may relay but not approve.
+2. A tool that changes user-owned decisions (`brain_decide`, `brain_add_page`, `brain_page_save` for the assistant, `brain_rate_source`, `brain_keep_full_copy`, `brain_promote_model`, `brain_export_training`) goes through the vault's approval, not auto-approval; the vault orchestrator of ADR-0021 may relay but not approve.
 3. Answers shown in chat are produced from tool results; the wording of an answer is the model's, the evidence in it is only what the result carries.
 4. Package tools for Stories 7 and 8 (`brain_seed`, `brain_export_package`, `brain_import_package`) are added with those stories and follow rule 2.
 5. Permanent removal from the history (FR-061) is never a chat tool and never callable by an agent; the owner removes content only through an explicit owner action in the vault, with confirmation (task T068a).

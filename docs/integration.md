@@ -22,6 +22,8 @@ exception: `claim_fts_no_sync` is an FTS5 virtual table, which cannot carry a fo
 device scope is a code-side check instead: every write in `crates/brain-store/src/fts.rs` first
 checks `vault_device_uuid` against `known_devices`.
 
+The prose index of Story 10, `page_fts_no_sync`, is the same kind of exception: an FTS5 virtual table with a code-side device check in `crates/brain-store/src/page_fts.rs`. The vault also adds the built-in wiki app (a launcher entry like the other system apps, with its own spec), renders page text with its existing `marked` plus sanitising, registers the `brain_page_*` tools, and adds `pulldown-cmark` to its dependency tree in the version `brain-core` uses (FR-100).
+
 ## Ports
 
 The crates need these ports from the program that embeds them; the vault implements them over

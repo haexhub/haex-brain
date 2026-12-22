@@ -64,6 +64,30 @@ State transitions of a claim: `proposed → integrated` (all intake checks passe
 | **ModelRecord** | `id`, `actor`, `purpose`, `model_identity_id`, `settings`, `input_fingerprint`, `output`, `at` | One per model call used in intake or runs (FR-043). Replay reads these instead of calling the model. |
 | **ModelIdentity** | `id`, `name`, `version`, `adapter_name`, `adapter_version`, `weights_fingerprint`, `settings_hash` | Referenced by every ModelRecord and Run (FR-083); `adapter_*` empty until a later milestone. |
 
+## Page text (Story 10)
+
+Added 2026-12-22 (R18). All tables are synchronised, append-only, and keyed by one `id` column derived from their identifying columns (T141l). Removal follows FR-061: rows of a removed version go with it, as for claim revisions.
+
+| Entity | Key fields | Relations and rules |
+|---|---|---|
+| **PageVersion** | `id`, `page_id`, `text`, `size`, `author_kind`, `author_ref`, `reason`, `at` | Immutable. Text is CommonMark with GFM, wiki links, tags, a metadata block, embeds and claim references; never raw HTML; at most 256 KiB (FR-108). `author_*` as for claim revisions (FR-012). |
+| **PageVersionParent** | `version_id`, `parent_version_id` | None for the first version, one for an edit, several for a merge. Both versions belong to the same page. |
+| **PageVersionLink** | `version_id`, `to_page_id`, `heading`, `alias`, `embed` | Derived on save from `[[...]]` and `![[...]]`. `to_page_id` derives from wiki and title and has no foreign key, so a link may point at a page that does not exist yet. |
+| **PageVersionClaimRef** | `version_id`, `claim_id`, `embed` | Derived from `{{claim:id}}` and `![[claim:id]]`. No foreign key; reading resolves it to a claim, a "missing" or a "removed" marker. |
+| **PageVersionTag** | `version_id`, `tag` | Derived from `#tag` outside code. |
+| **PageVersionProperty** | `version_id`, `key`, `value`, `position` | Derived from the metadata block: flat keys, scalar values or lists (one row per value, `position` keeps the order). Nested values are refused on save. |
+| **PageFts** (`page_fts_no_sync`) | `page_id`, `vault_device_uuid`, `text` | Device-local FTS5 table of the head texts, rebuildable; written after the `known_devices` check, like `claim_fts_no_sync`. |
+
+Computed, not stored:
+
+- **Heads** of a page: its versions that no other version names as a parent. One head is current; more than one is a conflict and all are returned (FR-109).
+- **Statement**: a sentence of a paragraph or list item. It is *verified* while it references at least one claim whose status is integrated or disagreeing; it is an *own note* when it references none; a reference to a retired, disputed or removed claim is shown with that state (FR-103, FR-106).
+- **Backlinks, unlinked mentions, graph edges**: see R18.
+
+State of a page's text: `none → single head → (fork) conflict → single head (merge version names every head)`. A save never changes a claim; an editor proposal is a normal `ProposalInput` for the page (FR-104).
+
+Validation rules: the save fails, storing nothing, when the text holds raw HTML outside code, exceeds the size bound, holds a nested metadata value, or names a parent that is not a version of this page.
+
 ## Runs and evaluation (Stories 3, 4, 5)
 
 | Entity | Key fields | Rules |
