@@ -17,6 +17,4 @@ sha2.workspace = true
 unicode-normalization.workspace = true
 regex.workspace = true
 thiserror.workspace = true
-
-[dev-dependencies]
 pulldown-cmark.workspace = true

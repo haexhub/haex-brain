@@ -11,6 +11,7 @@ pub mod lang;
 pub mod maintenance;
 pub mod model_identity;
 pub mod package;
+pub mod page_text;
 pub mod ports;
 pub mod ports_fakes;
 pub mod quote;

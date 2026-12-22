@@ -1,0 +1,148 @@
+use super::{parse, MetadataError, Property};
+
+fn property(key: &str, value: &str, position: usize) -> Property {
+    Property {
+        key: key.into(),
+        value: value.into(),
+        position,
+    }
+}
+
+#[test]
+fn a_flat_key_gives_one_property_at_position_zero() {
+    assert_eq!(
+        parse("title: A page\nstatus: draft\n").unwrap(),
+        [
+            property("title", "A page", 0),
+            property("status", "draft", 0)
+        ]
+    );
+}
+
+#[test]
+fn an_inline_list_gives_one_property_per_value_in_order() {
+    assert_eq!(
+        parse("tags: [b, a, c]\n").unwrap(),
+        [
+            property("tags", "b", 0),
+            property("tags", "a", 1),
+            property("tags", "c", 2)
+        ]
+    );
+}
+
+#[test]
+fn a_dash_list_gives_one_property_per_value_in_order() {
+    assert_eq!(
+        parse("aliases:\n  - One\n  - Two\nnext: x\n").unwrap(),
+        [
+            property("aliases", "One", 0),
+            property("aliases", "Two", 1),
+            property("next", "x", 0)
+        ]
+    );
+}
+
+#[test]
+fn quotes_around_a_value_are_dropped_and_protect_commas() {
+    assert_eq!(
+        parse("a: \"x: y\"\nb: ['p, q', r]\n").unwrap(),
+        [
+            property("a", "x: y", 0),
+            property("b", "p, q", 0),
+            property("b", "r", 1)
+        ]
+    );
+}
+
+#[test]
+fn blank_lines_and_comments_are_skipped() {
+    assert_eq!(
+        parse("\n# note\na: 1\n\n").unwrap(),
+        [property("a", "1", 0)]
+    );
+}
+
+#[test]
+fn a_key_without_a_value_has_an_empty_value() {
+    assert_eq!(
+        parse("a:\nb: 1\n").unwrap(),
+        [property("a", "", 0), property("b", "1", 0)]
+    );
+}
+
+#[test]
+fn a_nested_mapping_is_refused_with_the_key_named() {
+    let error = parse("outer:\n  inner: 1\n").unwrap_err();
+    assert_eq!(
+        error,
+        MetadataError::Nested {
+            key: "outer".into()
+        }
+    );
+    let message = error.to_string();
+    assert!(
+        message.contains("flat keys, scalar values or lists"),
+        "{message}"
+    );
+    assert!(message.contains("outer"), "{message}");
+}
+
+#[test]
+fn an_inline_mapping_is_refused_with_the_key_named() {
+    assert_eq!(
+        parse("outer: {a: 1}\n").unwrap_err(),
+        MetadataError::Nested {
+            key: "outer".into()
+        }
+    );
+}
+
+#[test]
+fn a_list_item_that_is_a_mapping_is_refused() {
+    assert_eq!(
+        parse("items:\n  - a: 1\n").unwrap_err(),
+        MetadataError::Nested {
+            key: "items".into()
+        }
+    );
+}
+
+#[test]
+fn a_nested_list_in_an_inline_list_is_refused() {
+    assert_eq!(
+        parse("items: [a, [b]]\n").unwrap_err(),
+        MetadataError::Nested {
+            key: "items".into()
+        }
+    );
+}
+
+#[test]
+fn a_repeated_key_is_refused() {
+    assert_eq!(
+        parse("a: 1\na: 2\n").unwrap_err(),
+        MetadataError::DuplicateKey { key: "a".into() }
+    );
+}
+
+#[test]
+fn a_line_that_is_no_key_is_refused_with_its_line() {
+    assert_eq!(
+        parse("a: 1\njust text\n").unwrap_err(),
+        MetadataError::NotAKey { line: 2 }
+    );
+}
+
+#[test]
+fn an_unterminated_inline_list_is_refused() {
+    assert_eq!(
+        parse("a: [x, y\n").unwrap_err(),
+        MetadataError::Nested { key: "a".into() }
+    );
+}
+
+#[test]
+fn an_empty_block_has_no_properties() {
+    assert!(parse("").unwrap().is_empty());
+}
