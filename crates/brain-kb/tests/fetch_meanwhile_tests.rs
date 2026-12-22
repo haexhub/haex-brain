@@ -106,11 +106,21 @@ fn register_device(db: &Database) {
 
 /// Another device's source for the pendulum's locator, under an id of its own.
 fn add_same_locator(db: &Database) {
+    add_locator_under(db, SourceId::new_random());
+}
+
+/// Another device's source for the pendulum's locator, under an id that sorts after every other,
+/// so the first source found for the locator stays the one known before the fetch.
+fn add_same_locator_after(db: &Database) {
+    add_locator_under(db, SourceId::from_uuid(Uuid::from_u128(u128::MAX)));
+}
+
+fn add_locator_under(db: &Database, id: SourceId) {
     Transactions::write(db, |tx| {
         source_repo::add_source(
             tx,
             &NewSource {
-                id: SourceId::new_random(),
+                id,
                 locator: LOCATOR,
                 kind: SourceKind::Primary,
                 ty: SourceType::TextFile,
@@ -267,6 +277,27 @@ fn a_source_added_under_another_id_while_fetching_is_reported_and_nothing_is_rec
         (test.rows("source"), test.rows("source_version")),
         (1, 0),
         "only the other device's source is stored"
+    );
+}
+
+#[test]
+fn a_second_source_added_for_a_known_locator_while_fetching_is_reported() {
+    let (test, world) = (test_db(), World::new());
+    add_source(&test, &world.env(), &Actor::User, &text_source(LOCATOR)).unwrap();
+    let fetch = writing(&test, &world, add_same_locator_after);
+    let env = Env {
+        fetch: &fetch,
+        ..world.env()
+    };
+    let error = add_source(&test, &env, &Actor::User, &text_source(LOCATOR)).unwrap_err();
+    assert!(
+        matches!(&error, KbError::ChangedWhileFetching { locator } if locator == LOCATOR),
+        "{error:?}"
+    );
+    assert_eq!(
+        (test.rows("source"), test.rows("source_version")),
+        (2, 1),
+        "the refetch records nothing"
     );
 }
 
