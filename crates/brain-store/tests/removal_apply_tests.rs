@@ -12,7 +12,7 @@ use brain_core::ports::{BlobPort, PortResult};
 use brain_core::ports_fakes::{FixedClock, MemoryBlobs};
 use brain_store::db::{Query, Transactions};
 use brain_store::history_removal::{
-    apply_pending_removals, remove_permanently, OwnerRemoval, RemovalTarget,
+    apply_pending_removals, remove_permanently, ApplyReport, OwnerRemoval, RemovalTarget,
 };
 use brain_store::source_repo;
 use brain_store::time;
@@ -106,6 +106,55 @@ fn a_device_without_the_file_only_records_the_removal() {
         "the absent report prevents this hash from being retried forever"
     );
     assert_eq!(test.rows("removed_content_blob"), 1);
+}
+
+#[test]
+fn a_hash_never_held_here_is_recorded_once_and_skipped_by_the_next_run() {
+    let test = test_db();
+    let blobs = MemoryBlobs::new();
+    let (hash, blob) = blob_of(b"never held here");
+    test.execute(
+        "INSERT INTO blob (sha256, size) VALUES (?1, ?2)",
+        rusqlite::params![hash.as_str(), blob.size as i64],
+    )
+    .unwrap();
+    receive_removal(&test, "v1", &[&hash]);
+    let first = apply_pending_removals(&test, &blobs, DEVICE, &clock()).unwrap();
+    assert_eq!(first.recorded_only, vec![hash.clone()]);
+    let after_first = report(&test, DEVICE, &hash);
+
+    // Without the skip, the hash would be reported as recorded only again.
+    let later = FixedClock::new(at(9_000_000));
+    let again = apply_pending_removals(&test, &blobs, DEVICE, &later).unwrap();
+    assert_eq!(
+        again,
+        ApplyReport::default(),
+        "the absent report skips the hash"
+    );
+    assert_eq!(report(&test, DEVICE, &hash), after_first);
+}
+
+#[test]
+fn more_pending_hashes_than_one_batch_are_all_deleted_and_reported() {
+    let test = test_db();
+    let blobs = MemoryBlobs::new();
+    let mut hashes: Vec<BlobId> = (0..130)
+        .map(|n| holding(&test, &blobs, format!("file {n}").as_bytes(), DEVICE))
+        .collect();
+    receive_removal(&test, "v1", &hashes.iter().collect::<Vec<_>>());
+
+    let applied = apply_pending_removals(&test, &blobs, DEVICE, &clock()).unwrap();
+    hashes.sort();
+    assert_eq!(applied.deleted, hashes);
+    assert!(hashes.iter().all(|hash| !blobs.exists(hash).unwrap()));
+    assert_eq!(test.rows("blob_location_no_sync"), 0);
+    assert_eq!(
+        test.count(
+            "SELECT count(*) FROM archive_location_report WHERE present = 0",
+            &[]
+        ),
+        130
+    );
 }
 
 #[test]
