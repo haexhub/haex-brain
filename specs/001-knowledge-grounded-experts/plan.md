@@ -132,11 +132,11 @@ The owner's decision on source storage (spec Clarifications, Session 2026-12-13;
 - `propose` and `ProposalInput` (`crates/brain-kb/src/propose.rs:74`): the editor's proposals. No second intake path (FR-104).
 - `require_read`, `require_own`, `require_propose` (`crates/brain-kb/src/access.rs:16`, `:33`, `:24`): who may read prose, who may edit.
 - `find_page`, `page`, `pages_of_wiki`, `claims_of_page` (`wiki_repo/browse.rs`), `links_from` (`wiki_repo.rs:137`) and the `page_link` table: structural links, unchanged and still append-only.
-- `SentenceRules::paragraphs`, `sentence_spans` with protected ranges (`crates/brain-core/src/lang/sentences.rs:121`, `:141`): the boundary of a statement for the verified/own-note mark; reference and link text is passed as a protected range.
 - `search_rank` (`crates/brain-core/src/search_rank.rs`): untouched; prose hits are a separate list (FR-105).
 
 **Extended**
 
+- `SentenceRules::sentence_spans` (`crates/brain-core/src/lang/sentences.rs`): gains a sibling `sentence_spans_around(text, protected)`, and `sentence_spans` calls it with no ranges, so its callers are unchanged. `boundaries` (its only other user of the ranges) looks a position up by bisection over joined ranges instead of a scan, so a text with thousands of links stays linear. The statement boundary for the verified/own-note mark protects link text, claim markers and code spans. `paragraphs` is not used: the Markdown parser already gives paragraphs and list items.
 - `inbound_links` (`wiki_repo/browse.rs:105`): also counts links from the current versions of other pages. Its one caller is `upkeep.rs:58`, which feeds the unlinked-page rule (`maintenance.rs:143`); a page reached only from prose stops being reported as unlinked, which is the intended result. Existing tests stay valid; one test is added for a prose link.
 - `RemovedKind` and `RemovalTarget` (`history_removal.rs:67`, `:163`) and `remove_permanently` (`:252`): a new `PageVersion` kind and target; the current head of a page cannot be removed, as for claim revisions (FR-061). Callers that match on the kind: `brain-kb/src/view.rs:186` compares the string only; the arms in `history_removal.rs` and its tests are the touched ones.
 - `fts.rs`: `match_expression` and `require_device` become crate-visible so the prose index uses the same quoting and device check. No behaviour change.
