@@ -88,7 +88,12 @@ fn a_device_with_the_file_deletes_it_clears_its_location_and_updates_its_report(
 fn a_device_without_the_file_only_records_the_removal() {
     let test = test_db();
     let blobs = MemoryBlobs::new();
-    let (hash, _) = blob_of(b"never held here");
+    let (hash, blob) = blob_of(b"never held here");
+    test.execute(
+        "INSERT INTO blob (sha256, size) VALUES (?1, ?2)",
+        rusqlite::params![hash.as_str(), blob.size as i64],
+    )
+    .unwrap();
     receive_removal(&test, "v1", &[&hash]);
 
     let applied = apply_pending_removals(&test, &blobs, DEVICE, &clock()).unwrap();
