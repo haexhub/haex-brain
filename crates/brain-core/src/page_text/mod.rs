@@ -121,6 +121,8 @@ struct Walk {
     in_metadata: bool,
     /// The character before the next text of the same block.
     before: Option<char>,
+    /// A tag name may continue across Markdown emphasis events such as `#fo**ob**ar`.
+    pending_tag: Option<String>,
 }
 
 /// Reads `text`, or says why it cannot be a page version. `rules` cut the sentences, so they are
@@ -133,6 +135,7 @@ pub fn parse(text: &str, rules: &SentenceRules) -> Result<ParsedText, PageTextEr
     for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
         walk.event(text, event, range)?;
     }
+    walk.flush_pending_tag();
     match walk.metadata.take() {
         Some(block) => walk.parsed.properties = frontmatter::parse(&block)?,
         None if text
@@ -155,6 +158,12 @@ impl Walk {
         event: Event,
         range: Range<usize>,
     ) -> Result<(), PageTextError> {
+        match &event {
+            Event::Text(_) => {}
+            Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough)
+            | Event::End(TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough) => {}
+            _ => self.flush_pending_tag(),
+        }
         match event {
             Event::Start(Tag::MetadataBlock(_)) => {
                 self.in_metadata = true;
@@ -207,6 +216,13 @@ impl Walk {
             }
             Tag::Emphasis | Tag::Strong | Tag::Strikethrough => self.extend(&range, false),
             block => {
+                if matches!(block, Tag::Item) {
+                    // A parent item can continue after a nested list. Close its current text
+                    // segment before entering the child so its span cannot swallow the child.
+                    if let Some(index) = self.blocks.iter().rposition(|open| open.collects) {
+                        self.flush_block(index);
+                    }
+                }
                 self.in_code_block |= matches!(block, Tag::CodeBlock(_));
                 self.before = None;
                 self.blocks.push(OpenBlock {
@@ -219,7 +235,9 @@ impl Walk {
 
     fn end(&mut self, tag: TagEnd) {
         match tag {
-            TagEnd::Link | TagEnd::Image if self.wiki.is_some() => self.close_wiki(),
+            TagEnd::Link | TagEnd::Image if self.wiki.is_some() && self.link_depth == 0 => {
+                self.close_wiki()
+            }
             TagEnd::Link | TagEnd::Image => self.link_depth = self.link_depth.saturating_sub(1),
             TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough => {}
             _ => {
@@ -234,6 +252,16 @@ impl Walk {
                     }
                 }
             }
+        }
+    }
+
+    fn flush_block(&mut self, index: usize) {
+        let block = &mut self.blocks[index];
+        if let Some(span) = block.span.take() {
+            self.leaves.push(Leaf {
+                span,
+                protected: std::mem::take(&mut block.protected),
+            });
         }
     }
 
@@ -317,13 +345,30 @@ impl Walk {
             // The backslash of an escaped `\#` is dropped from the text but is not a space.
             let escaped = source[..range.start].ends_with('\\');
             let before = if escaped { Some('\\') } else { self.before };
-            for marker in markers::scan(part, range.start, before) {
+            let mut start = 0;
+            if let Some(mut pending) = self.pending_tag.take() {
+                let prefix_end = part
+                    .char_indices()
+                    .find(|(_, c)| !is_tag_char(*c))
+                    .map_or(part.len(), |(index, _)| index);
+                pending.push_str(&part[..prefix_end]);
+                if prefix_end == part.len() {
+                    self.pending_tag = Some(pending);
+                    self.before = part.chars().last().or(self.before);
+                    return;
+                }
+                self.add_tag(pending);
+                start = prefix_end;
+            }
+            let found = markers::scan(&part[start..], range.start + start, before);
+            let defer_last = found.last().and_then(|marker| match marker {
+                Marker::Tag(tag) if part.ends_with(tag) => Some(tag.clone()),
+                _ => None,
+            });
+            let count = found.len() - usize::from(defer_last.is_some());
+            for marker in found.into_iter().take(count) {
                 match marker {
-                    Marker::Tag(tag) => {
-                        if self.seen_tags.insert(tag.clone()) {
-                            self.parsed.tags.push(tag);
-                        }
-                    }
+                    Marker::Tag(tag) => self.add_tag(tag),
                     Marker::Claim { id, range } => {
                         if let Some(block) = self.blocks.last_mut() {
                             block.protected.push(range.clone());
@@ -332,7 +377,26 @@ impl Walk {
                     }
                 }
             }
+            if let Some(tag) = defer_last {
+                self.pending_tag = Some(tag);
+            }
         }
         self.before = part.chars().last().filter(|_| plain).or(Some('\u{1}'));
     }
+
+    fn add_tag(&mut self, tag: String) {
+        if tag.chars().any(|c| !c.is_ascii_digit()) && self.seen_tags.insert(tag.clone()) {
+            self.parsed.tags.push(tag);
+        }
+    }
+
+    fn flush_pending_tag(&mut self) {
+        if let Some(tag) = self.pending_tag.take() {
+            self.add_tag(tag);
+        }
+    }
+}
+
+fn is_tag_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '-' | '/')
 }

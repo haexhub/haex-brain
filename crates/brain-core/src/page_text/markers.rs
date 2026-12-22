@@ -43,9 +43,10 @@ pub(super) fn scan(text: &str, offset: usize, before: Option<char>) -> Vec<Marke
     while let Some((i, c)) = chars.next() {
         if text[i..].starts_with(CLAIM_OPEN) {
             let inner_start = i + CLAIM_OPEN.len();
-            if let Some(len) = text[inner_start..].find(CLAIM_CLOSE) {
-                if let Some(id) = parse_claim_id(&text[inner_start..inner_start + len]) {
-                    let end = inner_start + len + CLAIM_CLOSE.len();
+            let id_end = inner_start + 36;
+            if text.get(id_end..id_end + CLAIM_CLOSE.len()) == Some(CLAIM_CLOSE) {
+                if let Some(id) = parse_claim_id(&text[inner_start..id_end]) {
+                    let end = id_end + CLAIM_CLOSE.len();
                     found.push(Marker::Claim {
                         id,
                         range: offset + i..offset + end,

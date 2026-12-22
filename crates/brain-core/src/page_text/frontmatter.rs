@@ -27,6 +27,8 @@ pub enum MetadataError {
     DuplicateKey { key: String },
     #[error("metadata line {line} is no \"key: value\" line (flat keys, scalar values or lists)")]
     NotAKey { line: usize },
+    #[error("metadata list for key \"{key}\" is malformed")]
+    MalformedList { key: String },
     #[error("the metadata block starts with --- and never ends")]
     Unterminated,
 }
@@ -76,9 +78,10 @@ fn dash_list<'a>(
     lines: &mut std::iter::Peekable<impl Iterator<Item = (usize, &'a str)>>,
 ) -> Result<Vec<String>, MetadataError> {
     let mut values = Vec::new();
+    let mut list_indent = None;
     while let Some((_, line)) = lines.peek() {
         let trimmed = line.trim();
-        if trimmed.is_empty() {
+        if trimmed.is_empty() || trimmed.starts_with('#') {
             lines.next();
             continue;
         }
@@ -86,9 +89,14 @@ fn dash_list<'a>(
             .strip_prefix("- ")
             .or(trimmed.strip_prefix('-').filter(|r| r.is_empty()))
         {
-            if looks_like_mapping(item) {
+            let indent = line.len() - line.trim_start().len();
+            if list_indent.is_some_and(|first| indent > first)
+                || looks_like_mapping(item)
+                || item.trim_start().starts_with(['[', '{', '-'])
+            {
                 return Err(MetadataError::Nested { key: key.into() });
             }
+            list_indent.get_or_insert(indent);
             values.push(unquote(item.trim()));
             lines.next();
         } else if line.starts_with([' ', '\t']) {
@@ -105,27 +113,46 @@ fn dash_list<'a>(
 
 fn inline_list(key: &str, inner: &str) -> Result<Vec<String>, MetadataError> {
     let nested = || MetadataError::Nested { key: key.into() };
+    let malformed = || MetadataError::MalformedList { key: key.into() };
     let Some(inner) = inner.trim_end().strip_suffix(']') else {
-        return Err(nested());
+        return Err(malformed());
     };
+    if inner.trim().is_empty() {
+        return Ok(Vec::new());
+    }
     let mut values = Vec::new();
     let mut current = String::new();
     let mut quote: Option<char> = None;
+    let mut quoted = false;
     for c in inner.chars() {
         match (c, quote) {
             ('"' | '\'', None) if current.trim().is_empty() => {
                 quote = Some(c);
+                quoted = true;
                 current.clear();
             }
             (c, Some(q)) if c == q => quote = None,
-            (',', None) => values.push(std::mem::take(&mut current)),
+            (',', None) => {
+                values.push(if quoted {
+                    std::mem::take(&mut current)
+                } else {
+                    std::mem::take(&mut current).trim().to_owned()
+                });
+                quoted = false;
+            }
             ('[' | ']' | '{' | '}', None) => return Err(nested()),
             (c, _) => current.push(c),
         }
     }
-    values.push(current);
-    let values: Vec<String> = values.into_iter().map(|v| v.trim().to_owned()).collect();
-    Ok(if values == [""] { Vec::new() } else { values })
+    if quote.is_some() {
+        return Err(malformed());
+    }
+    values.push(if quoted {
+        current
+    } else {
+        current.trim().to_owned()
+    });
+    Ok(values)
 }
 
 fn looks_like_mapping(item: &str) -> bool {
