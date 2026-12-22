@@ -4,11 +4,11 @@
 use brain_core::error::PortError;
 use brain_core::ids::BlobId;
 use brain_core::ports::{BlobPort, ClockPort, Timestamp};
-use rusqlite::{params, Connection};
+use haex_crdt::CrdtTransaction;
+use rusqlite::params;
 
 use crate::archive_report::mark_reported_absent;
 use crate::codec::{exists, require_device};
-use crate::db::Raw;
 use crate::error::{StoreError, StoreResult};
 
 /// What applying removals did on this device, per full-copy file hash.
@@ -28,23 +28,26 @@ pub struct ApplyReport {
 /// start and after every synchronisation: a hash that is already handled changes nothing, and a
 /// device that never held the file only records the removal.
 pub fn apply_pending_removals(
-    conn: &Connection,
+    tx: &mut CrdtTransaction<'_>,
     blobs: &dyn BlobPort,
     device: &str,
     clock: &dyn ClockPort,
 ) -> StoreResult<ApplyReport> {
-    require_device(&mut Raw(conn), device)?;
-    let mut stmt =
-        conn.prepare("SELECT DISTINCT sha256 FROM removed_content_blob ORDER BY sha256")?;
-    let hashes = stmt
-        .query_map([], |row| row.get::<_, String>(0))?
-        .map(|row| BlobId::parse(&row?).map_err(StoreError::from))
+    require_device(tx, device)?;
+    let hashes = tx
+        .query_map(
+            "SELECT DISTINCT sha256 FROM removed_content_blob ORDER BY sha256",
+            &[],
+            |row| row.get::<_, String>(0),
+        )?
+        .iter()
+        .map(|hash| BlobId::parse(hash).map_err(StoreError::from))
         .collect::<StoreResult<Vec<_>>>()?;
-    apply_hashes(conn, blobs, device, clock.now(), &hashes)
+    apply_hashes(tx, blobs, device, clock.now(), &hashes)
 }
 
 pub(super) fn apply_hashes(
-    conn: &Connection,
+    tx: &mut CrdtTransaction<'_>,
     blobs: &dyn BlobPort,
     device: &str,
     at: Timestamp,
@@ -58,7 +61,7 @@ pub(super) fn apply_hashes(
         }
         seen.push(hash);
         let held = exists(
-            &mut Raw(conn),
+            tx,
             "SELECT 1 FROM full_copy WHERE original_blob = ?1
              UNION ALL SELECT 1 FROM full_copy_extraction WHERE text_blob = ?1",
             &[&hash.as_str()],
@@ -74,11 +77,11 @@ pub(super) fn apply_hashes(
                 continue;
             }
         };
-        conn.execute(
+        tx.execute(
             "DELETE FROM blob_location_no_sync WHERE sha256 = ?1 AND vault_device_uuid = ?2",
             params![hash.as_str(), device],
         )?;
-        mark_reported_absent(conn, device, hash, at)?;
+        mark_reported_absent(tx, device, hash, at)?;
         if deleted {
             report.deleted.push(hash.clone());
         } else {

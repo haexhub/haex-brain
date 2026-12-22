@@ -3,11 +3,12 @@
 //! under another extractor or normalizer version is another row; the text itself is not stored.
 
 use brain_core::ids::{ExtractionFingerprint, RepositoryPath, SourceExtractionId, SourceVersionId};
-use rusqlite::{params, Connection, Row};
+use haex_crdt::CrdtTransaction;
+use rusqlite::{params, Row};
 
 use super::blob_id;
 use crate::codec::{exists, uuid};
-use crate::db::{Query, Raw};
+use crate::db::Query;
 use crate::error::{not_found, StoreError, StoreResult};
 
 #[derive(Debug, Clone)]
@@ -29,12 +30,12 @@ pub struct StoredExtraction {
 /// Records an extraction of a stored version and returns its derived id. The same extraction
 /// again is the row that exists already.
 pub fn add_extraction(
-    conn: &Connection,
+    tx: &mut CrdtTransaction<'_>,
     extraction: &NewExtraction<'_>,
 ) -> StoreResult<SourceExtractionId> {
     let version = extraction.source_version.to_string();
     if exists(
-        &mut Raw(conn),
+        tx,
         "SELECT 1 FROM removed_content WHERE id = ?1 AND kind = 'source_version'",
         &[&version],
     )? {
@@ -44,7 +45,7 @@ pub fn add_extraction(
         });
     }
     if !exists(
-        &mut Raw(conn),
+        tx,
         "SELECT 1 FROM source_version WHERE id = ?1",
         &[&version],
     )? {
@@ -56,7 +57,7 @@ pub fn add_extraction(
         extraction.fingerprint,
     );
     let fingerprint = extraction.fingerprint;
-    conn.execute(
+    tx.execute(
         "INSERT INTO source_extraction (id, source_version_id, path, text_hash, extractor_version,
                                         normalizer_version)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)

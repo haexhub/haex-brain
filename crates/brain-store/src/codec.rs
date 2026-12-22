@@ -6,17 +6,13 @@ use brain_core::actor::Actor;
 use brain_core::claim::{Atom, Measure, StructuredValue, Value};
 use brain_core::ids::ModelIdentityId;
 use brain_core::ports::Timestamp;
-use rusqlite::{Connection, ToSql};
+use rusqlite::ToSql;
 use serde::{de::DeserializeOwned, Serialize};
 use uuid::Uuid;
 
 use crate::db::Query;
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::time;
-
-#[cfg(test)]
-#[path = "codec_tests.rs"]
-mod codec_tests;
 
 pub(crate) fn enum_text<T: Serialize>(value: &T) -> String {
     match serde_json::to_value(value) {
@@ -81,44 +77,6 @@ pub(crate) fn require_device(db: &mut impl Query, device: &str) -> StoreResult<(
         Ok(())
     } else {
         Err(not_found("device", device))
-    }
-}
-
-/// Runs related writes inside a savepoint, preserving any transaction owned by the caller.
-pub(crate) fn with_savepoint<T>(
-    conn: &Connection,
-    operation: impl FnOnce() -> StoreResult<T>,
-) -> StoreResult<T> {
-    let caller_transaction = !conn.is_autocommit();
-    conn.execute_batch("SAVEPOINT brain_store_atomic_write")?;
-    match operation() {
-        Ok(value) => match conn.execute_batch("RELEASE SAVEPOINT brain_store_atomic_write") {
-            Ok(()) => Ok(value),
-            Err(error) => Err(rollback_failed(conn, caller_transaction, error.into())),
-        },
-        Err(error) => Err(rollback_failed(conn, caller_transaction, error)),
-    }
-}
-
-fn rollback_failed(conn: &Connection, caller_transaction: bool, error: StoreError) -> StoreError {
-    // SQLite may already have rolled back the whole transaction, leaving no savepoint to undo.
-    let rollback = conn.execute_batch(
-        "ROLLBACK TO SAVEPOINT brain_store_atomic_write;
-         RELEASE SAVEPOINT brain_store_atomic_write",
-    );
-    if rollback.is_ok() || conn.is_autocommit() {
-        return error;
-    }
-
-    // If this savepoint opened the transaction, a full rollback is safe and leaves no writer
-    // transaction behind when release or savepoint cleanup failed.
-    if !caller_transaction && conn.execute_batch("ROLLBACK").is_ok() {
-        return error;
-    }
-
-    StoreError::AtomicWriteRollback {
-        operation: Box::new(error),
-        rollback: rollback.expect_err("checked above"),
     }
 }
 

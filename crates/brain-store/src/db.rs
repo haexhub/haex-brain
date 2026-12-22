@@ -5,10 +5,14 @@
 //! writers take `&mut CrdtTransaction`. Brain opens no transaction itself: operations that need
 //! several ask the host's [`Transactions`], which the vault implements on its database handle.
 
-use haex_crdt::{CrdtTransaction, Database, ReadOnlyConnection};
-use rusqlite::{Connection, OptionalExtension, Row, ToSql};
+use haex_crdt::{Database, ReadOnlyConnection};
+use rusqlite::{OptionalExtension, Row, ToSql};
 
 use crate::error::{StoreError, StoreResult};
+
+/// The host's write transaction, which writers take; re-exported so the facade and the host name
+/// the same type at the version brain-store links.
+pub use haex_crdt::CrdtTransaction;
 
 /// A connection that can run queries: a [`CrdtTransaction`] or a [`Reader`].
 pub trait Query {
@@ -64,30 +68,6 @@ impl Query for Reader<'_, '_> {
         F: FnMut(&Row<'_>) -> rusqlite::Result<T>,
     {
         Ok(self.conn.query_map(sql, params, f)?)
-    }
-}
-
-/// A plain SQLite connection behind the [`Query`] interface, as in the vault's storage. A bridge
-/// for the writers and the facade that still hold a `Connection`; it goes once they take the
-/// host's transactions (research R17, pull request 3). Public only because the facade and the
-/// tests are other crates.
-pub struct Raw<'a>(pub &'a Connection);
-
-impl Query for Raw<'_> {
-    fn query_row<T, F>(&mut self, sql: &str, params: &[&dyn ToSql], f: F) -> StoreResult<Option<T>>
-    where
-        F: FnOnce(&Row<'_>) -> rusqlite::Result<T>,
-    {
-        Ok(self.0.query_row(sql, params, f).optional()?)
-    }
-
-    fn query_map<T, F>(&mut self, sql: &str, params: &[&dyn ToSql], f: F) -> StoreResult<Vec<T>>
-    where
-        F: FnMut(&Row<'_>) -> rusqlite::Result<T>,
-    {
-        let mut statement = self.0.prepare(sql)?;
-        let rows = statement.query_map(params, f)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<T>>>()?)
     }
 }
 

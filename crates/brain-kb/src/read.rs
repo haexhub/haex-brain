@@ -14,10 +14,9 @@ use brain_core::freshness::Freshness;
 use brain_core::ids::{ClaimId, QuoteId};
 use brain_core::intake::Content;
 use brain_core::search_rank::{rank, Candidate};
-use brain_store::db::Raw;
+use brain_store::db::Transactions;
 use brain_store::wiki_repo::{self, QuoteRef};
 use brain_store::{fts, StoreError};
-use rusqlite::Connection;
 use uuid::Uuid;
 
 use crate::access::require_read;
@@ -53,28 +52,33 @@ pub enum Query {
 /// Claims relevant to a question: a claim is relevant by the number of the question's words it
 /// holds. Expired claims are revalidated or warned about (FR-049).
 pub fn ask(
-    conn: &mut Connection,
+    db: &impl Transactions,
     env: &Env<'_>,
     actor: &Actor,
     question: &str,
     expert: Option<&str>,
 ) -> KbResult<Answer> {
     require_read(actor, "ask")?;
-    let wiki = expert_wiki(conn, expert)?;
-    let mut relevance: BTreeMap<ClaimId, u32> = BTreeMap::new();
-    for word in question_words(env, question)? {
-        for hit in fts::search(&mut Raw(conn), env.device, &word, SEARCH_LIMIT)? {
-            *relevance.entry(hit.claim_id).or_default() += 1;
+    let (wiki, relevance) = db.read(|r| -> KbResult<_> {
+        let wiki = expert_wiki(r, expert)?;
+        let mut relevance: BTreeMap<ClaimId, u32> = BTreeMap::new();
+        for word in question_words(env, question)? {
+            for hit in fts::search(r, env.device, &word, SEARCH_LIMIT)? {
+                *relevance.entry(hit.claim_id).or_default() += 1;
+            }
         }
-    }
+        Ok((wiki, relevance))
+    })?;
     let mut found = Vec::new();
     for (id, relevance) in relevance {
-        let view = claim_view(conn, env, id)?;
+        // Read claim by claim: a revalidation of an earlier claim may have checked this one's
+        // quotes too.
+        let view = db.read(|r| claim_view(r, env, id))?;
         if wiki.is_some_and(|wiki| view.page.wiki_id != wiki) {
             continue;
         }
         let view = if view.freshness.is_expired() {
-            use_expired(conn, env, view)?
+            use_expired(db, env, view)?
         } else {
             view
         };
@@ -91,21 +95,21 @@ pub fn ask(
 
 /// Ranked claims for terms or a structured query, with the same fields as `ask`.
 pub fn search(
-    conn: &Connection,
+    db: &mut impl brain_store::db::Query,
     env: &Env<'_>,
     actor: &Actor,
     query: &Query,
     expert: Option<&str>,
 ) -> KbResult<Vec<ClaimView>> {
     require_read(actor, "search")?;
-    let wiki = expert_wiki(conn, expert)?;
+    let wiki = expert_wiki(db, expert)?;
     let hits: Vec<(u32, ClaimId)> = match query {
         Query::Terms(terms) => {
             // The terms as written, then with controlled terms as their ids, as structured
             // claims are indexed; a claim found both ways keeps its first place.
             let mut ids: Vec<ClaimId> = Vec::new();
             for query in [terms.clone(), with_term_ids(env, terms)?] {
-                for hit in fts::search(&mut Raw(conn), env.device, &query, SEARCH_LIMIT)? {
+                for hit in fts::search(db, env.device, &query, SEARCH_LIMIT)? {
                     if !ids.contains(&hit.claim_id) {
                         ids.push(hit.claim_id);
                     }
@@ -123,8 +127,8 @@ pub fn search(
             scope,
         } => {
             let mut hits = Vec::new();
-            for hit in fts::lookup_structured(&mut Raw(conn), subject, property.as_ref())? {
-                if in_scope(conn, hit.claim_id, scope)? {
+            for hit in fts::lookup_structured(db, subject, property.as_ref())? {
+                if in_scope(db, hit.claim_id, scope)? {
                     hits.push((1, hit.claim_id));
                 }
             }
@@ -133,7 +137,7 @@ pub fn search(
     };
     let mut found = Vec::new();
     for (relevance, id) in hits {
-        let view = with_expiry_warning(claim_view(conn, env, id)?);
+        let view = with_expiry_warning(claim_view(db, env, id)?);
         if wiki.is_none_or(|wiki| view.page.wiki_id == wiki) {
             found.push((relevance, view));
         }
@@ -144,25 +148,25 @@ pub fn search(
 /// Where a claim comes from (FR-011): its quotes with evidence and provenance, the re-check
 /// state, credibility and, for a source with a full copy, where that copy is.
 pub fn where_from(
-    conn: &Connection,
+    db: &mut impl brain_store::db::Query,
     env: &Env<'_>,
     actor: &Actor,
     claim: ClaimId,
 ) -> KbResult<ClaimView> {
     require_read(actor, "show where a claim comes from")?;
-    Ok(with_expiry_warning(claim_view(conn, env, claim)?))
+    Ok(with_expiry_warning(claim_view(db, env, claim)?))
 }
 
 /// One quote with its provenance and re-check state, as recorded.
 pub fn quote_origin(
-    conn: &Connection,
+    db: &mut impl brain_store::db::Query,
     env: &Env<'_>,
     actor: &Actor,
     quote: QuoteId,
 ) -> KbResult<QuoteView> {
     require_read(actor, "show a quote")?;
-    Ok(match wiki_repo::quote(&mut Raw(conn), quote)? {
-        QuoteRef::Present(quote) => QuoteView::Present(Box::new(origin(conn, env, *quote)?)),
+    Ok(match wiki_repo::quote(db, quote)? {
+        QuoteRef::Present(quote) => QuoteView::Present(Box::new(origin(db, env, *quote)?)),
         QuoteRef::Removed(marker) => QuoteView::Removed(marker),
     })
 }
@@ -214,10 +218,12 @@ fn with_expiry_warning(mut view: ClaimView) -> ClaimView {
 
 /// An expired claim used for a task: revalidated when its sources may be fetched, and read
 /// again afterwards; still expired, or not permitted, it carries the warning.
-fn use_expired(conn: &mut Connection, env: &Env<'_>, view: ClaimView) -> KbResult<ClaimView> {
-    match revalidate_claim(conn, env, view.claim.id)? {
+fn use_expired(db: &impl Transactions, env: &Env<'_>, view: ClaimView) -> KbResult<ClaimView> {
+    match revalidate_claim(db, env, view.claim.id)? {
         Revalidation::NotPermitted { .. } => Ok(with_expiry_warning(view)),
-        Revalidation::Checked(_) => Ok(with_expiry_warning(claim_view(conn, env, view.claim.id)?)),
+        Revalidation::Checked(_) => Ok(with_expiry_warning(
+            db.read(|r| claim_view(r, env, view.claim.id))?,
+        )),
     }
 }
 
@@ -242,11 +248,14 @@ fn ordered(found: Vec<(u32, ClaimView)>) -> Vec<ClaimView> {
         .collect()
 }
 
-fn expert_wiki(conn: &Connection, expert: Option<&str>) -> KbResult<Option<Uuid>> {
+fn expert_wiki(
+    db: &mut impl brain_store::db::Query,
+    expert: Option<&str>,
+) -> KbResult<Option<Uuid>> {
     let Some(name) = expert.map(str::trim) else {
         return Ok(None);
     };
-    match wiki_repo::find_expert(&mut Raw(conn), name)? {
+    match wiki_repo::find_expert(db, name)? {
         Some(expert) => Ok(Some(expert.wiki_id)),
         None => Err(StoreError::NotFound {
             what: "expert",
@@ -256,12 +265,16 @@ fn expert_wiki(conn: &Connection, expert: Option<&str>) -> KbResult<Option<Uuid>
     }
 }
 
-fn in_scope(conn: &Connection, claim: ClaimId, scope: &[Atom]) -> KbResult<bool> {
+fn in_scope(
+    db: &mut impl brain_store::db::Query,
+    claim: ClaimId,
+    scope: &[Atom],
+) -> KbResult<bool> {
     if scope.is_empty() {
         return Ok(true);
     }
     Ok(
-        match wiki_repo::current_revision(&mut Raw(conn), claim)?.map(|r| r.content) {
+        match wiki_repo::current_revision(db, claim)?.map(|r| r.content) {
             Some(Content::Structured(value)) => scope.iter().all(|atom| value.scope.contains(atom)),
             _ => false,
         },

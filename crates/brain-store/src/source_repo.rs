@@ -15,11 +15,12 @@ mod ratings;
 use brain_core::ids::{normalize_locator, BlobId, SourceId, SourceVersionId};
 use brain_core::package::license::{KnownLicense, LicenseStatus};
 use brain_core::ports::Timestamp;
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use haex_crdt::CrdtTransaction;
+use rusqlite::{params, Row};
 use serde::{Deserialize, Serialize};
 
 use crate::codec::{enum_text, exists, parse_enum, timestamp, uuid};
-use crate::db::{Query, Raw};
+use crate::db::Query;
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::time;
 
@@ -171,10 +172,10 @@ fn license_from(row: &Row<'_>, first: usize) -> StoreResult<LicenseStatus> {
     }))
 }
 
-pub fn add_source(conn: &Connection, source: &NewSource<'_>) -> StoreResult<()> {
+pub fn add_source(tx: &mut CrdtTransaction<'_>, source: &NewSource<'_>) -> StoreResult<()> {
     let (status, name, redistribution, quotation, attribution, share_alike) =
         license_columns(source.license);
-    conn.execute(
+    tx.execute(
         "INSERT INTO source (id, origin_id, locator, kind, type, publisher_id, license_status,
                              license_name, license_allows_redistribution, license_allows_quotation,
                              license_requires_attribution, license_requires_share_alike,
@@ -201,8 +202,12 @@ pub fn add_source(conn: &Connection, source: &NewSource<'_>) -> StoreResult<()> 
 
 /// Records the user's request to keep, or no longer keep, a full copy of every version of the
 /// source fetched from now on (FR-096). Full copies already made stay.
-pub fn set_keep_full_copy(conn: &Connection, id: SourceId, keep: bool) -> StoreResult<()> {
-    let changed = conn.execute(
+pub fn set_keep_full_copy(
+    tx: &mut CrdtTransaction<'_>,
+    id: SourceId,
+    keep: bool,
+) -> StoreResult<()> {
+    let changed = tx.execute(
         "UPDATE source SET keep_full_copy = ?2 WHERE id = ?1",
         params![id.to_string(), keep],
     )?;
@@ -215,14 +220,14 @@ pub fn set_keep_full_copy(conn: &Connection, id: SourceId, keep: bool) -> StoreR
 /// Establishes the license of a source later, for example once its terms were read. An unknown
 /// license is never replaced by an assumed one: callers pass what the source states.
 pub fn set_license(
-    conn: &Connection,
+    tx: &mut CrdtTransaction<'_>,
     id: SourceId,
     license: &LicenseStatus,
     text_ref: Option<&str>,
 ) -> StoreResult<()> {
     let (status, name, redistribution, quotation, attribution, share_alike) =
         license_columns(license);
-    let changed = conn.execute(
+    let changed = tx.execute(
         "UPDATE source SET license_status = ?2, license_name = ?3, license_allows_redistribution = ?4,
                 license_allows_quotation = ?5, license_requires_attribution = ?6,
                 license_requires_share_alike = ?7, license_text_ref = ?8
@@ -298,17 +303,15 @@ pub fn find_source_by_locator(db: &mut impl Query, locator: &str) -> StoreResult
 /// repository version needs its exact commit, and its archive hash must be the record of the
 /// source's locator and that commit; any other version needs its byte size.
 pub fn add_source_version(
-    conn: &Connection,
+    tx: &mut CrdtTransaction<'_>,
     version: &NewSourceVersion<'_>,
 ) -> StoreResult<AddedVersion> {
     let source = version.source_id.to_string();
-    let stored: Option<(String, String)> = conn
-        .query_row(
-            "SELECT type, locator FROM source WHERE id = ?1",
-            [&source],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
+    let stored: Option<(String, String)> = tx.query_row(
+        "SELECT type, locator FROM source WHERE id = ?1",
+        &[&source],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
     let Some((source_type, locator)) = stored else {
         return Err(not_found("source", source));
     };
@@ -328,7 +331,7 @@ pub fn add_source_version(
     }
     let id = SourceVersionId::derive(&version.source_id, &version.archive_hash);
     if exists(
-        &mut Raw(conn),
+        tx,
         "SELECT 1 FROM removed_content WHERE id = ?1 AND kind = 'source_version'",
         &[&id.to_string()],
     )? {
@@ -338,13 +341,13 @@ pub fn add_source_version(
         });
     }
     if exists(
-        &mut Raw(conn),
+        tx,
         "SELECT 1 FROM source_version WHERE id = ?1",
         &[&id.to_string()],
     )? {
         return Ok(AddedVersion { id, created: false });
     }
-    conn.execute(
+    tx.execute(
         "INSERT INTO source_version (id, source_id, archive_hash, byte_size, content_type,
                                      retrieved_at, retrieved_from, acquired_on_device, revision,
                                      page_count)

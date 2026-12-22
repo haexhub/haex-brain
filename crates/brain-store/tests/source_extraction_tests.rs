@@ -11,13 +11,12 @@ use brain_core::ids::{
     BlobId, ExtractionFingerprint, SourceExtractionId, SourceId, SourceVersionId,
 };
 use brain_core::ports_fakes::MemoryBlobs;
-use brain_store::db::Raw;
+use brain_store::db::Transactions;
 use brain_store::history_removal::{remove_permanently, OwnerRemoval, RemovalTarget};
 use brain_store::source_repo::{self, NewExtraction, NewFullCopy, NewSourceVersion, StoredBlob};
 use brain_store::StoreError;
 use common::fixtures::*;
-use common::{crdt_db, db, read_both, rows, DEVICE, OTHER_DEVICE, UNKNOWN_DEVICE};
-use rusqlite::Connection;
+use common::{read_both, test_db, TestDb, DEVICE, OTHER_DEVICE, UNKNOWN_DEVICE};
 
 fn fingerprint(text: &str, extractor: &str) -> ExtractionFingerprint {
     ExtractionFingerprint::new(BlobId::of(text.as_bytes()), extractor, "quote-normalize/1").unwrap()
@@ -25,7 +24,7 @@ fn fingerprint(text: &str, extractor: &str) -> ExtractionFingerprint {
 
 #[test]
 fn a_re_extraction_is_another_extraction_of_the_same_version() {
-    let (test, conn, version) = seeded_crdt("a-re-extraction-is");
+    let (test, version) = seeded();
     let first = read_both!(test, |db| source_repo::extractions_of(db, version)).unwrap();
     assert_eq!(first.len(), 1, "the fixture recorded one");
     let newer = fingerprint("Neu extrahierter Text", "plain-text/2");
@@ -34,10 +33,13 @@ fn a_re_extraction_is_another_extraction_of_the_same_version() {
         path: None,
         fingerprint: &newer,
     };
-    let id = source_repo::add_extraction(&conn, &new).unwrap();
+    let id = test
+        .write(|tx| source_repo::add_extraction(tx, &new))
+        .unwrap();
     assert_eq!(id, SourceExtractionId::derive(&version, None, &newer));
     assert_eq!(
-        source_repo::add_extraction(&conn, &new).unwrap(),
+        test.write(|tx| source_repo::add_extraction(tx, &new))
+            .unwrap(),
         id,
         "the same again"
     );
@@ -53,17 +55,19 @@ fn a_re_extraction_is_another_extraction_of_the_same_version() {
 
 #[test]
 fn an_extraction_needs_a_stored_version_that_was_not_removed() {
-    let (mut conn, version) = seeded();
+    let (test, version) = seeded();
     let print = fingerprint("Text", "plain-text/1");
     let unknown = brain_core::ids::SourceVersionId::from_uuid(uuid(404));
-    let result = source_repo::add_extraction(
-        &conn,
-        &NewExtraction {
-            source_version: unknown,
-            path: None,
-            fingerprint: &print,
-        },
-    );
+    let result = test.write(|tx| {
+        source_repo::add_extraction(
+            tx,
+            &NewExtraction {
+                source_version: unknown,
+                path: None,
+                fingerprint: &print,
+            },
+        )
+    });
     assert!(
         matches!(
             result,
@@ -81,30 +85,32 @@ fn an_extraction_needs_a_stored_version_that_was_not_removed() {
         at: at(9_000),
     };
     remove_permanently(
-        &mut conn,
+        &test,
         &MemoryBlobs::new(),
         DEVICE,
         &request,
         RemovalTarget::SourceVersion(version),
     )
     .unwrap();
-    let result = source_repo::add_extraction(
-        &conn,
-        &NewExtraction {
-            source_version: version,
-            path: None,
-            fingerprint: &print,
-        },
-    );
+    let result = test.write(|tx| {
+        source_repo::add_extraction(
+            tx,
+            &NewExtraction {
+                source_version: version,
+                path: None,
+                fingerprint: &print,
+            },
+        )
+    });
     assert!(
         matches!(result, Err(StoreError::Removed { .. })),
         "{result:?}"
     );
     assert!(matches!(
-        source_repo::extraction(
-            &mut Raw(&conn),
+        test.read(|db| source_repo::extraction(
+            db,
             SourceExtractionId::derive(&version, None, &print)
-        ),
+        )),
         Err(StoreError::NotFound {
             what: "source extraction",
             ..
@@ -114,24 +120,26 @@ fn an_extraction_needs_a_stored_version_that_was_not_removed() {
 
 #[test]
 fn a_full_copy_keeps_one_text_per_extraction_and_adds_texts_of_later_ones() {
-    let (test, conn) = crdt_db("a-full-copy-keeps");
-    let source = add_kept_source(&conn, 1, "file:paper.pdf");
+    let test = test_db();
+    let source = add_kept_source(&test, 1, "file:paper.pdf");
     let pdf = b"%PDF-1.7";
-    let version = add_version(&conn, source, pdf);
+    let version = add_version(&test, source, pdf);
     let (_, original) = blob_of(pdf);
-    let old = add_extraction(&conn, version, "alter Text");
-    let new = add_extraction(&conn, version, "neuer Text");
+    let old = add_extraction(&test, version, "alter Text");
+    let new = add_extraction(&test, version, "neuer Text");
     let copy = |texts: &[(SourceExtractionId, source_repo::StoredBlob)]| {
-        source_repo::add_full_copy(
-            &conn,
-            &NewFullCopy {
-                source_version: version,
-                original: &original,
-                texts,
-                requested_at: at(600_000),
-                made_on_device: DEVICE,
-            },
-        )
+        test.write(|tx| {
+            source_repo::add_full_copy(
+                tx,
+                &NewFullCopy {
+                    source_version: version,
+                    original: &original,
+                    texts,
+                    requested_at: at(600_000),
+                    made_on_device: DEVICE,
+                },
+            )
+        })
     };
     copy(&[(old, blob_of(b"alter Text").1)]).unwrap();
     copy(&[
@@ -149,18 +157,18 @@ fn a_full_copy_keeps_one_text_per_extraction_and_adds_texts_of_later_ones() {
     ];
     expected.sort_by_key(|(id, _)| id.to_string());
     assert_eq!(stored.texts, expected);
-    assert_eq!((rows(&conn, "full_copy"), rows(&conn, "blob")), (1, 3));
+    assert_eq!((test.rows("full_copy"), test.rows("blob")), (1, 3));
 
     let foreign = add_version(
-        &conn,
-        add_kept_source(&conn, 2, "file:b.pdf"),
+        &test,
+        add_kept_source(&test, 2, "file:b.pdf"),
         b"%PDF-other",
     );
     let foreign_extraction =
         read_both!(test, |db| source_repo::extractions_of(db, foreign)).unwrap()[0].id;
     assert!(copy(&[(foreign_extraction, blob_of(b"x").1)]).is_err());
     assert_eq!(
-        (rows(&conn, "full_copy_extraction"), rows(&conn, "blob")),
+        (test.rows("full_copy_extraction"), test.rows("blob")),
         (2, 3),
         "a failed copy writes nothing"
     );
@@ -181,63 +189,68 @@ fn version<'a>(source: SourceId, bytes: &[u8]) -> NewSourceVersion<'a> {
 }
 
 fn full_copy(
-    conn: &Connection,
+    test: &TestDb,
     version: SourceVersionId,
     original: &StoredBlob,
 ) -> Result<(), StoreError> {
-    source_repo::add_full_copy(
-        conn,
-        &NewFullCopy {
-            source_version: version,
-            original,
-            texts: &[],
-            requested_at: at(600_000),
-            made_on_device: DEVICE,
-        },
-    )
+    test.write(|tx| {
+        source_repo::add_full_copy(
+            tx,
+            &NewFullCopy {
+                source_version: version,
+                original,
+                texts: &[],
+                requested_at: at(600_000),
+                made_on_device: DEVICE,
+            },
+        )
+    })
 }
 
 // ---- full copies ----
 
 #[test]
 fn a_full_copy_holds_the_bytes_the_version_was_fingerprinted_from() {
-    let conn = db();
-    let source = add_kept_source(&conn, 1, "file:a.txt");
-    let added = source_repo::add_source_version(&conn, &version(source, b"alpha")).unwrap();
+    let test = test_db();
+    let source = add_kept_source(&test, 1, "file:a.txt");
+    let added = test
+        .write(|tx| source_repo::add_source_version(tx, &version(source, b"alpha")))
+        .unwrap();
     let (_, other) = blob_of(b"other bytes");
-    assert!(full_copy(&conn, added.id, &other).is_err());
-    assert_eq!((rows(&conn, "full_copy"), rows(&conn, "blob")), (0, 0));
+    assert!(full_copy(&test, added.id, &other).is_err());
+    assert_eq!((test.rows("full_copy"), test.rows("blob")), (0, 0));
 }
 
 #[test]
 fn identical_full_copies_of_two_sources_share_one_blob_row() {
-    let conn = db();
+    let test = test_db();
     let (_, blob) = blob_of(b"same bytes");
     for n in [1, 2] {
-        let source = add_kept_source(&conn, n, &format!("file:{n}.txt"));
-        let added =
-            source_repo::add_source_version(&conn, &version(source, b"same bytes")).unwrap();
-        full_copy(&conn, added.id, &blob).unwrap();
+        let source = add_kept_source(&test, n, &format!("file:{n}.txt"));
+        let added = test
+            .write(|tx| source_repo::add_source_version(tx, &version(source, b"same bytes")))
+            .unwrap();
+        full_copy(&test, added.id, &blob).unwrap();
     }
-    assert_eq!((rows(&conn, "full_copy"), rows(&conn, "blob")), (2, 1));
+    assert_eq!((test.rows("full_copy"), test.rows("blob")), (2, 1));
 }
 
 #[test]
 fn a_blob_hash_with_two_sizes_is_refused() {
-    let conn = db();
+    let test = test_db();
     let (hash, right) = blob_of(b"alpha");
     let wrong = StoredBlob { hash, size: 999 };
     let mut versions = Vec::new();
     for n in [1, 2] {
-        let source = add_kept_source(&conn, n, &format!("file:{n}.txt"));
+        let source = add_kept_source(&test, n, &format!("file:{n}.txt"));
         versions.push(
-            source_repo::add_source_version(&conn, &version(source, b"alpha"))
+            test.write(|tx| source_repo::add_source_version(tx, &version(source, b"alpha")))
                 .unwrap()
                 .id,
         );
     }
-    full_copy(&conn, versions[0], &right).unwrap();
-    let result = full_copy(&conn, versions[1], &wrong);
+    full_copy(&test, versions[0], &right).unwrap();
+    let result = full_copy(&test, versions[1], &wrong);
     assert!(
         matches!(
             result,
@@ -248,21 +261,25 @@ fn a_blob_hash_with_two_sizes_is_refused() {
         ),
         "{result:?}"
     );
-    assert_eq!(rows(&conn, "full_copy"), 1);
+    assert_eq!(test.rows("full_copy"), 1);
 }
 
 #[test]
 fn turning_the_request_off_keeps_the_full_copies_already_made() {
-    let conn = db();
-    let source = add_kept_source(&conn, 1, "file:a.txt");
-    let added = source_repo::add_source_version(&conn, &version(source, b"alpha")).unwrap();
-    full_copy(&conn, added.id, &blob_of(b"alpha").1).unwrap();
-    source_repo::set_keep_full_copy(&conn, source, false).unwrap();
-    assert!(source_repo::full_copy(&mut Raw(&conn), added.id)
+    let test = test_db();
+    let source = add_kept_source(&test, 1, "file:a.txt");
+    let added = test
+        .write(|tx| source_repo::add_source_version(tx, &version(source, b"alpha")))
+        .unwrap();
+    full_copy(&test, added.id, &blob_of(b"alpha").1).unwrap();
+    test.write(|tx| source_repo::set_keep_full_copy(tx, source, false))
+        .unwrap();
+    assert!(test
+        .read(|db| source_repo::full_copy(db, added.id))
         .unwrap()
         .is_some());
     assert!(matches!(
-        source_repo::set_keep_full_copy(&conn, source_id(404), true),
+        test.write(|tx| source_repo::set_keep_full_copy(tx, source_id(404), true)),
         Err(StoreError::NotFound { what: "source", .. })
     ));
 }
@@ -271,16 +288,17 @@ fn turning_the_request_off_keeps_the_full_copies_already_made() {
 
 #[test]
 fn a_device_records_where_it_holds_a_file_and_when_it_no_longer_does() {
-    let (test, conn) = crdt_db("a-device-records-where");
-    let source = add_kept_source(&conn, 1, "file:a.txt");
-    let version = add_version(&conn, source, b"alpha");
-    let hash = add_full_copy(&conn, version, b"alpha");
+    let test = test_db();
+    let source = add_kept_source(&test, 1, "file:a.txt");
+    let version = add_version(&test, source, b"alpha");
+    let hash = add_full_copy(&test, version, b"alpha");
 
     assert_eq!(
         read_both!(test, |db| source_repo::blob_location(db, DEVICE, &hash)).unwrap(),
         None
     );
-    source_repo::record_blob_location(&conn, DEVICE, &hash, "al/pha").unwrap();
+    test.write(|tx| source_repo::record_blob_location(tx, DEVICE, &hash, "al/pha"))
+        .unwrap();
     let location = read_both!(test, |db| source_repo::blob_location(db, DEVICE, &hash))
         .unwrap()
         .unwrap();
@@ -295,14 +313,16 @@ fn a_device_records_where_it_holds_a_file_and_when_it_no_longer_does() {
         None
     );
 
-    source_repo::mark_blob_absent(&conn, DEVICE, &hash).unwrap();
+    test.write(|tx| source_repo::mark_blob_absent(tx, DEVICE, &hash))
+        .unwrap();
     assert!(
         !read_both!(test, |db| source_repo::blob_location(db, DEVICE, &hash))
             .unwrap()
             .unwrap()
             .present
     );
-    source_repo::record_blob_location(&conn, DEVICE, &hash, "al/pha").unwrap();
+    test.write(|tx| source_repo::record_blob_location(tx, DEVICE, &hash, "al/pha"))
+        .unwrap();
     assert!(
         read_both!(test, |db| source_repo::blob_location(db, DEVICE, &hash))
             .unwrap()
@@ -313,15 +333,23 @@ fn a_device_records_where_it_holds_a_file_and_when_it_no_longer_does() {
 
 #[test]
 fn a_location_needs_a_registered_device_and_a_known_blob() {
-    let conn = db();
-    let source = add_kept_source(&conn, 1, "file:a.txt");
-    let version = add_version(&conn, source, b"alpha");
-    let hash = add_full_copy(&conn, version, b"alpha");
-    assert!(source_repo::record_blob_location(&conn, UNKNOWN_DEVICE, &hash, "al/pha").is_err());
-    assert!(
-        source_repo::record_blob_location(&conn, DEVICE, &BlobId::of(b"never stored"), "x/y")
-            .is_err()
-    );
-    assert!(source_repo::record_blob_location(&conn, DEVICE, &hash, "/absolute").is_err());
-    assert_eq!(rows(&conn, "blob_location_no_sync"), 0);
+    let test = test_db();
+    let source = add_kept_source(&test, 1, "file:a.txt");
+    let version = add_version(&test, source, b"alpha");
+    let hash = add_full_copy(&test, version, b"alpha");
+    assert!(test
+        .write(|tx| source_repo::record_blob_location(tx, UNKNOWN_DEVICE, &hash, "al/pha"))
+        .is_err());
+    assert!(test
+        .write(|tx| source_repo::record_blob_location(
+            tx,
+            DEVICE,
+            &BlobId::of(b"never stored"),
+            "x/y"
+        ))
+        .is_err());
+    assert!(test
+        .write(|tx| source_repo::record_blob_location(tx, DEVICE, &hash, "/absolute"))
+        .is_err());
+    assert_eq!(test.rows("blob_location_no_sync"), 0);
 }

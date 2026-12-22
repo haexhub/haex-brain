@@ -1,5 +1,6 @@
 use brain_core::actor::Actor;
 use brain_core::ids::ClaimId;
+use brain_store::db::Transactions;
 use uuid::Uuid;
 
 use super::*;
@@ -53,12 +54,14 @@ fn what_was_recorded_names_its_kind_and_claim() {
 
 #[test]
 fn a_proposal_carries_its_stage_checks_quotes_and_claim() {
-    let (mut conn, world) = (db(), World::new());
-    let outcome = world.propose(&mut conn);
+    let (test, world) = (test_db(), World::new());
+    let outcome = world.propose(&test);
     let Recorded::NewClaim(id) = outcome.recorded else {
         panic!("no new claim: {:?}", outcome.rejection);
     };
-    let claim = where_from(&conn, &world.env(), &Actor::User, id).unwrap();
+    let claim = test
+        .read(|db| where_from(db, &world.env(), &Actor::User, id))
+        .unwrap();
     assert_eq!(
         proposal_json(&outcome, Some(&claim)),
         json!({

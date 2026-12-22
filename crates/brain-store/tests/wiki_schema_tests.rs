@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{count, db, failure, rows};
+use common::{count, failure, plain_db, rows};
 use rusqlite::Connection;
 
 const HASH: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -37,7 +37,7 @@ fn seed(conn: &Connection) {
 }
 
 fn seeded() -> Connection {
-    let conn = db();
+    let conn = plain_db();
     seed(&conn);
     conn
 }
@@ -70,7 +70,7 @@ fn an_expert_has_at_most_one_wiki() {
 
 #[test]
 fn a_wiki_needs_its_expert() {
-    let conn = db();
+    let conn = plain_db();
     assert!(conn
         .execute(
             "INSERT INTO wiki (id, expert_id) VALUES ('w1', 'missing')",
@@ -458,7 +458,7 @@ fn page_titles_are_unique_within_a_wiki_so_that_links_resolve() {
 
 #[test]
 fn the_full_text_table_is_device_local_and_answers_queries() {
-    let conn = db();
+    let conn = plain_db();
     conn.execute(
         "INSERT INTO claim_fts_no_sync (claim_id, vault_device_uuid, text) VALUES ('c1', 'd', 'Das mathematische Pendel')",
         [],

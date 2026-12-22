@@ -47,7 +47,7 @@ const MUTABLE: &[(&str, &[&str])] = &[
 /// A store with haex-crdt's columns and insert trigger on every synchronised table, holding
 /// the rows of [`ROWS`] written locally through haex-crdt, which stamps each with a row clock.
 fn crdt_store() -> Connection {
-    let conn = common::db();
+    let conn = common::plain_db();
     crdt::install(&conn);
     let failures = synced_rows::insert_all(&conn, &[(HLC, "hlc-1")]);
     assert!(failures.is_empty(), "{failures:#?}");
@@ -57,7 +57,7 @@ fn crdt_store() -> Connection {
 /// The same store, its rows written by haex-crdt's apply step: triggers off, the metadata
 /// written with the row.
 fn applied_store() -> Connection {
-    let conn = common::db();
+    let conn = common::plain_db();
     crdt::install(&conn);
     crdt::disable_triggers(&conn);
     let metadata = [(HLC, "hlc-1"), (COLUMN_HLCS, "{}"), (COLUMN_SIGS, "{}")];
@@ -83,7 +83,7 @@ fn every_synchronised_table_has_rows_and_no_other_table_does() {
 
 #[test]
 fn the_rows_are_valid_without_haex_crdt() {
-    let conn = common::db();
+    let conn = common::plain_db();
     let failures = synced_rows::insert_all(&conn, &[]);
     assert!(failures.is_empty(), "{failures:#?}");
 }

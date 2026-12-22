@@ -1,4 +1,4 @@
-//! The test world of the JSON views: a migrated in-memory database and fake ports that serve
+//! The test world of the JSON views: a haex-crdt database and fake ports that serve
 //! a German text source with a quote about a pendulum.
 
 use std::collections::BTreeSet;
@@ -12,10 +12,9 @@ use brain_core::lang::Vocabulary;
 use brain_core::ports::{FetchMetadata, Fetched, Timestamp};
 use brain_core::ports_fakes::{FakePdfText, FakePermit, FixedClock, MemoryBlobs, ScriptedFetch};
 use brain_core::settings::Settings;
-use brain_store::migrate;
+use brain_store::db::Transactions;
 use brain_store::source_repo::SourceType;
 use brain_store::wiki_repo::{PageKind, Recorded};
-use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::pages::add_page;
@@ -49,22 +48,15 @@ pub fn set<'a>(names: &[&'a str]) -> BTreeSet<&'a str> {
     names.iter().copied().collect()
 }
 
-pub fn db() -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.pragma_update(None, "foreign_keys", true).unwrap();
-    conn.execute_batch(include_str!(
-        "../../../brain-store/tests/common/known_devices.sql"
-    ))
-    .unwrap();
-    for migration in migrate::shared_migrations().unwrap() {
-        conn.execute_batch(migration.sql).unwrap();
-    }
-    conn.execute(
-        "INSERT INTO known_devices (vault_device_uuid) VALUES (?1)",
-        [DEVICE],
-    )
-    .unwrap();
-    conn
+/// The haex-crdt test database of the brain-store tests, from its one file.
+#[path = "../../../brain-store/tests/common/crdt_db.rs"]
+mod crdt_db;
+
+pub use crdt_db::TestDb;
+
+/// A haex-crdt database with the device registered.
+pub fn test_db() -> TestDb {
+    TestDb::with_devices("kb-json", &[DEVICE])
 }
 
 /// Fake ports that serve the pendulum text.
@@ -128,8 +120,9 @@ impl World {
     }
 
     /// Proposes the pendulum claim on a new page "Pendel" as the user.
-    pub fn propose(&self, conn: &mut Connection) -> ProposalOutcome {
-        let page = add_page(conn, &Actor::User, "Physik", "Pendel", PageKind::Concept)
+    pub fn propose(&self, test: &TestDb) -> ProposalOutcome {
+        let page = test
+            .write(|tx| add_page(tx, &Actor::User, "Physik", "Pendel", PageKind::Concept))
             .unwrap()
             .id;
         let input = ProposalInput {
@@ -156,16 +149,17 @@ impl World {
             derived_from: Vec::new(),
             release: FactRelease::None,
         };
-        propose(conn, &self.env(), &Actor::User, input).unwrap()
+        propose(test, &self.env(), &Actor::User, input).unwrap()
     }
 
     /// The integrated pendulum claim as `where_from` reads it.
-    pub fn claim(&self, conn: &mut Connection) -> ClaimView {
-        let outcome = self.propose(conn);
+    pub fn claim(&self, test: &TestDb) -> ClaimView {
+        let outcome = self.propose(test);
         let Recorded::NewClaim(claim) = outcome.recorded else {
             panic!("no new claim: {:?}", outcome.rejection);
         };
-        where_from(conn, &self.env(), &Actor::User, claim).unwrap()
+        test.read(|db| where_from(db, &self.env(), &Actor::User, claim))
+            .unwrap()
     }
 }
 

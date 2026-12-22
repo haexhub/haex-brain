@@ -16,42 +16,42 @@ use brain_kb::read::where_from;
 use brain_kb::recheck::{recheck_quote, Revalidation};
 use brain_kb::view::QuoteOrigin;
 use brain_kb::{Env, KbError};
+use brain_store::db::Transactions;
 use brain_store::source_repo::{self, NewFullCopy, StoredBlob};
 use brain_store::wiki_repo::{self, QuoteRef, StoredQuote};
 use brain_store::StoreError;
 use common::*;
-use rusqlite::Connection;
 
 const CHANGED: &str = "Vorwort.\n\nEin mathematisches Pendel mit der Länge l = 1,00 m und der Masse m = 0,50 kg wird im Schwerefeld mit g = 9,81 m/s² ausgelenkt. Ende.\n\nAnhang.";
 
 /// The pendulum claim, a day later; returns the claim and its quote.
-fn claim_and_quote(conn: &mut Connection, world: &World) -> (ClaimId, QuoteId) {
-    let page = seed(conn);
-    let claim = integrate(conn, world, pendulum(page));
+fn claim_and_quote(test: &TestDb, world: &World) -> (ClaimId, QuoteId) {
+    let page = seed(test);
+    let claim = integrate(test, world, pendulum(page));
     world.advance_days(1);
-    (claim, origin(conn, world, claim).quote.id)
+    (claim, origin(test, world, claim).quote.id)
 }
 
-fn origin(conn: &Connection, world: &World, claim: ClaimId) -> QuoteOrigin {
-    origin_on(conn, &world.env(), claim)
+fn origin(test: &TestDb, world: &World, claim: ClaimId) -> QuoteOrigin {
+    origin_on(test, &world.env(), claim)
 }
 
-fn origin_on(conn: &Connection, env: &Env<'_>, claim: ClaimId) -> QuoteOrigin {
-    let view = where_from(conn, env, &Actor::User, claim).unwrap();
-    let origins: Vec<QuoteOrigin> = view.origins().cloned().collect();
-    assert_eq!(origins.len(), 1);
-    origins.into_iter().next().unwrap()
+fn origin_on(test: &TestDb, env: &Env<'_>, claim: ClaimId) -> QuoteOrigin {
+    let view = test
+        .read(|db| where_from(db, env, &Actor::User, claim))
+        .unwrap();
+    only_origin(&view).clone()
 }
 
-fn stored(conn: &Connection, quote: QuoteId) -> StoredQuote {
-    match wiki_repo::quote(&mut brain_store::db::Raw(conn), quote).unwrap() {
+fn stored(test: &TestDb, quote: QuoteId) -> StoredQuote {
+    match test.read(|db| wiki_repo::quote(db, quote)).unwrap() {
         QuoteRef::Present(quote) => *quote,
         QuoteRef::Removed(marker) => panic!("removed: {marker:?}"),
     }
 }
 
-fn decision(conn: &mut Connection, env: &Env<'_>, quote: QuoteId) -> RecheckDecision {
-    match recheck_quote(conn, env, &Actor::User, quote).unwrap() {
+fn decision(test: &TestDb, env: &Env<'_>, quote: QuoteId) -> RecheckDecision {
+    match recheck_quote(test, env, &Actor::User, quote).unwrap() {
         Revalidation::Checked(decisions) => {
             assert_eq!(decisions.len(), 1);
             decisions.into_iter().next().unwrap()
@@ -71,30 +71,33 @@ fn unreachable(world: &World) {
 }
 
 /// Records a full copy of the claim's version with `blobs` holding its bytes or not.
-fn full_copy_row(conn: &Connection, world: &World, claim: ClaimId) {
-    let origin = origin(conn, world, claim);
-    source_repo::set_keep_full_copy(conn, origin.source.id, true).unwrap();
-    source_repo::add_full_copy(
-        conn,
-        &NewFullCopy {
-            source_version: origin.version.id,
-            original: &StoredBlob {
-                hash: origin.version.archive_hash.clone(),
-                size: SOURCE_TEXT.len() as u64,
+fn full_copy_row(test: &TestDb, world: &World, claim: ClaimId) {
+    let origin = origin(test, world, claim);
+    test.write(|tx| source_repo::set_keep_full_copy(tx, origin.source.id, true))
+        .unwrap();
+    test.write(|tx| {
+        source_repo::add_full_copy(
+            tx,
+            &NewFullCopy {
+                source_version: origin.version.id,
+                original: &StoredBlob {
+                    hash: origin.version.archive_hash.clone(),
+                    size: SOURCE_TEXT.len() as u64,
+                },
+                texts: &[],
+                requested_at: world.clock_now(),
+                made_on_device: DEVICE,
             },
-            texts: &[],
-            requested_at: world.clock_now(),
-            made_on_device: DEVICE,
-        },
-    )
+        )
+    })
     .unwrap();
 }
 
 #[test]
 fn an_unchanged_source_is_verified_again_as_the_same_version() {
-    let (mut conn, world) = (db(), World::new());
-    let (claim, quote) = claim_and_quote(&mut conn, &world);
-    let decision = decision(&mut conn, &world.env(), quote);
+    let (test, world) = (test_db(), World::new());
+    let (claim, quote) = claim_and_quote(&test, &world);
+    let decision = decision(&test, &world.env(), quote);
     assert!(matches!(
         decision,
         RecheckDecision::Verified {
@@ -102,27 +105,27 @@ fn an_unchanged_source_is_verified_again_as_the_same_version() {
             ..
         }
     ));
-    assert_eq!(count(&conn, "SELECT count(*) FROM source_version"), 1);
-    assert_eq!(count(&conn, "SELECT count(*) FROM quote_check"), 1);
-    let origin = origin(&conn, &world, claim);
+    assert_eq!(count(&test, "SELECT count(*) FROM source_version"), 1);
+    assert_eq!(count(&test, "SELECT count(*) FROM quote_check"), 1);
+    let origin = origin(&test, &world, claim);
     assert!(matches!(
         &origin.recheck,
         RecheckState::Verified(last) if last.by == VerifiedBy::Refetch && last.at == world.clock_now()
     ));
-    assert!(!marked_for_recheck(&conn, claim));
+    assert!(!marked_for_recheck(&test, claim));
 }
 
 #[test]
 fn a_changed_source_gives_a_new_version_marks_the_claim_and_keeps_excerpt_and_fingerprint() {
-    let (mut conn, world) = (db(), World::new());
-    let (claim, quote) = claim_and_quote(&mut conn, &world);
-    let before = origin(&conn, &world, claim);
+    let (test, world) = (test_db(), World::new());
+    let (claim, quote) = claim_and_quote(&test, &world);
+    let before = origin(&test, &world, claim);
     world.serve(LOCATOR, CHANGED);
-    let decision = decision(&mut conn, &world.env(), quote);
+    let decision = decision(&test, &world.env(), quote);
     assert!(matches!(decision, RecheckDecision::SourceChanged { .. }));
-    assert_eq!(count(&conn, "SELECT count(*) FROM source_version"), 2);
-    assert!(marked_for_recheck(&conn, claim));
-    let after = origin(&conn, &world, claim);
+    assert_eq!(count(&test, "SELECT count(*) FROM source_version"), 2);
+    assert!(marked_for_recheck(&test, claim));
+    let after = origin(&test, &world, claim);
     assert_eq!(after.quote, before.quote, "quote and excerpt untouched");
     assert_eq!(
         after.version, before.version,
@@ -133,21 +136,21 @@ fn a_changed_source_gives_a_new_version_marks_the_claim_and_keeps_excerpt_and_fi
 
 #[test]
 fn rechecking_one_quote_marks_claims_citing_other_quotes_from_the_same_old_version() {
-    let (mut conn, world) = (db(), World::new());
-    let (first_claim, first_quote) = claim_and_quote(&mut conn, &world);
-    let mut second_input = pendulum(seed_page(&conn));
+    let (test, world) = (test_db(), World::new());
+    let (first_claim, first_quote) = claim_and_quote(&test, &world);
+    let mut second_input = pendulum(seed_page(&test));
     second_input.content = brain_core::intake::Content::Structured(length());
     second_input.quotes[0].text = "Ein mathematisches Pendel mit der Länge l = 1,00 m".into();
-    let second_claim = integrate(&mut conn, &world, second_input);
-    let second_quote = origin(&conn, &world, second_claim).quote.id;
+    let second_claim = integrate(&test, &world, second_input);
+    let second_quote = origin(&test, &world, second_claim).quote.id;
     assert_ne!(first_quote, second_quote);
 
     world.serve(LOCATOR, CHANGED);
-    let decision = decision(&mut conn, &world.env(), first_quote);
+    let decision = decision(&test, &world.env(), first_quote);
 
     assert!(matches!(decision, RecheckDecision::SourceChanged { .. }));
-    assert!(marked_for_recheck(&conn, first_claim));
-    assert!(marked_for_recheck(&conn, second_claim));
+    assert!(marked_for_recheck(&test, first_claim));
+    assert!(marked_for_recheck(&test, second_claim));
 }
 
 #[test]
@@ -157,7 +160,7 @@ fn an_empty_pdf_refetch_records_a_changed_version_and_marks_its_claim() {
     use brain_store::source_repo::SourceType;
 
     const PDF: &str = "https://example.org/pendel.pdf";
-    let (mut conn, world) = (db(), World::new());
+    let (test, world) = (test_db(), World::new());
     world.permit.allow(PDF);
     let original = b"%PDF original";
     world.serve(PDF, std::str::from_utf8(original).unwrap());
@@ -169,14 +172,14 @@ fn an_empty_pdf_refetch_records_a_changed_version_and_marks_its_claim() {
             page_starts: None,
         },
     );
-    let mut input = pendulum(seed(&mut conn));
+    let mut input = pendulum(seed(&test));
     input.quotes[0].source = SourceRequest {
         locator: PDF.into(),
         ty: SourceType::Pdf,
         file: None,
     };
-    let claim = integrate(&mut conn, &world, input);
-    let quote = origin(&conn, &world, claim).quote.id;
+    let claim = integrate(&test, &world, input);
+    let quote = origin(&test, &world, claim).quote.id;
 
     let changed = b"%PDF changed";
     world.serve(PDF, std::str::from_utf8(changed).unwrap());
@@ -188,11 +191,11 @@ fn an_empty_pdf_refetch_records_a_changed_version_and_marks_its_claim() {
             page_starts: None,
         },
     );
-    let decision = decision(&mut conn, &world.env(), quote);
+    let decision = decision(&test, &world.env(), quote);
 
     assert!(matches!(decision, RecheckDecision::SourceChanged { .. }));
-    assert!(marked_for_recheck(&conn, claim));
-    assert_eq!(count(&conn, "SELECT count(*) FROM source_version"), 2);
+    assert!(marked_for_recheck(&test, claim));
+    assert_eq!(count(&test, "SELECT count(*) FROM source_version"), 2);
 }
 
 #[test]
@@ -202,7 +205,7 @@ fn an_empty_pdf_refetch_of_unchanged_bytes_records_the_quote_as_missing() {
     use brain_store::source_repo::SourceType;
 
     const PDF: &str = "https://example.org/unchanged-pendel.pdf";
-    let (mut conn, world) = (db(), World::new());
+    let (test, world) = (test_db(), World::new());
     world.permit.allow(PDF);
     let original = b"%PDF original";
     world.serve(PDF, std::str::from_utf8(original).unwrap());
@@ -214,14 +217,14 @@ fn an_empty_pdf_refetch_of_unchanged_bytes_records_the_quote_as_missing() {
             page_starts: None,
         },
     );
-    let mut input = pendulum(seed(&mut conn));
+    let mut input = pendulum(seed(&test));
     input.quotes[0].source = SourceRequest {
         locator: PDF.into(),
         ty: SourceType::Pdf,
         file: None,
     };
-    let claim = integrate(&mut conn, &world, input);
-    let quote = origin(&conn, &world, claim).quote.id;
+    let claim = integrate(&test, &world, input);
+    let quote = origin(&test, &world, claim).quote.id;
 
     world.pdf.respond(
         original,
@@ -231,21 +234,21 @@ fn an_empty_pdf_refetch_of_unchanged_bytes_records_the_quote_as_missing() {
             page_starts: None,
         },
     );
-    let decision = decision(&mut conn, &world.env(), quote);
+    let decision = decision(&test, &world.env(), quote);
 
     assert!(matches!(decision, RecheckDecision::QuoteMissing { .. }));
-    assert!(marked_for_recheck(&conn, claim));
-    assert_eq!(count(&conn, "SELECT count(*) FROM source_version"), 1);
+    assert!(marked_for_recheck(&test, claim));
+    assert_eq!(count(&test, "SELECT count(*) FROM source_version"), 1);
 }
 
 #[test]
 fn an_unreachable_source_shows_its_last_success_and_is_not_verified() {
-    let (mut conn, world) = (db(), World::new());
-    let (claim, quote) = claim_and_quote(&mut conn, &world);
+    let (test, world) = (test_db(), World::new());
+    let (claim, quote) = claim_and_quote(&test, &world);
     unreachable(&world);
-    let decision = decision(&mut conn, &world.env(), quote);
+    let decision = decision(&test, &world.env(), quote);
     assert!(matches!(decision, RecheckDecision::Unreachable { .. }));
-    let origin = origin(&conn, &world, claim);
+    let origin = origin(&test, &world, claim);
     match &origin.recheck {
         RecheckState::Unreachable {
             last_success,
@@ -263,17 +266,17 @@ fn an_unreachable_source_shows_its_last_success_and_is_not_verified() {
 
 #[test]
 fn an_unreachable_source_is_verified_against_a_matching_full_copy_readable_here() {
-    let (mut conn, world) = (db(), World::new());
-    let (claim, quote) = claim_and_quote(&mut conn, &world);
-    full_copy_row(&conn, &world, claim);
+    let (test, world) = (test_db(), World::new());
+    let (claim, quote) = claim_and_quote(&test, &world);
+    full_copy_row(&test, &world, claim);
     world.blobs.put(SOURCE_TEXT.as_bytes()).unwrap();
     unreachable(&world);
-    let decision = decision(&mut conn, &world.env(), quote);
+    let decision = decision(&test, &world.env(), quote);
     assert!(
         matches!(decision, RecheckDecision::VerifiedAgainstFullCopy { .. }),
         "{decision:?}"
     );
-    let origin = origin(&conn, &world, claim);
+    let origin = origin(&test, &world, claim);
     assert!(matches!(
         &origin.recheck,
         RecheckState::Verified(last) if last.by == VerifiedBy::FullCopy
@@ -282,9 +285,9 @@ fn an_unreachable_source_is_verified_against_a_matching_full_copy_readable_here(
 
 #[test]
 fn a_synchronised_full_copy_row_without_bytes_here_leaves_the_source_unreachable() {
-    let (mut conn, world) = (db(), World::new());
-    let (claim, quote) = claim_and_quote(&mut conn, &world);
-    full_copy_row(&conn, &world, claim);
+    let (test, world) = (test_db(), World::new());
+    let (claim, quote) = claim_and_quote(&test, &world);
+    full_copy_row(&test, &world, claim);
     world.blobs.put(SOURCE_TEXT.as_bytes()).unwrap();
     unreachable(&world);
     // The other device received the rows by synchronisation, but not the file.
@@ -293,45 +296,48 @@ fn a_synchronised_full_copy_row_without_bytes_here_leaves_the_source_unreachable
         blobs: &empty,
         ..world.env_on(OTHER_DEVICE)
     };
-    let decision = decision(&mut conn, &other, quote);
+    let decision = decision(&test, &other, quote);
     assert!(
         matches!(decision, RecheckDecision::Unreachable { .. }),
         "{decision:?}"
     );
-    let origin = origin_on(&conn, &other, claim);
+    let origin = origin_on(&test, &other, claim);
     assert!(matches!(origin.recheck, RecheckState::Unreachable { .. }));
 }
 
 #[test]
 fn a_full_copy_text_that_is_not_the_recorded_extraction_does_not_stand_in() {
-    let (mut conn, world) = (db(), World::new());
-    let (claim, quote) = claim_and_quote(&mut conn, &world);
-    let origin = origin(&conn, &world, claim);
-    source_repo::set_keep_full_copy(&conn, origin.source.id, true).unwrap();
+    let (test, world) = (test_db(), World::new());
+    let (claim, quote) = claim_and_quote(&test, &world);
+    let origin = origin(&test, &world, claim);
+    test.write(|tx| source_repo::set_keep_full_copy(tx, origin.source.id, true))
+        .unwrap();
     let wrong = world.blobs.put(QUOTE.as_bytes()).unwrap();
     world.blobs.put(SOURCE_TEXT.as_bytes()).unwrap();
-    source_repo::add_full_copy(
-        &conn,
-        &NewFullCopy {
-            source_version: origin.version.id,
-            original: &StoredBlob {
-                hash: origin.version.archive_hash.clone(),
-                size: SOURCE_TEXT.len() as u64,
-            },
-            texts: &[(
-                origin.extraction.id,
-                StoredBlob {
-                    hash: wrong,
-                    size: QUOTE.len() as u64,
+    test.write(|tx| {
+        source_repo::add_full_copy(
+            tx,
+            &NewFullCopy {
+                source_version: origin.version.id,
+                original: &StoredBlob {
+                    hash: origin.version.archive_hash.clone(),
+                    size: SOURCE_TEXT.len() as u64,
                 },
-            )],
-            requested_at: world.clock_now(),
-            made_on_device: DEVICE,
-        },
-    )
+                texts: &[(
+                    origin.extraction.id,
+                    StoredBlob {
+                        hash: wrong,
+                        size: QUOTE.len() as u64,
+                    },
+                )],
+                requested_at: world.clock_now(),
+                made_on_device: DEVICE,
+            },
+        )
+    })
     .unwrap();
     unreachable(&world);
-    let decision = decision(&mut conn, &world.env(), quote);
+    let decision = decision(&test, &world.env(), quote);
     assert!(
         matches!(decision, RecheckDecision::Unreachable { .. }),
         "{decision:?}"
@@ -340,9 +346,9 @@ fn a_full_copy_text_that_is_not_the_recorded_extraction_does_not_stand_in() {
 
 #[test]
 fn a_failing_fetch_leaves_quote_and_excerpt_untouched() {
-    let (mut conn, world) = (db(), World::new());
-    let (_, quote) = claim_and_quote(&mut conn, &world);
-    let before = stored(&conn, quote);
+    let (test, world) = (test_db(), World::new());
+    let (_, quote) = claim_and_quote(&test, &world);
+    let before = stored(&test, quote);
     world.fetch.fail(
         LOCATOR,
         PortError::Failed {
@@ -350,69 +356,66 @@ fn a_failing_fetch_leaves_quote_and_excerpt_untouched() {
             detail: "connection reset".into(),
         },
     );
-    decision(&mut conn, &world.env(), quote);
-    assert_eq!(stored(&conn, quote), before);
-    assert_eq!(count(&conn, "SELECT count(*) FROM source_version"), 1);
+    decision(&test, &world.env(), quote);
+    assert_eq!(stored(&test, quote), before);
+    assert_eq!(count(&test, "SELECT count(*) FROM source_version"), 1);
 }
 
 #[test]
 fn a_source_that_is_not_permitted_is_not_fetched_and_nothing_is_recorded() {
-    let (mut conn, world) = (db(), World::new());
-    let (_, quote) = claim_and_quote(&mut conn, &world);
+    let (test, world) = (test_db(), World::new());
+    let (_, quote) = claim_and_quote(&test, &world);
     let fetches = world.fetch.calls().len();
     let nothing = FakePermit::new();
     let env = Env {
         permit: &nothing,
         ..world.env()
     };
-    let outcome = recheck_quote(&mut conn, &env, &Actor::User, quote).unwrap();
+    let outcome = recheck_quote(&test, &env, &Actor::User, quote).unwrap();
     assert!(matches!(outcome, Revalidation::NotPermitted { .. }));
     assert_eq!(world.fetch.calls().len(), fetches);
-    assert_eq!(count(&conn, "SELECT count(*) FROM quote_check"), 0);
+    assert_eq!(count(&test, "SELECT count(*) FROM quote_check"), 0);
 }
 
 #[test]
 fn an_unknown_quote_is_not_found() {
-    let (mut conn, world) = (db(), World::new());
+    let (test, world) = (test_db(), World::new());
     let unknown = QuoteId::from_uuid(uuid::Uuid::from_u128(1));
-    let error = recheck_quote(&mut conn, &world.env(), &Actor::User, unknown).unwrap_err();
+    let error = recheck_quote(&test, &world.env(), &Actor::User, unknown).unwrap_err();
     assert!(matches!(error, KbError::Store(StoreError::NotFound { .. })));
 }
 
 #[test]
 fn an_agent_without_the_read_level_may_not_recheck() {
-    let (mut conn, world) = (db(), World::new());
-    let (_, quote) = claim_and_quote(&mut conn, &world);
+    let (test, world) = (test_db(), World::new());
+    let (_, quote) = claim_and_quote(&test, &world);
     let off = Actor::agent("helfer", AccessLevel::Off).unwrap();
-    let error = recheck_quote(&mut conn, &world.env(), &off, quote).unwrap_err();
+    let error = recheck_quote(&test, &world.env(), &off, quote).unwrap_err();
     assert!(matches!(error, KbError::NotAllowed { .. }), "{error:?}");
 }
 
 #[test]
 fn a_new_version_gets_a_full_copy_only_while_the_source_keeps_one() {
-    let (mut conn, world) = (db(), World::new());
-    let (claim, quote) = claim_and_quote(&mut conn, &world);
+    let (test, world) = (test_db(), World::new());
+    let (claim, quote) = claim_and_quote(&test, &world);
     world.serve(LOCATOR, CHANGED);
-    decision(&mut conn, &world.env(), quote);
+    decision(&test, &world.env(), quote);
     assert_eq!(world.blobs.writes(), 0, "no full copy without the request");
-    assert_eq!(count(&conn, "SELECT count(*) FROM full_copy"), 0);
+    assert_eq!(count(&test, "SELECT count(*) FROM full_copy"), 0);
 
-    let source = origin(&conn, &world, claim).source.id;
-    source_repo::set_keep_full_copy(&conn, source, true).unwrap();
-    world.serve(LOCATOR, &CHANGED.replace("Anhang.", "Register."));
-    decision(&mut conn, &world.env(), quote);
-    assert_eq!(count(&conn, "SELECT count(*) FROM full_copy"), 1);
-    assert_eq!(world.blobs.len(), 1, "the text equals the original bytes");
-    let copied: String = conn
-        .query_row("SELECT original_blob FROM full_copy", [], |row| row.get(0))
+    let source = origin(&test, &world, claim).source.id;
+    test.write(|tx| source_repo::set_keep_full_copy(tx, source, true))
         .unwrap();
-    assert!(source_repo::blob_location(
-        &mut brain_store::db::Raw(&conn),
-        DEVICE,
-        &brain_core::ids::BlobId::of(CHANGED.replace("Anhang.", "Register.").as_bytes())
-    )
-    .unwrap()
-    .is_some_and(|location| location.present));
+    world.serve(LOCATOR, &CHANGED.replace("Anhang.", "Register."));
+    decision(&test, &world.env(), quote);
+    assert_eq!(count(&test, "SELECT count(*) FROM full_copy"), 1);
+    assert_eq!(world.blobs.len(), 1, "the text equals the original bytes");
+    let copied: String = test.one("SELECT original_blob FROM full_copy", &[]);
+    let changed = brain_core::ids::BlobId::of(CHANGED.replace("Anhang.", "Register.").as_bytes());
+    assert!(test
+        .read(|db| source_repo::blob_location(db, DEVICE, &changed))
+        .unwrap()
+        .is_some_and(|location| location.present));
     assert_eq!(
         copied,
         brain_core::ids::BlobId::of(CHANGED.replace("Anhang.", "Register.").as_bytes()).as_str()
@@ -421,20 +424,21 @@ fn a_new_version_gets_a_full_copy_only_while_the_source_keeps_one() {
 
 #[test]
 fn a_full_copy_of_a_later_version_does_not_stand_in_for_the_quotes_version() {
-    let (mut conn, world) = (db(), World::new());
-    let (claim, quote) = claim_and_quote(&mut conn, &world);
-    let source = origin(&conn, &world, claim).source.id;
-    source_repo::set_keep_full_copy(&conn, source, true).unwrap();
+    let (test, world) = (test_db(), World::new());
+    let (claim, quote) = claim_and_quote(&test, &world);
+    let source = origin(&test, &world, claim).source.id;
+    test.write(|tx| source_repo::set_keep_full_copy(tx, source, true))
+        .unwrap();
     world.serve(LOCATOR, CHANGED);
-    decision(&mut conn, &world.env(), quote);
+    decision(&test, &world.env(), quote);
     assert_eq!(
-        count(&conn, "SELECT count(*) FROM full_copy"),
+        count(&test, "SELECT count(*) FROM full_copy"),
         1,
         "of the new version"
     );
     world.advance_days(1);
     unreachable(&world);
-    let decision = decision(&mut conn, &world.env(), quote);
+    let decision = decision(&test, &world.env(), quote);
     assert!(
         matches!(decision, RecheckDecision::Unreachable { .. }),
         "{decision:?}"
@@ -445,43 +449,39 @@ fn a_full_copy_of_a_later_version_does_not_stand_in_for_the_quotes_version() {
 
 #[test]
 fn a_new_claim_from_a_known_source_rechecks_the_quotes_resting_on_it() {
-    let (mut conn, world) = (db(), World::new());
-    let (claim, _) = claim_and_quote(&mut conn, &world);
-    let mut input = pendulum(seed_page(&conn));
+    let (test, world) = (test_db(), World::new());
+    let (claim, _) = claim_and_quote(&test, &world);
+    let mut input = pendulum(seed_page(&test));
     input.content = brain_core::intake::Content::Structured(length());
-    let outcome = propose(&mut conn, &world.env(), &Actor::User, input).unwrap();
+    let outcome = propose(&test, &world.env(), &Actor::User, input).unwrap();
     assert_eq!(world.fetch.calls().len(), 2, "one fetch serves both");
     assert_ne!(new_claim(&outcome), claim);
-    assert_eq!(count(&conn, "SELECT count(*) FROM quote_check"), 1);
+    assert_eq!(count(&test, "SELECT count(*) FROM quote_check"), 1);
     assert!(matches!(
-        &origin(&conn, &world, claim).recheck,
+        &origin(&test, &world, claim).recheck,
         RecheckState::Verified(last) if last.by == VerifiedBy::Refetch
     ));
 }
 
 #[test]
 fn a_new_claim_from_a_changed_known_source_marks_the_claims_on_the_old_version() {
-    let (mut conn, world) = (db(), World::new());
-    let (claim, _) = claim_and_quote(&mut conn, &world);
+    let (test, world) = (test_db(), World::new());
+    let (claim, _) = claim_and_quote(&test, &world);
     world.serve(LOCATOR, CHANGED);
-    let mut input = pendulum(seed_page(&conn));
+    let mut input = pendulum(seed_page(&test));
     input.content = brain_core::intake::Content::Structured(length());
-    propose(&mut conn, &world.env(), &Actor::User, input).unwrap();
-    assert!(marked_for_recheck(&conn, claim));
+    propose(&test, &world.env(), &Actor::User, input).unwrap();
+    assert!(marked_for_recheck(&test, claim));
     assert!(matches!(
-        origin(&conn, &world, claim).recheck,
+        origin(&test, &world, claim).recheck,
         RecheckState::ToBeRechecked { .. }
     ));
-    assert_eq!(origin(&conn, &world, claim).quote.excerpt.text, PARAGRAPH);
+    assert_eq!(origin(&test, &world, claim).quote.excerpt.text, PARAGRAPH);
 }
 
 /// The page "Pendel" that `seed` created.
-fn seed_page(conn: &Connection) -> brain_core::ids::PageId {
-    let id: String = conn
-        .query_row("SELECT id FROM page WHERE title = 'Pendel'", [], |row| {
-            row.get(0)
-        })
-        .unwrap();
+fn seed_page(test: &TestDb) -> brain_core::ids::PageId {
+    let id: String = test.one("SELECT id FROM page WHERE title = 'Pendel'", &[]);
     brain_core::ids::PageId::from_uuid(id.parse().unwrap())
 }
 

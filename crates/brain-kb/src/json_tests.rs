@@ -4,6 +4,7 @@ use brain_core::credibility::Level;
 use brain_core::ids::{BlobId, SourceVersionId};
 use brain_core::recheck::VerifiedBy;
 use brain_store::archive_report::Holder;
+use brain_store::db::Transactions;
 
 use super::fixture::*;
 use super::*;
@@ -201,8 +202,8 @@ fn a_full_copy_outcome_says_whether_a_copy_was_made_and_for_which_version() {
 
 #[test]
 fn a_fetched_source_carries_its_fingerprint_and_retrieval_details() {
-    let (mut conn, world) = (db(), World::new());
-    let fetched = add_source(&mut conn, &world.env(), &Actor::User, &request()).unwrap();
+    let (test, world) = (test_db(), World::new());
+    let fetched = add_source(&test, &world.env(), &Actor::User, &request()).unwrap();
     let shown = fetched_json(&fetched);
     assert_eq!(keys(&shown), set(&["source", "version", "extraction"]));
     assert_eq!(
@@ -234,8 +235,8 @@ fn a_fetched_source_carries_its_fingerprint_and_retrieval_details() {
 
 #[test]
 fn a_claim_carries_its_header_credibility_freshness_and_quotes() {
-    let (mut conn, world) = (db(), World::new());
-    let view = world.claim(&mut conn);
+    let (test, world) = (test_db(), World::new());
+    let view = world.claim(&test);
     let shown = claim_json(&view);
     assert_eq!(
         keys(&shown),
@@ -270,8 +271,8 @@ fn a_claim_carries_its_header_credibility_freshness_and_quotes() {
 
 #[test]
 fn a_quote_origin_carries_its_evidence_fingerprints_and_recheck_state() {
-    let (mut conn, world) = (db(), World::new());
-    let view = world.claim(&mut conn);
+    let (test, world) = (test_db(), World::new());
+    let view = world.claim(&test);
     let origin = view.origins().next().unwrap();
     let shown = origin_json(origin);
     assert_eq!(
@@ -302,17 +303,19 @@ fn a_quote_origin_carries_its_evidence_fingerprints_and_recheck_state() {
     assert_eq!(shown["verified"], true);
     assert_eq!(shown["full_copy"], Value::Null);
 
-    let quote = quote_origin(&conn, &world.env(), &Actor::User, origin.quote.id).unwrap();
+    let quote = test
+        .read(|db| quote_origin(db, &world.env(), &Actor::User, origin.quote.id))
+        .unwrap();
     assert_eq!(recheck_json(&quote), shown);
 }
 
 #[test]
 fn a_kept_full_copy_names_the_source_the_outcome_and_where_the_copy_is() {
-    let (mut conn, world) = (db(), World::new());
-    let view = world.claim(&mut conn);
+    let (test, world) = (test_db(), World::new());
+    let view = world.claim(&test);
     let origin = view.origins().next().unwrap();
     let (source, quote) = (origin.source.id, origin.quote.id);
-    let result = keep_full_copy(&mut conn, &world.env(), &Actor::User, source).unwrap();
+    let result = keep_full_copy(&test, &world.env(), &Actor::User, source).unwrap();
     assert_eq!(
         keep_full_copy_json(&result),
         json!({
@@ -322,8 +325,9 @@ fn a_kept_full_copy_names_the_source_the_outcome_and_where_the_copy_is() {
     );
     assert_eq!(keep_full_copy_json(&result)["full_copy"]["made"], true);
 
-    let QuoteView::Present(origin) =
-        quote_origin(&conn, &world.env(), &Actor::User, quote).unwrap()
+    let QuoteView::Present(origin) = test
+        .read(|db| quote_origin(db, &world.env(), &Actor::User, quote))
+        .unwrap()
     else {
         panic!("the quote was removed");
     };

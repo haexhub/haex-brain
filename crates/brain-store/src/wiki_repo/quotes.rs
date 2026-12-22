@@ -10,10 +10,11 @@ use brain_core::ids::{
 use brain_core::intake::AcceptedQuote;
 use brain_core::ports::Timestamp;
 use brain_core::quote::{Excerpt, ExcerptCut, LineSpan};
-use rusqlite::{params, Connection, Row};
+use haex_crdt::CrdtTransaction;
+use rusqlite::{params, Row};
 
 use crate::codec::{exists, timestamp, uuid};
-use crate::db::{Query, Raw};
+use crate::db::Query;
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::history_removal::{removal_marker, RemovedMarker};
 use crate::source_repo::extraction;
@@ -78,17 +79,17 @@ fn to_i64(value: u64, field: &'static str) -> StoreResult<i64> {
 /// one of the quote's version and the one the quote was verified in, and the excerpt must hold
 /// the verified span; a repository quote records its file and lines, any other quote none.
 pub(crate) fn insert_accepted(
-    conn: &Connection,
+    tx: &mut CrdtTransaction<'_>,
     quote: &AcceptedQuote,
     evidence: &QuoteEvidence,
 ) -> StoreResult<()> {
     let version = quote.source_version.to_string();
     if !exists(
-        &mut Raw(conn),
+        tx,
         "SELECT 1 FROM source_version WHERE id = ?1",
         &[&version],
     )? {
-        return Err(match removal_marker(&mut Raw(conn), &version)? {
+        return Err(match removal_marker(tx, &version)? {
             Some(_) => StoreError::Removed {
                 what: "source version",
                 id: version,
@@ -96,7 +97,7 @@ pub(crate) fn insert_accepted(
             None => not_found("source version", version),
         });
     }
-    let stored = extraction(&mut Raw(conn), evidence.extraction)?;
+    let stored = extraction(tx, evidence.extraction)?;
     if stored.source_version != quote.source_version {
         return Err(invalid(
             "source extraction",
@@ -150,7 +151,7 @@ pub(crate) fn insert_accepted(
             ))
         }
     };
-    conn.execute(
+    tx.execute(
         "INSERT INTO quote (id, source_extraction_id, text, language, span_start, span_end,
                             normalized_start, normalized_end, excerpt_text, excerpt_start,
                             excerpt_end, excerpt_cut, page, path, line_start, line_end,
@@ -191,11 +192,15 @@ pub(crate) fn insert_accepted(
 }
 
 /// Lets a claim cite a quote; citing it again changes nothing.
-pub(crate) fn link_quote(conn: &Connection, claim: ClaimId, quote: QuoteId) -> StoreResult<()> {
-    conn.execute(
+pub(crate) fn link_quote(
+    tx: &mut CrdtTransaction<'_>,
+    claim: ClaimId,
+    quote: QuoteId,
+) -> StoreResult<()> {
+    tx.execute(
         "INSERT INTO claim_quote (id, claim_id, quote_id) VALUES (?1, ?2, ?3)
          ON CONFLICT (claim_id, quote_id) DO NOTHING",
-        [
+        params![
             derive_claim_quote_id(claim, quote).to_string(),
             claim.to_string(),
             quote.to_string(),

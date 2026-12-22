@@ -9,10 +9,11 @@
 use brain_core::ids::{derive_archive_location_report_id, BlobId};
 use brain_core::ports::{ClockPort, Timestamp};
 use brain_core::settings::Settings;
-use rusqlite::{params, Connection};
+use haex_crdt::CrdtTransaction;
+use rusqlite::params;
 
-use crate::codec::{require_device, timestamp, with_savepoint};
-use crate::db::{Query, Raw};
+use crate::codec::{require_device, timestamp};
+use crate::db::Query;
 use crate::error::StoreResult;
 use crate::source_repo::{blob_id, blob_location, mark_blob_absent, record_blob_location};
 use crate::time;
@@ -33,36 +34,34 @@ pub enum ArchiveLocation {
     Unknown { last_checked: Option<Timestamp> },
 }
 
-/// Reports every location of `device` as it stands now and returns how many rows it wrote. Run
-/// at host start; rows of other devices are never touched.
-pub fn refresh(conn: &Connection, device: &str, clock: &dyn ClockPort) -> StoreResult<usize> {
-    require_device(&mut Raw(conn), device)?;
+/// Reports every location of `device` as it stands now and returns how many rows it wrote, in
+/// the caller's transaction. Run at host start; rows of other devices are never touched.
+pub fn refresh(
+    tx: &mut CrdtTransaction<'_>,
+    device: &str,
+    clock: &dyn ClockPort,
+) -> StoreResult<usize> {
+    require_device(tx, device)?;
     let now = clock.now();
-    with_savepoint(conn, || {
-        let mut stmt = conn.prepare(
-            "SELECT sha256, present FROM blob_location_no_sync WHERE vault_device_uuid = ?1",
-        )?;
-        let locations = stmt
-            .query_map([device], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        drop(stmt);
-        for (hash, present) in &locations {
-            report(conn, device, &blob_id(hash)?, *present, now)?;
-        }
-        Ok(locations.len())
-    })
+    let locations = tx.query_map(
+        "SELECT sha256, present FROM blob_location_no_sync WHERE vault_device_uuid = ?1",
+        &[&device],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
+    )?;
+    for (hash, present) in &locations {
+        report(tx, device, &blob_id(hash)?, *present, now)?;
+    }
+    Ok(locations.len())
 }
 
 fn report(
-    conn: &Connection,
+    tx: &mut CrdtTransaction<'_>,
     device: &str,
     hash: &BlobId,
     present: bool,
     at: Timestamp,
 ) -> StoreResult<()> {
-    conn.execute(
+    tx.execute(
         "INSERT INTO archive_location_report (id, sha256, vault_device_uuid, present, checked_at)
          VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT (sha256, vault_device_uuid)
@@ -80,42 +79,42 @@ fn report(
 
 /// A file was added on this device: records where it is and reports it.
 pub fn file_added(
-    conn: &Connection,
+    tx: &mut CrdtTransaction<'_>,
     device: &str,
     hash: &BlobId,
     path: &str,
     clock: &dyn ClockPort,
 ) -> StoreResult<()> {
-    record_blob_location(conn, device, hash, path)?;
-    report(conn, device, hash, true, clock.now())
+    record_blob_location(tx, device, hash, path)?;
+    report(tx, device, hash, true, clock.now())
 }
 
 /// A file was removed from this device: marks it absent and reports that. A device that never
 /// held the file has nothing to report, and a report it already made is only brought up to date.
 pub fn file_absent(
-    conn: &Connection,
+    tx: &mut CrdtTransaction<'_>,
     device: &str,
     hash: &BlobId,
     clock: &dyn ClockPort,
 ) -> StoreResult<()> {
-    let held = blob_location(&mut Raw(conn), device, hash)?.is_some();
-    mark_blob_absent(conn, device, hash)?;
+    let held = blob_location(tx, device, hash)?.is_some();
+    mark_blob_absent(tx, device, hash)?;
     if held {
-        report(conn, device, hash, false, clock.now())
+        report(tx, device, hash, false, clock.now())
     } else {
-        mark_reported_absent(conn, device, hash, clock.now()).map(|_| ())
+        mark_reported_absent(tx, device, hash, clock.now()).map(|_| ())
     }
 }
 
 /// Turns a positive report of `device` into a negative one. Returns whether there was one; a
 /// negative or missing report stays as it is, so repeating the call changes nothing.
 pub(crate) fn mark_reported_absent(
-    conn: &Connection,
+    tx: &mut CrdtTransaction<'_>,
     device: &str,
     hash: &BlobId,
     at: Timestamp,
 ) -> StoreResult<bool> {
-    let changed = conn.execute(
+    let changed = tx.execute(
         "UPDATE archive_location_report SET present = 0, checked_at = ?3
          WHERE sha256 = ?1 AND vault_device_uuid = ?2 AND present = 1",
         params![hash.as_str(), device, time::to_text(at)],

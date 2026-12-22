@@ -5,9 +5,8 @@
 use brain_core::actor::Actor;
 use brain_core::credibility::{Level, Rating};
 use brain_core::ids::{new_id, SourceId};
-use brain_store::db::Raw;
+use brain_store::db::CrdtTransaction;
 use brain_store::source_repo;
-use rusqlite::Connection;
 
 use crate::access::require_user;
 use crate::env::Env;
@@ -23,7 +22,7 @@ pub struct SourceRating {
 
 /// Records the user's rating of `source` at the time of the clock port.
 pub fn rate_source(
-    conn: &Connection,
+    tx: &mut CrdtTransaction<'_>,
     env: &Env<'_>,
     actor: &Actor,
     source: SourceId,
@@ -31,12 +30,12 @@ pub fn rate_source(
     reasons: &[String],
 ) -> KbResult<SourceRating> {
     require_user(actor, "rate a source")?;
-    source_repo::source(&mut Raw(conn), source)?;
+    source_repo::source(tx, source)?;
     let rating = Rating::by_user(level, reasons, env.clock.now())
         .map_err(|error| KbError::Invalid(error.to_string()))?;
-    source_repo::add_rating(conn, new_id(), source, &rating)?;
+    source_repo::add_rating(tx, new_id(), source, &rating)?;
     Ok(SourceRating {
-        history: source_repo::ratings(&mut Raw(conn), source)?,
+        history: source_repo::ratings(tx, source)?,
         rating,
     })
 }

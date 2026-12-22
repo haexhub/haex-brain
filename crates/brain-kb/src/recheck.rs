@@ -17,11 +17,10 @@ use brain_core::quote::{
 use brain_core::recheck::{decide, LocalFullCopy, Observation, RecheckDecision};
 use brain_sources::archive::{Archived, SourceFetch, SourceRef, SourcesError};
 use brain_sources::pdf_port;
-use brain_store::db::Raw;
+use brain_store::db::{CrdtTransaction, Query, Transactions};
 use brain_store::source_repo::{self, SourceType, StoredSource, StoredSourceVersion};
 use brain_store::wiki_repo::{self, NewQuoteCheck, QuoteRef, StoredQuote};
 use brain_store::StoreError;
-use rusqlite::Connection;
 
 use crate::access::require_read;
 use crate::env::Env;
@@ -41,54 +40,64 @@ pub enum Revalidation {
 /// Checks one quote against its source fetched again (FR-097). A quote that was permanently
 /// removed cannot be checked.
 pub fn recheck_quote(
-    conn: &mut Connection,
+    db: &impl Transactions,
     env: &Env<'_>,
     actor: &Actor,
     quote: QuoteId,
 ) -> KbResult<Revalidation> {
     require_read(actor, "re-check a quote")?;
-    let quote = match wiki_repo::quote(&mut Raw(conn), quote)? {
-        QuoteRef::Present(quote) => *quote,
-        QuoteRef::Removed(marker) => {
-            return Err(StoreError::Removed {
-                what: "quote",
-                id: marker.id,
+    let (quote, source, version) = db.read(|r| -> KbResult<_> {
+        let quote = match wiki_repo::quote(r, quote)? {
+            QuoteRef::Present(quote) => *quote,
+            QuoteRef::Removed(marker) => {
+                return Err(StoreError::Removed {
+                    what: "quote",
+                    id: marker.id,
+                }
+                .into())
             }
-            .into())
-        }
-    };
-    let (source, version) = source_of(conn, &quote)?;
+        };
+        let (source, version) = source_of(r, &quote)?;
+        Ok((quote, source, version))
+    })?;
     if !permitted(env, &source)? {
         return Ok(Revalidation::NotPermitted {
             locator: source.locator,
         });
     }
-    let decision = refetch(conn, env, &quote, &source, &version)?;
+    let decision = refetch(db, env, &quote, &source, &version)?;
     Ok(Revalidation::Checked(vec![decision]))
 }
 
 /// Checks every present quote of a claim against its source fetched again. Permission is asked
 /// for all sources before the first fetch, so a claim with one forbidden source fetches nothing.
 pub(crate) fn revalidate_claim(
-    conn: &mut Connection,
+    db: &impl Transactions,
     env: &Env<'_>,
     claim: ClaimId,
 ) -> KbResult<Revalidation> {
-    let mut quotes = Vec::new();
-    for quote in wiki_repo::quotes_of_claim(&mut Raw(conn), claim)? {
-        if let QuoteRef::Present(quote) = quote {
-            let (source, version) = source_of(conn, &quote)?;
-            if !permitted(env, &source)? {
-                return Ok(Revalidation::NotPermitted {
-                    locator: source.locator,
-                });
+    let present = db.read(|r| -> KbResult<_> {
+        let mut present = Vec::new();
+        for quote in wiki_repo::quotes_of_claim(r, claim)? {
+            if let QuoteRef::Present(quote) = quote {
+                let (source, version) = source_of(r, &quote)?;
+                present.push((*quote, source, version));
             }
-            quotes.push((*quote, source, version));
         }
+        Ok(present)
+    })?;
+    let mut quotes = Vec::new();
+    for (quote, source, version) in present {
+        if !permitted(env, &source)? {
+            return Ok(Revalidation::NotPermitted {
+                locator: source.locator,
+            });
+        }
+        quotes.push((quote, source, version));
     }
     let mut decisions = Vec::new();
     for (quote, source, version) in &quotes {
-        decisions.push(refetch(conn, env, quote, source, version)?);
+        decisions.push(refetch(db, env, quote, source, version)?);
     }
     // Every quote verified again: the claim is confirmed now, so a mark set for its age is lifted.
     let confirmed = !decisions.is_empty()
@@ -99,7 +108,7 @@ pub(crate) fn revalidate_claim(
             )
         });
     if confirmed {
-        wiki_repo::set_recheck(conn, claim, false)?;
+        db.write(|tx| -> KbResult<_> { Ok(wiki_repo::set_recheck(tx, claim, false)?) })?;
     }
     Ok(Revalidation::Checked(decisions))
 }
@@ -108,34 +117,34 @@ pub(crate) fn revalidate_claim(
 /// (FR-097), so the source is fetched once. A repository quote is checked only against the same
 /// file at the same commit: another commit is another source text, not this quote's.
 pub(crate) fn recheck_against(
-    conn: &mut Connection,
+    tx: &mut CrdtTransaction<'_>,
     env: &Env<'_>,
     fetched: &FetchedSource,
 ) -> KbResult<()> {
     let path = fetched.extraction.path.as_ref();
-    for quote in wiki_repo::quotes_of_source(&mut Raw(conn), fetched.source.id)? {
+    for quote in wiki_repo::quotes_of_source(tx, fetched.source.id)? {
         let quote_path = quote.location.as_ref().map(|(path, _)| path);
         if path.is_some() && (quote_path != path || quote.source_version != fetched.version.id) {
             continue;
         }
-        let version = source_repo::source_version(&mut Raw(conn), quote.source_version)?;
+        let version = source_repo::source_version(tx, quote.source_version)?;
         let observation = Observation::Fetched {
             archive_hash: fetched.version.archive_hash.clone(),
             extraction: fetched.extraction.id,
             quote_found: found_in(env, &fetched.extraction.text, &quote),
         };
         // The proposal recorded the version and extraction of this fetch already.
-        apply(conn, env, &quote, &version, &observation, None)?;
+        apply(tx, env, &quote, &version, &observation, None)?;
     }
     Ok(())
 }
 
 fn source_of(
-    conn: &Connection,
+    db: &mut impl Query,
     quote: &StoredQuote,
 ) -> KbResult<(StoredSource, StoredSourceVersion)> {
-    let version = source_repo::source_version(&mut Raw(conn), quote.source_version)?;
-    let source = source_repo::source(&mut Raw(conn), version.source_id)?;
+    let version = source_repo::source_version(db, quote.source_version)?;
+    let source = source_repo::source(db, version.source_id)?;
     Ok((source, version))
 }
 
@@ -146,8 +155,10 @@ fn permitted(env: &Env<'_>, source: &StoredSource) -> KbResult<bool> {
         .map_err(SourcesError::from)?)
 }
 
+/// Fetches the quote's source with no transaction open, then records, in one write, a check of
+/// every quote of the same document against that fetch.
 fn refetch(
-    conn: &mut Connection,
+    db: &impl Transactions,
     env: &Env<'_>,
     quote: &StoredQuote,
     source: &StoredSource,
@@ -160,10 +171,12 @@ fn refetch(
         }),
         _ => None,
     };
-    let known: Vec<SourceVersionId> = source_repo::versions_of(&mut Raw(conn), source.id)?
-        .iter()
-        .map(|version| version.id)
-        .collect();
+    let known: Vec<SourceVersionId> = db.read(|r| -> KbResult<_> {
+        Ok(source_repo::versions_of(r, source.id)?
+            .iter()
+            .map(|version| version.id)
+            .collect())
+    })?;
     let source_ref = SourceRef {
         id: source.id,
         locator: &source.locator,
@@ -187,7 +200,6 @@ fn refetch(
         }
         Err(error) => return Err(error),
     };
-    let quotes = wiki_repo::quotes_of_source(&mut Raw(conn), source.id)?;
     let same_document = |candidate: &&StoredQuote| {
         candidate.source_version == version.id
             && match (&source.ty, &candidate.location, &quote.location) {
@@ -198,30 +210,27 @@ fn refetch(
                 _ => candidate.location.is_none() && quote.location.is_none(),
             }
     };
-    let mut target_decision = None;
-    for candidate in quotes.iter().filter(same_document) {
-        let observation = match &fetched {
-            Some(fetched) => Observation::Fetched {
-                archive_hash: archive_hash(conn, fetched)?,
-                extraction: fetched.extraction.id,
-                quote_found: found_in(env, &fetched.extraction.text, candidate),
-            },
-            None => Observation::Unreachable {
-                full_copy: local_full_copy(conn, env, candidate)?,
-            },
-        };
-        let decision = apply(
-            conn,
-            env,
-            candidate,
-            version,
-            &observation,
-            fetched.as_ref(),
-        )?;
-        if candidate.id == quote.id {
-            target_decision = Some(decision);
+    let target_decision = db.write(|tx| -> KbResult<_> {
+        let quotes = wiki_repo::quotes_of_source(tx, source.id)?;
+        let mut target_decision = None;
+        for candidate in quotes.iter().filter(same_document) {
+            let observation = match &fetched {
+                Some(fetched) => Observation::Fetched {
+                    archive_hash: archive_hash(tx, fetched)?,
+                    extraction: fetched.extraction.id,
+                    quote_found: found_in(env, &fetched.extraction.text, candidate),
+                },
+                None => Observation::Unreachable {
+                    full_copy: local_full_copy(tx, env, candidate)?,
+                },
+            };
+            let decision = apply(tx, env, candidate, version, &observation, fetched.as_ref())?;
+            if candidate.id == quote.id {
+                target_decision = Some(decision);
+            }
         }
-    }
+        Ok(target_decision)
+    })?;
     target_decision.ok_or_else(|| {
         KbError::Invalid(format!(
             "quote {} was not found among source quotes",
@@ -230,10 +239,10 @@ fn refetch(
     })
 }
 
-/// Decides and records in one transaction: the fetched version and extraction, the quote check
-/// and the `recheck` mark of the claims citing the quote.
+/// Decides on the checks recorded so far and records, in the caller's transaction: the fetched
+/// version and extraction, the quote check and the `recheck` mark of the claims citing the quote.
 fn apply(
-    conn: &mut Connection,
+    tx: &mut CrdtTransaction<'_>,
     env: &Env<'_>,
     quote: &StoredQuote,
     version: &StoredSourceVersion,
@@ -242,15 +251,14 @@ fn apply(
 ) -> KbResult<RecheckDecision> {
     let decision = decide(
         &quote_record(quote, version),
-        &recorded_checks(conn, quote)?,
+        &recorded_checks(tx, quote)?,
         observation,
     );
-    let tx = conn.transaction()?;
     if let Some(fetched) = fetched {
-        record_version(&tx, env, fetched)?;
+        record_version(tx, env, fetched)?;
     }
     wiki_repo::add_quote_check(
-        &tx,
+        tx,
         &NewQuoteCheck {
             id: new_id(),
             quote: quote.id,
@@ -259,18 +267,17 @@ fn apply(
         },
     )?;
     if decision.marks_claims_for_recheck() {
-        for claim in wiki_repo::claims_citing_quote(&mut Raw(&tx), quote.id)? {
-            wiki_repo::set_recheck(&tx, claim, true)?;
+        for claim in wiki_repo::claims_citing_quote(tx, quote.id)? {
+            wiki_repo::set_recheck(tx, claim, true)?;
         }
     }
-    tx.commit()?;
     Ok(decision)
 }
 
-fn archive_hash(conn: &Connection, fetched: &SourceFetch) -> KbResult<ArchiveHash> {
+fn archive_hash(db: &mut impl Query, fetched: &SourceFetch) -> KbResult<ArchiveHash> {
     Ok(match &fetched.version {
         Archived::New(version) => version.archive_hash.clone(),
-        Archived::Unchanged(id) => source_repo::source_version(&mut Raw(conn), *id)?.archive_hash,
+        Archived::Unchanged(id) => source_repo::source_version(db, *id)?.archive_hash,
     })
 }
 
@@ -280,11 +287,11 @@ fn archive_hash(conn: &Connection, fetched: &SourceFetch) -> KbResult<ArchiveHas
 /// the copy does not hold separately is the original bytes, which is right only when they are
 /// that extraction's text, so its text hash is compared.
 fn local_full_copy(
-    conn: &Connection,
+    db: &mut impl Query,
     env: &Env<'_>,
     quote: &StoredQuote,
 ) -> KbResult<Option<LocalFullCopy>> {
-    let Some(copy) = source_repo::full_copy(&mut Raw(conn), quote.source_version)? else {
+    let Some(copy) = source_repo::full_copy(db, quote.source_version)? else {
         return Ok(None);
     };
     let Ok(original) = env.blobs.get(&copy.original) else {
@@ -312,7 +319,7 @@ fn local_full_copy(
             continue;
         };
         let text = ExtractedText::new(text);
-        let stored = source_repo::extraction(&mut Raw(conn), extraction)?.fingerprint;
+        let stored = source_repo::extraction(db, extraction)?.fingerprint;
         let matches = extraction_fingerprint(&text, stored.extractor_version())
             .is_ok_and(|fingerprint| fingerprint.text_hash() == stored.text_hash());
         if matches {

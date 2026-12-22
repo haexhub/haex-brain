@@ -5,16 +5,16 @@ mod common;
 
 use brain_core::claim::{Atom, ClaimStatus, Measure, Value};
 use brain_core::intake::Content;
-use brain_store::db::Raw;
+use brain_store::db::Transactions;
 use brain_store::fts::{self, lookup_key};
 use brain_store::wiki_repo::{self, Author, NewRevision};
 use brain_store::StoreError;
 use common::fixtures::*;
-use common::{count, db, read_both, rows, DEVICE, OTHER_DEVICE, UNKNOWN_DEVICE};
+use common::{read_both, test_db, TestDb, DEVICE, OTHER_DEVICE, UNKNOWN_DEVICE};
 use rusqlite::Connection;
 
-fn hits(conn: &Connection, device: &str, query: &str) -> Vec<String> {
-    fts::search(&mut Raw(conn), device, query, 20)
+fn hits(test: &TestDb, device: &str, query: &str) -> Vec<String> {
+    test.read(|db| fts::search(db, device, query, 20))
         .unwrap()
         .into_iter()
         .map(|hit| hit.claim_id.to_string())
@@ -52,10 +52,9 @@ fn fts5_is_available_in_the_bundled_sqlcipher_build() {
 
 #[test]
 fn the_shipped_index_table_is_created_by_the_migrations() {
-    let conn = db();
+    let test = test_db();
     assert_eq!(
-        count(
-            &conn,
+        test.count(
             "SELECT count(*) FROM sqlite_master WHERE name = 'claim_fts_no_sync'",
             &[]
         ),
@@ -67,56 +66,46 @@ fn the_shipped_index_table_is_created_by_the_migrations() {
 
 #[test]
 fn rebuild_indexes_the_live_claims_of_this_device_and_search_finds_them() {
-    let (mut conn, version) = seeded();
-    let pendulum = add_free_text_claim(
-        &mut conn,
-        version,
-        100,
-        "Das Pendel schwingt um die Ruhelage.",
-    );
-    add_free_text_claim(
-        &mut conn,
-        version,
-        101,
-        "Ein Federpendel braucht eine Feder.",
-    );
-    let mass = add_structured_claim(&mut conn, version, 102, 0.5);
+    let (test, version) = seeded();
+    let pendulum = add_free_text_claim(&test, version, 100, "Das Pendel schwingt um die Ruhelage.");
+    add_free_text_claim(&test, version, 101, "Ein Federpendel braucht eine Feder.");
+    let mass = add_structured_claim(&test, version, 102, 0.5);
 
-    assert_eq!(fts::rebuild(&mut conn, DEVICE).unwrap(), 3);
-    assert_eq!(rows(&conn, "claim_fts_no_sync"), 3);
-    assert_eq!(hits(&conn, DEVICE, "ruhelage"), vec![pendulum.to_string()]);
+    assert_eq!(test.write(|tx| fts::rebuild(tx, DEVICE)).unwrap(), 3);
+    assert_eq!(test.rows("claim_fts_no_sync"), 3);
+    assert_eq!(hits(&test, DEVICE, "ruhelage"), vec![pendulum.to_string()]);
     assert_eq!(
-        hits(&conn, DEVICE, "RUHELAGE"),
+        hits(&test, DEVICE, "RUHELAGE"),
         vec![pendulum.to_string()],
         "case does not matter"
     );
-    assert!(hits(&conn, DEVICE, "unbekannt").is_empty());
+    assert!(hits(&test, DEVICE, "unbekannt").is_empty());
     assert!(
-        hits(&conn, DEVICE, "mass pendel").contains(&mass.to_string()),
+        hits(&test, DEVICE, "mass pendel").contains(&mass.to_string()),
         "structured claims are searchable by their subject and property"
     );
     assert!(
-        hits(&conn, OTHER_DEVICE, "ruhelage").is_empty(),
+        hits(&test, OTHER_DEVICE, "ruhelage").is_empty(),
         "the index is per device"
     );
 }
 
 #[test]
 fn the_index_can_be_dropped_and_rebuilt_to_the_same_content() {
-    let (mut conn, version) = seeded();
-    add_free_text_claim(&mut conn, version, 100, "Das Pendel schwingt.");
-    add_free_text_claim(&mut conn, version, 101, "Das Pendel ruht.");
-    fts::rebuild(&mut conn, DEVICE).unwrap();
-    let before = hits(&conn, DEVICE, "pendel");
+    let (test, version) = seeded();
+    add_free_text_claim(&test, version, 100, "Das Pendel schwingt.");
+    add_free_text_claim(&test, version, 101, "Das Pendel ruht.");
+    test.write(|tx| fts::rebuild(tx, DEVICE)).unwrap();
+    let before = hits(&test, DEVICE, "pendel");
     assert_eq!(before.len(), 2);
 
-    conn.execute("DELETE FROM claim_fts_no_sync", []).unwrap();
-    assert!(hits(&conn, DEVICE, "pendel").is_empty());
-    fts::rebuild(&mut conn, DEVICE).unwrap();
-    fts::rebuild(&mut conn, DEVICE).unwrap();
-    assert_eq!(hits(&conn, DEVICE, "pendel"), before);
+    test.execute("DELETE FROM claim_fts_no_sync", &[]).unwrap();
+    assert!(hits(&test, DEVICE, "pendel").is_empty());
+    test.write(|tx| fts::rebuild(tx, DEVICE)).unwrap();
+    test.write(|tx| fts::rebuild(tx, DEVICE)).unwrap();
+    assert_eq!(hits(&test, DEVICE, "pendel"), before);
     assert_eq!(
-        rows(&conn, "claim_fts_no_sync"),
+        test.rows("claim_fts_no_sync"),
         2,
         "a second rebuild does not duplicate rows"
     );
@@ -124,87 +113,97 @@ fn the_index_can_be_dropped_and_rebuilt_to_the_same_content() {
 
 #[test]
 fn rebuilding_one_device_leaves_the_rows_of_another_alone() {
-    let (mut conn, version) = seeded();
-    add_free_text_claim(&mut conn, version, 100, "Das Pendel schwingt.");
-    fts::rebuild(&mut conn, DEVICE).unwrap();
-    fts::rebuild(&mut conn, OTHER_DEVICE).unwrap();
-    fts::rebuild(&mut conn, DEVICE).unwrap();
-    assert_eq!(rows(&conn, "claim_fts_no_sync"), 2);
-    assert_eq!(hits(&conn, OTHER_DEVICE, "pendel").len(), 1);
+    let (test, version) = seeded();
+    add_free_text_claim(&test, version, 100, "Das Pendel schwingt.");
+    test.write(|tx| fts::rebuild(tx, DEVICE)).unwrap();
+    test.write(|tx| fts::rebuild(tx, OTHER_DEVICE)).unwrap();
+    test.write(|tx| fts::rebuild(tx, DEVICE)).unwrap();
+    assert_eq!(test.rows("claim_fts_no_sync"), 2);
+    assert_eq!(hits(&test, OTHER_DEVICE, "pendel").len(), 1);
 }
 
 #[test]
 fn a_retired_claim_leaves_the_index_when_it_is_reindexed() {
-    let (mut conn, version) = seeded();
-    let claim = add_free_text_claim(&mut conn, version, 100, "Das Pendel schwingt.");
-    fts::rebuild(&mut conn, DEVICE).unwrap();
-    wiki_repo::set_claim_status(&conn, claim, ClaimStatus::Retired).unwrap();
-    fts::reindex_claim(&conn, DEVICE, claim).unwrap();
-    assert!(hits(&conn, DEVICE, "pendel").is_empty());
+    let (test, version) = seeded();
+    let claim = add_free_text_claim(&test, version, 100, "Das Pendel schwingt.");
+    test.write(|tx| fts::rebuild(tx, DEVICE)).unwrap();
+    test.write(|tx| wiki_repo::set_claim_status(tx, claim, ClaimStatus::Retired))
+        .unwrap();
+    test.write(|tx| fts::reindex_claim(tx, DEVICE, claim))
+        .unwrap();
+    assert!(hits(&test, DEVICE, "pendel").is_empty());
 
-    wiki_repo::set_claim_status(&conn, claim, ClaimStatus::Integrated).unwrap();
-    fts::reindex_claim(&conn, DEVICE, claim).unwrap();
-    fts::reindex_claim(&conn, DEVICE, claim).unwrap();
-    assert_eq!(hits(&conn, DEVICE, "pendel").len(), 1);
-    assert_eq!(rows(&conn, "claim_fts_no_sync"), 1);
+    test.write(|tx| wiki_repo::set_claim_status(tx, claim, ClaimStatus::Integrated))
+        .unwrap();
+    test.write(|tx| fts::reindex_claim(tx, DEVICE, claim))
+        .unwrap();
+    test.write(|tx| fts::reindex_claim(tx, DEVICE, claim))
+        .unwrap();
+    assert_eq!(hits(&test, DEVICE, "pendel").len(), 1);
+    assert_eq!(test.rows("claim_fts_no_sync"), 1);
 }
 
 #[test]
 fn the_index_follows_the_current_revision() {
-    let (mut conn, version) = seeded();
-    let claim = add_free_text_claim(&mut conn, version, 100, "Das Pendel schwingt.");
-    let first = wiki_repo::current_revision(&mut Raw(&conn), claim)
+    let (test, version) = seeded();
+    let claim = add_free_text_claim(&test, version, 100, "Das Pendel schwingt.");
+    let first = test
+        .read(|db| wiki_repo::current_revision(db, claim))
         .unwrap()
         .unwrap();
     let changed = Content::FreeText("Das Pendel ruht in der Mitte.".into());
-    wiki_repo::append_revision(
-        &conn,
-        vocabulary().units(),
-        &NewRevision {
-            id: uuid(9_000),
-            claim_id: claim,
-            parent: Some(first.id),
-            content: &changed,
-            author: Author::User,
-            reason: "corrected",
-            at: at(2_000_000),
-        },
-    )
+    test.write(|tx| {
+        wiki_repo::append_revision(
+            tx,
+            vocabulary().units(),
+            &NewRevision {
+                id: uuid(9_000),
+                claim_id: claim,
+                parent: Some(first.id),
+                content: &changed,
+                author: Author::User,
+                reason: "corrected",
+                at: at(2_000_000),
+            },
+        )
+    })
     .unwrap();
-    fts::rebuild(&mut conn, DEVICE).unwrap();
-    assert!(hits(&conn, DEVICE, "schwingt").is_empty());
-    assert_eq!(hits(&conn, DEVICE, "mitte").len(), 1);
+    test.write(|tx| fts::rebuild(tx, DEVICE)).unwrap();
+    assert!(hits(&test, DEVICE, "schwingt").is_empty());
+    assert_eq!(hits(&test, DEVICE, "mitte").len(), 1);
 }
 
 #[test]
 fn an_unregistered_device_cannot_hold_an_index() {
-    let (mut conn, version) = seeded();
-    let claim = add_free_text_claim(&mut conn, version, 100, "Das Pendel schwingt.");
-    let rebuild = fts::rebuild(&mut conn, UNKNOWN_DEVICE);
+    let (test, version) = seeded();
+    let claim = add_free_text_claim(&test, version, 100, "Das Pendel schwingt.");
+    let rebuild = test.write(|tx| fts::rebuild(tx, UNKNOWN_DEVICE));
     assert!(
         matches!(rebuild, Err(StoreError::NotFound { what: "device", .. })),
         "{rebuild:?}"
     );
-    assert!(fts::reindex_claim(&conn, UNKNOWN_DEVICE, claim).is_err());
-    assert_eq!(rows(&conn, "claim_fts_no_sync"), 0);
+    assert!(test
+        .write(|tx| fts::reindex_claim(tx, UNKNOWN_DEVICE, claim))
+        .is_err());
+    assert_eq!(test.rows("claim_fts_no_sync"), 0);
 }
 
 // ---- deterministic order and safe queries ----
 
 #[test]
 fn equal_matches_come_back_in_a_fixed_order_by_claim_id() {
-    let (test, mut conn, version) = seeded_crdt("equal-matches-come-back");
+    let (test, version) = seeded();
     for n in [105, 103, 104, 101, 102] {
-        add_free_text_claim(&mut conn, version, n, "Das Pendel schwingt.");
+        add_free_text_claim(&test, version, n, "Das Pendel schwingt.");
     }
-    fts::rebuild(&mut conn, DEVICE).unwrap();
-    let first = hits(&conn, DEVICE, "pendel");
+    test.write(|tx| fts::rebuild(tx, DEVICE)).unwrap();
+    let first = hits(&test, DEVICE, "pendel");
     assert_eq!(first.len(), 5);
     let mut sorted = first.clone();
     sorted.sort();
     assert_eq!(first, sorted, "ties are broken by claim id");
     for _ in 0..3 {
-        assert_eq!(hits(&conn, DEVICE, "pendel"), first);
+        assert_eq!(hits(&test, DEVICE, "pendel"), first);
     }
     assert_eq!(
         read_both!(test, |db| fts::search(db, DEVICE, "pendel", 2))
@@ -216,9 +215,9 @@ fn equal_matches_come_back_in_a_fixed_order_by_claim_id() {
 
 #[test]
 fn query_text_is_data_not_fts_syntax() {
-    let (test, mut conn, version) = seeded_crdt("query-text-is-data");
-    add_free_text_claim(&mut conn, version, 100, "Das Pendel schwingt.");
-    fts::rebuild(&mut conn, DEVICE).unwrap();
+    let (test, version) = seeded();
+    add_free_text_claim(&test, version, 100, "Das Pendel schwingt.");
+    test.write(|tx| fts::rebuild(tx, DEVICE)).unwrap();
     for query in [
         "pendel AND",
         "\"pendel",
@@ -234,7 +233,7 @@ fn query_text_is_data_not_fts_syntax() {
         assert!(result.is_ok(), "{query:?}: {result:?}");
     }
     assert_eq!(
-        hits(&conn, DEVICE, "pendel OR unbekannt").len(),
+        hits(&test, DEVICE, "pendel OR unbekannt").len(),
         0,
         "OR is a word, all words must match"
     );
@@ -244,8 +243,8 @@ fn query_text_is_data_not_fts_syntax() {
 
 #[test]
 fn a_structured_claim_is_found_by_its_subject_and_property() {
-    let (test, mut conn, version) = seeded_crdt("a-structured-claim-is");
-    let claim = add_structured_claim(&mut conn, version, 100, 0.5);
+    let (test, version) = seeded();
+    let claim = add_structured_claim(&test, version, 100, 0.5);
     let subject = Atom::Surface("pendel".into());
 
     let found = read_both!(test, |db| fts::lookup_structured(
@@ -297,8 +296,8 @@ fn the_lookup_key_ignores_case_and_spacing_of_a_phrase_but_not_the_kind_of_atom(
 
 #[test]
 fn the_lookup_sees_only_the_current_revision_of_a_live_claim() {
-    let (test, mut conn, version) = seeded_crdt("the-lookup-sees-only");
-    let claim = add_structured_claim(&mut conn, version, 100, 0.5);
+    let (test, version) = seeded();
+    let claim = add_structured_claim(&test, version, 100, 0.5);
     let first = read_both!(test, |db| wiki_repo::current_revision(db, claim))
         .unwrap()
         .unwrap();
@@ -310,21 +309,23 @@ fn the_lookup_sees_only_the_current_revision_of_a_live_claim() {
         uncertainty: None,
     });
     let content = Content::Structured(other);
-    wiki_repo::append_revision(
-        &conn,
-        vocabulary().units(),
-        &NewRevision {
-            id: uuid(9_000),
-            claim_id: claim,
-            parent: Some(first.id),
-            content: &content,
-            author: Author::Code {
-                rule: "rename".into(),
+    test.write(|tx| {
+        wiki_repo::append_revision(
+            tx,
+            vocabulary().units(),
+            &NewRevision {
+                id: uuid(9_000),
+                claim_id: claim,
+                parent: Some(first.id),
+                content: &content,
+                author: Author::Code {
+                    rule: "rename".into(),
+                },
+                reason: "subject renamed",
+                at: at(2_000_000),
             },
-            reason: "subject renamed",
-            at: at(2_000_000),
-        },
-    )
+        )
+    })
     .unwrap();
 
     assert!(read_both!(test, |db| fts::lookup_structured(
@@ -345,7 +346,8 @@ fn the_lookup_sees_only_the_current_revision_of_a_live_claim() {
         1
     );
 
-    wiki_repo::set_claim_status(&conn, claim, ClaimStatus::Retired).unwrap();
+    test.write(|tx| wiki_repo::set_claim_status(tx, claim, ClaimStatus::Retired))
+        .unwrap();
     assert!(read_both!(test, |db| fts::lookup_structured(
         db,
         &Atom::Surface("Federpendel".into()),
@@ -357,8 +359,8 @@ fn the_lookup_sees_only_the_current_revision_of_a_live_claim() {
 
 #[test]
 fn free_text_claims_have_no_structured_lookup() {
-    let (test, mut conn, version) = seeded_crdt("free-text-claims-have");
-    add_free_text_claim(&mut conn, version, 100, "Das Pendel schwingt.");
+    let (test, version) = seeded();
+    add_free_text_claim(&test, version, 100, "Das Pendel schwingt.");
     assert!(read_both!(test, |db| fts::lookup_structured(
         db,
         &Atom::Surface("Pendel".into()),
@@ -370,8 +372,8 @@ fn free_text_claims_have_no_structured_lookup() {
 
 #[test]
 fn the_lookup_picks_the_current_leaf_before_it_filters_by_subject() {
-    let (test, mut conn, version) = seeded_crdt("the-lookup-picks-the");
-    let claim = add_structured_claim(&mut conn, version, 100, 0.5);
+    let (test, version) = seeded();
+    let claim = add_structured_claim(&test, version, 100, 0.5);
     let first = read_both!(test, |db| wiki_repo::current_revision(db, claim))
         .unwrap()
         .unwrap();
@@ -383,21 +385,23 @@ fn the_lookup_picks_the_current_leaf_before_it_filters_by_subject() {
         let mut value = pendulum(0.5);
         value.subject = Atom::Surface(subject.into());
         let content = Content::Structured(value);
-        wiki_repo::append_revision(
-            &conn,
-            units(),
-            &NewRevision {
-                id,
-                claim_id: claim,
-                parent: Some(first.id),
-                content: &content,
-                author: Author::Code {
-                    rule: "edit".into(),
+        test.write(|tx| {
+            wiki_repo::append_revision(
+                tx,
+                units(),
+                &NewRevision {
+                    id,
+                    claim_id: claim,
+                    parent: Some(first.id),
+                    content: &content,
+                    author: Author::Code {
+                        rule: "edit".into(),
+                    },
+                    reason: "concurrent edit",
+                    at: at(seconds),
                 },
-                reason: "concurrent edit",
-                at: at(seconds),
-            },
-        )
+            )
+        })
         .unwrap();
     }
     let current = read_both!(test, |db| wiki_repo::current_revision(db, claim))
@@ -425,29 +429,31 @@ fn the_lookup_picks_the_current_leaf_before_it_filters_by_subject() {
 
 #[test]
 fn the_lookup_filters_the_current_leaf_by_property() {
-    let (test, mut conn, version) = seeded_crdt("the-lookup-filters-the");
-    let claim = add_structured_claim(&mut conn, version, 100, 0.5);
+    let (test, version) = seeded();
+    let claim = add_structured_claim(&test, version, 100, 0.5);
     let first = read_both!(test, |db| wiki_repo::current_revision(db, claim))
         .unwrap()
         .unwrap();
     let mut length = pendulum(0.5);
     length.property = Some(Atom::Term("length".into()));
     let content = Content::Structured(length);
-    wiki_repo::append_revision(
-        &conn,
-        units(),
-        &NewRevision {
-            id: uuid(9_001),
-            claim_id: claim,
-            parent: Some(first.id),
-            content: &content,
-            author: Author::Code {
-                rule: "edit".into(),
+    test.write(|tx| {
+        wiki_repo::append_revision(
+            tx,
+            units(),
+            &NewRevision {
+                id: uuid(9_001),
+                claim_id: claim,
+                parent: Some(first.id),
+                content: &content,
+                author: Author::Code {
+                    rule: "edit".into(),
+                },
+                reason: "property corrected",
+                at: at(2_000_000),
             },
-            reason: "property corrected",
-            at: at(2_000_000),
-        },
-    )
+        )
+    })
     .unwrap();
 
     let subject = Atom::Surface("Pendel".into());

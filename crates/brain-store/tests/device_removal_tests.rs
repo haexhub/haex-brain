@@ -23,7 +23,7 @@ fn foreign_keys_to_known_devices(conn: &Connection) -> Vec<(String, String)> {
 
 #[test]
 fn every_foreign_key_to_known_devices_cascades_on_delete() {
-    let found = foreign_keys_to_known_devices(&common::db());
+    let found = foreign_keys_to_known_devices(&common::plain_db());
     let tables: Vec<&str> = found.iter().map(|(table, _)| table.as_str()).collect();
     assert_eq!(tables, ["archive_location_report", "blob_location_no_sync"]);
     for (table, on_delete) in &found {
@@ -33,7 +33,7 @@ fn every_foreign_key_to_known_devices_cascades_on_delete() {
 
 #[test]
 fn deleting_a_device_removes_its_rows_and_keeps_those_of_other_devices() {
-    let conn = common::db();
+    let conn = common::plain_db();
     conn.execute("INSERT INTO blob (sha256, size) VALUES (?1, 1)", [HASH])
         .unwrap();
     for device in [DEVICE, OTHER_DEVICE] {
