@@ -56,6 +56,40 @@ fn quotes_around_a_value_are_dropped_and_protect_commas() {
 }
 
 #[test]
+fn empty_inline_lists_and_quoted_empty_items_are_distinct() {
+    assert_eq!(
+        parse("empty: []\nquoted: [\"\"]\n").unwrap(),
+        [property("quoted", "", 0)]
+    );
+}
+
+#[test]
+fn whitespace_inside_quoted_inline_items_is_preserved() {
+    assert_eq!(
+        parse("items: [\" padded \", plain ]\n").unwrap(),
+        [
+            property("items", " padded ", 0),
+            property("items", "plain", 1),
+        ]
+    );
+}
+
+#[test]
+fn comments_between_dash_list_items_are_skipped() {
+    assert_eq!(
+        parse("tags:\n  - a\n  # indented\n# unindented\n  - b\n").unwrap(),
+        [property("tags", "a", 0), property("tags", "b", 1),]
+    );
+}
+
+#[test]
+fn nested_sequences_and_nested_dash_lists_are_refused() {
+    for text in ["items:\n  - [a, b]\n", "items:\n  - first\n    - nested\n"] {
+        assert!(matches!(parse(text), Err(MetadataError::Nested { key }) if key == "items"));
+    }
+}
+
+#[test]
 fn blank_lines_and_comments_are_skipped() {
     assert_eq!(
         parse("\n# note\na: 1\n\n").unwrap(),
@@ -138,7 +172,15 @@ fn a_line_that_is_no_key_is_refused_with_its_line() {
 fn an_unterminated_inline_list_is_refused() {
     assert_eq!(
         parse("a: [x, y\n").unwrap_err(),
-        MetadataError::Nested { key: "a".into() }
+        MetadataError::MalformedList { key: "a".into() }
+    );
+}
+
+#[test]
+fn an_unterminated_quote_in_an_inline_list_is_malformed() {
+    assert_eq!(
+        parse("a: [\"open]\n").unwrap_err(),
+        MetadataError::MalformedList { key: "a".into() }
     );
 }
 

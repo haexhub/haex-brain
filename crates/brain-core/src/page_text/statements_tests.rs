@@ -57,9 +57,27 @@ fn a_nested_list_item_is_cut_once() {
 }
 
 #[test]
+fn a_parent_list_item_can_continue_after_its_child() {
+    assert_eq!(
+        cut("- Parent before.\n  - Child sentence.\n  Parent after."),
+        ["Parent before.", "Child sentence.", "Parent after."]
+    );
+}
+
+#[test]
 fn a_statement_range_lies_on_the_page_text_and_keeps_its_markup() {
     let text = "Das ist **wichtig**. Und das *auch*.";
     assert_eq!(cut(text), ["Das ist **wichtig**.", "Und das *auch*."]);
+}
+
+#[test]
+fn closing_inline_markdown_delimiters_stay_with_their_sentence() {
+    let text = format!("**Own note.** Beleg {{{{claim:{CLAIM_A}}}}}.");
+    let result = statements(&text);
+    let expected_claim = format!("Beleg {{{{claim:{CLAIM_A}}}}}.");
+    assert_eq!(cut(&text), ["**Own note.**", expected_claim.as_str()]);
+    assert!(result[0].claim_ids.is_empty());
+    assert_eq!(result[1].claim_ids, [id(CLAIM_A)]);
 }
 
 #[test]
@@ -94,11 +112,13 @@ fn a_reference_is_never_cut_off_its_sentence_by_a_mark_before_it() {
 
 #[test]
 fn a_claim_marker_after_the_final_mark_stays_in_the_sentence_it_follows() {
-    let text = format!("Das ist belegt. {{{{claim:{CLAIM_A}}}}}\n");
-    let result = statements(&text);
-    let with_claim: Vec<_> = result.iter().filter(|s| !s.claim_ids.is_empty()).collect();
-    assert_eq!(with_claim.len(), 1);
-    assert_eq!(with_claim[0].claim_ids, [id(CLAIM_A)]);
+    for ending in [".", "!", "?"] {
+        let text = format!("Das ist belegt{ending} {{{{claim:{CLAIM_A}}}}}\n");
+        let result = statements(&text);
+        assert_eq!(result.len(), 1, "{ending}: {result:?}");
+        assert_eq!(result[0].claim_ids, [id(CLAIM_A)]);
+        assert!(text[result[0].range.clone()].contains(&format!("{{{{claim:{CLAIM_A}}}}}")));
+    }
 }
 
 #[test]

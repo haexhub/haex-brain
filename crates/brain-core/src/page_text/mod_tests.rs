@@ -54,6 +54,15 @@ fn the_same_link_written_twice_is_one_row() {
 }
 
 #[test]
+fn a_nested_ordinary_link_does_not_close_its_wiki_alias() {
+    let result = parsed("[[Page|an ![ordinary](https://example.org/image.png) alias]]");
+    assert_eq!(
+        result.links,
+        [link("Page", None, Some("an ordinary alias"), false)]
+    );
+}
+
+#[test]
 fn a_link_to_a_section_of_the_own_page_is_no_row() {
     assert!(parsed("see [[#Section]]").links.is_empty());
 }
@@ -104,6 +113,15 @@ fn a_malformed_claim_marker_stays_plain_text() {
 }
 
 #[test]
+fn a_malformed_claim_candidate_does_not_hide_a_later_valid_marker() {
+    let text = format!(
+        "{{{{claim:{} trailing}}}} {{{{claim:{CLAIM_A}}}}}",
+        "x".repeat(36)
+    );
+    assert_eq!(parsed(&text).claim_refs.len(), 1);
+}
+
+#[test]
 fn claim_references_in_code_are_ignored() {
     let text = format!("`{{{{claim:{CLAIM_A}}}}}`\n\n```\n{{{{claim:{CLAIM_A}}}}}\n```\n");
     assert!(parsed(&text).claim_refs.is_empty());
@@ -139,6 +157,11 @@ fn a_heading_marker_a_number_and_a_word_part_are_no_tags() {
 fn a_tag_after_emphasis_is_read_only_when_a_space_separates_it() {
     assert_eq!(parsed("*b* #yes").tags, ["yes"]);
     assert!(parsed("*b*#no").tags.is_empty());
+}
+
+#[test]
+fn a_tag_run_continues_across_inline_formatting() {
+    assert_eq!(parsed("A #fo**ob**ar tag.").tags, ["foobar"]);
 }
 
 #[test]

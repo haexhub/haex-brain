@@ -111,7 +111,7 @@ impl SentenceRules {
             let rest = &text[after_mark..];
             let terminator = self.terminators.contains(&c);
             let (kind, end) = if terminator || self.capital_terminators.contains(&c) {
-                let closed = rest.trim_start_matches(&self.closers[..]);
+                let closed = trim_markdown_closers(rest.trim_start_matches(&self.closers[..]));
                 let ends_sentence = if terminator {
                     self.ends_after(closed)
                 } else {
@@ -177,8 +177,18 @@ impl SentenceRules {
             if boundary.kind == BoundaryKind::Clause {
                 continue;
             }
-            push_trimmed(&mut out, text, start..boundary.end);
-            start = boundary.end.max(boundary.after_mark);
+            // German sentence rules may absorb closing punctuation after the terminator. The
+            // terminator itself can be outside a protected range while the adjusted endpoint
+            // falls inside it, so validate the endpoint that will actually be used.
+            if protected
+                .iter()
+                .any(|range| range.start < boundary.end && boundary.end < range.end)
+            {
+                continue;
+            }
+            let end = markdown_closer_end(text, boundary.end);
+            push_trimmed(&mut out, text, start..end);
+            start = end.max(boundary.after_mark);
         }
         push_trimmed(&mut out, text, start..text.len());
         out
@@ -352,6 +362,31 @@ impl SentenceRules {
         }
         Ok(())
     }
+}
+
+/// Markdown emphasis/strike delimiters immediately after a sentence mark belong to that
+/// sentence's source range. Include them so the next sentence starts after the closing markup.
+fn markdown_closer_end(text: &str, mut end: usize) -> usize {
+    loop {
+        let rest = &text[end..];
+        let closer = ["**", "__", "~~", "*", "_"]
+            .into_iter()
+            .find(|token| rest.starts_with(token));
+        let Some(closer) = closer else { break };
+        end += closer.len();
+    }
+    end
+}
+
+fn trim_markdown_closers(mut text: &str) -> &str {
+    loop {
+        let closer = ["**", "__", "~~", "*", "_"]
+            .into_iter()
+            .find(|token| text.starts_with(token));
+        let Some(closer) = closer else { break };
+        text = &text[closer.len()..];
+    }
+    text
 }
 
 fn push_trimmed(out: &mut Vec<Range<usize>>, text: &str, range: Range<usize>) {
