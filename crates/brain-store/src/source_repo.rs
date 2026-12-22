@@ -298,6 +298,18 @@ pub fn find_source_by_locator(db: &mut impl Query, locator: &str) -> StoreResult
         .transpose()
 }
 
+/// Every source with this locator (after normalisation), in id order.
+pub fn source_ids_by_locator(db: &mut impl Query, locator: &str) -> StoreResult<Vec<SourceId>> {
+    db.query_map(
+        "SELECT id FROM source WHERE locator = ?1 ORDER BY id",
+        &[&normalize_locator(locator)],
+        |row| row.get::<_, String>(0),
+    )?
+    .into_iter()
+    .map(|id| uuid("source id", &id).map(SourceId::from_uuid))
+    .collect()
+}
+
 /// Adds the fingerprint of a fetched version. The same hash under the same source is the
 /// version that exists already; the same bytes under another source are another version. A
 /// repository version needs its exact commit, and its archive hash must be the record of the
