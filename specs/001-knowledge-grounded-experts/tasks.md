@@ -16,7 +16,7 @@ description: "Task list for the knowledge-grounded multi-expert assistant"
 ## Format: `[ID] [P?] [Story] Description`
 
 - **[P]**: Can run in parallel (different files, no dependency on an unfinished task)
-- **[Story]**: US1 to US9; none for Setup, Foundational and Polish
+- **[Story]**: US1 to US10; none for Setup, Foundational and Polish
 - Paths are relative to this repository. Paths starting with `haex-vault/` belong to the other repository (`src-tauri/src/...`) and are done in **separate pull requests there**; they contain no domain logic.
 
 ## Rules that apply to every task
@@ -319,6 +319,65 @@ Export, import, seeding adapters and their tool surface are a later milestone; d
 
 ---
 
+## Phase 10a: User Story 10 - Browse and edit your wiki like an encyclopedia (Priority: P10)
+
+Added 2026-12-22 (spec Story 10, FR-101 to FR-111, SC-041 to SC-045; [plan.md](plan.md) Reuse addendum "wiki pages with prose", research R18, data-model "Page text"). The phase keeps the number 10a so that no existing phase or task is renumbered.
+
+**Goal**: A page holds a versioned prose text with references to claims. The owner reads it, follows links and backlinks, filters by tag and property, sees the graph, and edits; edits are saved as page versions, forks from two devices are shown as conflicts, and new knowledge enters only through intake. Prose is never evidence.
+
+**Independent Test**: [quickstart.md](quickstart.md) "Story 10": a page with two claim references and an own note; backlink after a link edit and removal; retired and removed references shown; an editor proposal that creates no claim; refusals for raw HTML, oversized text and nested properties; two heads after a two-replica fork and a merge; prose hits apart from claim hits; all without a model.
+
+### Dependency and parser spike (first)
+
+- [ ] T144 [US10] Add `pulldown-cmark = { version = "0.13", default-features = false }` to `[workspace.dependencies]` in `Cargo.toml` and to `crates/brain-core/Cargo.toml` only, then write the spike test `crates/brain-core/tests/page_text_events_tests.rs` that records which events version 0.13.6 gives, with `Options` tables, footnotes, strikethrough, task lists, YAML-style metadata blocks and wiki links, for `[[Page]]`, `[[Page|Alias]]`, `[[Page#Section|Alias]]`, `![[Page]]`, `![[claim:<id>]]`, a `#tag` in a paragraph and in a heading, `{{claim:<id>}}` in a paragraph, in a code span and in a fenced block, and raw HTML in a paragraph, in a code span and as a block. Record the outcome in [research.md](research.md) R18 ("To confirm in the first task"): either the events are usable as they are, or the fallback of R18 is adopted (embed = wiki-link event after `!`; heading part = destination split at `#`). Run `scripts/check-vault-versions.sh` against a local copy of the vault's `src-tauri/Cargo.lock`: `bitflags`, `memchr` and `unicase` must resolve to versions the vault locks (FR-100), and `crates/brain-core` must still pass the purity check (T002 to T007). Nothing else in Story 10 starts before the recorded outcome exists.
+
+### Tests for User Story 10 ⚠️ (write first, see them fail)
+
+- [ ] T145 [P] [US10] Parser tests in `crates/brain-core/src/page_text/mod_tests.rs` for `parse(text, rules)`: `[[Page]]`, `[[Page|Alias]]`, `[[Page#Section|Alias]]` and `![[Page]]` give link rows (with `heading`, `alias`, `embed`); `{{claim:<id>}}` and `![[claim:<id>]]` give claim references (`embed` for the second) and are ignored inside code spans and fenced blocks; `#tag` is read in text and not in code or as a heading marker; raw HTML outside code is refused with a reason naming its position and the same HTML inside code is accepted; "at most 256 KiB of text" is accepted at exactly 262144 bytes and refused at 262145, with the reason; the result is identical for identical input (FR-107, FR-108)
+- [ ] T146 [P] [US10] Metadata-block tests in `crates/brain-core/src/page_text/frontmatter_tests.rs`: flat `key: value` and `key: [a, b]` / dash lists give one property per value with `position` keeping the order; "flat keys, scalar values or lists"; a nested mapping is refused with the key named; an unterminated block is refused; text without a block has no properties (FR-108, data-model "PageVersionProperty")
+- [ ] T147 [P] [US10] Statement tests in `crates/brain-core/src/page_text/statements_tests.rs`: sentences of paragraphs and list items are cut with the German `SentenceRules` and carry their claim references; link text and claim references are passed as protected ranges, so a reference is never cut off its sentence; headings, tables and code carry no statement (FR-103)
+- [ ] T148 [P] [US10] Store tests in `crates/brain-store/tests/page_text_tests.rs`: a version is immutable (UPDATE and DELETE abort, except the scrub of a removed version); a parent that is not a version of the same page is refused and nothing is written; the version and every derived row (links, claim references, tags, properties) are written in one savepoint, so a failing derived row leaves no version; a link to a page that does not exist stores the derived page id and resolves once `add_page` creates that page; a claim reference to an unknown or removed claim is stored; a write to a removed version id is refused; the first version has no parent, an edit one, a merge several; heads are the versions no other version names as a parent (FR-101, FR-107)
+- [ ] T149 [P] [US10] Fork test in `crates/brain-store/tests/page_text_fork_tests.rs`, on two haex-crdt databases with the test signer as in `crdt_compat_tests.rs`: two versions with the same parent made on two replicas give two heads after sync and neither is lost; a merge version naming both clears the conflict; the migration file passes haex-crdt's engine and trigger checks (FR-109, SC-043)
+- [ ] T150 [P] [US10] Graph tests in `crates/brain-store/tests/page_graph_tests.rs`: backlinks are the structural `page_link` rows plus the links of the heads of other pages; a link removed in a later version is gone from the current backlinks and still in the earlier version; during a conflict the links of all heads count and after the merge only the merge version's; unlinked mentions are title matches in head texts without a link row; tag and property filters list exactly the matching pages; graph edges cover page to page (both link tables) and page to claim; `inbound_links` counts a prose link, so a page reached only from prose is not reported unlinked by `upkeep` (FR-105, FR-107, SC-042)
+- [ ] T151 [P] [US10] Removal tests, added to `crates/brain-store/tests/history_removal_tests.rs`: a non-head page version can be removed permanently, its text is scrubbed, its derived rows go with it, and a reference to it resolves to "removed"; the current head cannot be removed; a conflict's heads cannot be removed (FR-061)
+- [ ] T152 [P] [US10] Prose index tests in `crates/brain-store/tests/page_fts_tests.rs`: rebuild and reindex of the head texts per device, a write for a device not in `known_devices` is refused, results come in a fixed order (rank, then page id), a conflict indexes every head, a retired page version drops out (FR-042, FR-105)
+- [ ] T153 [P] [US10] Facade tests in `crates/brain-kb/tests/story10_tests.rs` following [quickstart.md](quickstart.md) "Story 10" steps 1 to 8: statements verified with a claim card or marked own note; a retired and a removed claim shown with that state while saving is not blocked; an editor proposal creates an intake proposal and no claim and no reference until integrated; refusals (raw HTML, size, nested property) leave the previous version current; fork, conflict flag with every head, merge; prose hits listed apart from claim hits, marked `own_text`, ranked after claims; a word found only in prose gives the gap "only the owner's own text matched" and no answer part rests on it; an agent at level `read` can open, find, graph and read history but cannot save or merge, and `require_own` refuses it; the whole file runs with no `ModelPort` and `brain-kb` still has no dependency on `brain-run` (FR-101 to FR-111, SC-041, SC-044, SC-045)
+- [ ] T154 [P] [US10] JSON tests in `crates/brain-kb/src/json/page_text_tests.rs`: prose is returned in a field marked `own_text`, apart from claims; a statement carries its mark and claim ids; an embedded claim is the `claim_json` card with source, quote, credibility and open disagreements, never bare text; a conflict returns every head (FR-102, FR-105, FR-110)
+
+### Foundations and Extended changes (before the code that depends on them)
+
+- [ ] T155 [US10] Schema file `crates/brain-store/schema/0004_page_text.sql` (the next free number after `0003_page_link_immutability.sql`; numbers are final once merged and a lower one is never added later): tables `page_version`, `page_version_parent`, `page_version_link`, `page_version_claim_ref`, `page_version_tag`, `page_version_property` as in [data-model.md](data-model.md) "Page text", each synchronised row keyed by one `id` (derived for the derived tables, T141l), `text` with a CHECK of "at most 256 KiB of text", `author_kind` CHECK IN ('user', 'code', 'model') as `claim_revision`, no foreign key on `to_page_id` and `claim_id`, append-only triggers in the column-specific form of T141g with the exception for a removed version (kind `page_version`: text scrubbed, derived rows deletable), and the device-local FTS5 table `page_fts_no_sync` with `vault_device_uuid` like `claim_fts_no_sync`. Pass the tests T148, T149 and `migrate_tests.rs`, `crdt_engine_tests.rs`
+- [ ] T156 [US10] **Extended**: derive functions for page versions and their derived rows in `crates/brain-core/src/ids/row_ids.rs`, next to `derive_page_link_id`, and a `PageVersionId` type (in `crates/brain-core/src/ids/page_version.rs` if `ids.rs` would pass 500 lines); tests in `row_ids_tests.rs`: the same row gives the same id on every device
+- [ ] T157 [US10] **Extended**: make `match_expression` and `require_device` in `crates/brain-store/src/fts.rs` crate-visible, with no change in behaviour; `fts_tests.rs` and `fts_reindex_tests.rs` stay green
+- [ ] T158 [US10] **Extended**: `RemovedKind::PageVersion` and `RemovalTarget::PageVersion` in `crates/brain-store/src/history_removal.rs` (`as_str` gives `page_version`), the branch in `remove_permanently` (scrub the text, delete the derived rows, refuse a head), and the arms in `crates/brain-kb/src/view.rs` and `crates/brain-kb/src/removal.rs` that match on kinds; passes T151
+
+### Implementation for User Story 10
+
+- [ ] T159 [US10] Implement `crates/brain-core/src/page_text/mod.rs`: `parse(text, rules) -> Result<ParsedText, PageTextError>` with `pulldown-cmark` options as recorded in T144, link and embed rows, the raw-HTML and size refusals ("at most 256 KiB of text"), and `ParsedText` (links, claim references, tags, properties, statements); register `pub mod page_text` in `crates/brain-core/src/lib.rs`; passes T145
+- [ ] T160 [P] [US10] Implement `crates/brain-core/src/page_text/markers.rs`: `#tag` and `{{claim:<id>}}` read from text events only; passes the marker cases of T145
+- [ ] T161 [P] [US10] Implement `crates/brain-core/src/page_text/frontmatter.rs`: flat `key: value` and lists, "flat keys, scalar values or lists"; passes T146
+- [ ] T162 [P] [US10] Implement `crates/brain-core/src/page_text/statements.rs` over `SentenceRules::paragraphs` and `sentence_spans` with protected ranges (`crates/brain-core/src/lang/sentences.rs:121`, `:141`); passes T147
+- [ ] T163 [US10] Implement `crates/brain-store/src/wiki_repo/page_text.rs`: `append_page_version(conn, &NewPageVersion)` (one `with_savepoint`, removed-id check as `append_revision`, parents of the same page, derived rows), `page_versions`, `heads`, `current_text`; export through `wiki_repo.rs`; passes T148 and T149
+- [ ] T164 [US10] Implement `crates/brain-store/src/page_fts.rs` (rebuild, reindex of one page, prose search in a fixed order) on the crate-visible helpers of T157, and register it in `crates/brain-store/src/lib.rs`; wire it to the same places that call `fts::rebuild` and `fts::reindex_claim` (find them with a search at implementation); passes T152
+- [ ] T165 [US10] **Extended**: `inbound_links` in `crates/brain-store/src/wiki_repo/browse.rs:105` also counts links from the heads of other pages; its one caller is `crates/brain-kb/src/upkeep.rs:58` (rule `crates/brain-core/src/maintenance.rs:143`); the existing tests stay valid and the prose case of T150 passes
+- [ ] T166 [US10] Implement `crates/brain-store/src/wiki_repo/page_graph.rs`: backlinks, unlinked mentions (using the prose index), pages by tag and by property, graph edges, with the conflict rule of R18; passes T150
+- [ ] T167 [US10] Implement `crates/brain-kb/src/page_text.rs`: `open_page` (head versions, statements marked verified or own note from the current status of each referenced claim through `claim_view`, links, backlinks, mentions, tags, properties, conflict flag), `page_history`, `save_page_text` (`require_own`, parse, append, reindex; refusals as typed `KbError`; never creates a claim) and `merge_page_text` (`require_user`, names every head); the editor's proposal uses the existing `propose` with the page's id and needs no new code; register in `crates/brain-kb/src/lib.rs`; passes the facade cases of T153
+- [ ] T168 [US10] Implement `crates/brain-kb/src/page_search.rs`: `find_pages` (tag, property, terms, expert), and `ask_with_prose` and `search_with_prose` that call `read::ask` and `read::search` unchanged and add the prose list after the claim hits and the gap line when only prose matched; `read.rs` is not edited; passes T153
+- [ ] T169 [US10] Implement `crates/brain-kb/src/json/page_text.rs` (register in `crates/brain-kb/src/json.rs`): page, version, statement, conflict and prose-hit views with the `own_text` marker, claim cards through `claim_json`; passes T154
+
+### Vault side of User Story 10 (separate pull requests in haex-vault; no domain logic)
+
+- [ ] T170 [US10] Vault, before the brain crates that use it are bumped there: add `pulldown-cmark` 0.13 (no default features, the version `brain-core` uses) to `haex-vault/src-tauri/Cargo.toml` and its lock; run `scripts/check-vault-versions.sh` against that lock to confirm no second version of any crate (FR-100)
+- [ ] T171 [US10] Vault: register the tools `brain_page_open`, `brain_page_history`, `brain_page_find`, `brain_graph` and `brain_page_save` of [contracts/chat-tools.md](contracts/chat-tools.md) in the brain module `haex-vault/src-tauri/src/brain/commands.rs`, with the assistant's `brain_page_save` going through the vault's approval path (rule 2), and offer the read operations (`open_page`, `page_history`, `find_pages`, `graph`) to external agents with the other read tools of T132, never `save_page_text` or `merge_page_text`; after T132
+- [ ] T172 [US10] Vault: its own spec in the vault repository for the wiki app, a built-in app in the launcher registered like `system.passwords` (`haex-vault/src/lib/wm/apps.ts` and `src/components/wm/appRoutes.ts`): page view with verified statements and own notes, claim cards, backlinks, graph, tag and property filter, editor with the proposal path, conflict and merge view, history; rendering with the vault's existing `marked` plus sanitising; this task only tracks that spec
+
+### Measurement and records
+
+- [ ] T173 [P] [US10] Measure a page edited a few hundred times and a text of 256 KiB: size of the version rows and the sync cost between two devices; record the result and whether the bound of FR-108 stays, in `docs/integration.md` (research "Open items" 10)
+- [ ] T174 [US10] Record in `specs/001-knowledge-grounded-experts/research.md` open item 9 as closed (outcome of T144), and update `specs/001-knowledge-grounded-experts/checklists/requirements.md` and `docs/integration.md` with what Story 10 built and what stays for later (templates, nested folders)
+
+---
+
 ## Phase 11: Polish & Cross-Cutting Concerns
 
 - [ ] T134 [P] Run every scenario of [quickstart.md](quickstart.md) as its integration test; run it by hand in the vault chat only when that workflow has a planned vault interface, and record deviations and deferred manual steps in `docs/integration.md` under "Open items"
@@ -364,12 +423,13 @@ Export, import, seeding adapters and their tool surface are a later milestone; d
 - **Minimal source storage**: T063a to T063e and T063l depend only on tasks above them and on none of T058 to T063, so they can run before or alongside those; T063i to T063k extend T058, T060, T062 and T063. T063c edits `0001_wiki.sql` and `0002_sources.sql` in place and must land before any vault applies them (T066).
 - **Migration files**: numbers follow build order (`0003_disagreements`, `0004_frames`, `0005_runs`) and are final once merged; a lower number is never added later (the runner refuses it).
 - **US9 (Phase 10)**: read interface is part of US1 and US2; access control after US2. The **Extended** vault change T131 must land before T132.
+- **US10 (Phase 10a)**: after US1 and US2 (claims, intake, store, `propose`); T144 first and its recorded outcome before everything else in the phase; tests T145 to T154 before the code they test. The **Extended** changes T156 to T158 and T165 are made before the code that depends on them (T159 onward). The schema T155 comes before T148 to T152 can pass and before T163. Vault tasks: T170 before the vault takes a brain build that uses `pulldown-cmark`, T171 after T132, T172 after T171.
 - **Polish (Phase 11)**: after the stories you intend to ship; T135 needs T050, T051 and T066; T140 needs the reference tasks of T105a and the sets T138 and T139.
 
 ### Within Each Story
 
 - Tests first and failing; types before validators; validators before intake; store before facade; facade before vault tools.
-- Every **Extended** change (T064, T065, T131) is made, with its callers, before the code that depends on it.
+- Every **Extended** change (T064, T065, T131, T156 to T158, T165) is made, with its callers, before the code that depends on it.
 
 ### Parallel Opportunities
 
@@ -379,6 +439,7 @@ Export, import, seeding adapters and their tool surface are a later milestone; d
 - US2 tests T071 to T076 in parallel; T077, T078, T081, T083 in parallel.
 - US3 tests T089 to T094 in parallel; T095, T097, T098, T101, T105 in parallel.
 - US4 T109 and T110 in parallel; US5 T114 to T117 in parallel.
+- US10 tests T145 to T154 in parallel after T144; T160 to T162 in parallel after T159 starts the parser module; T173 in parallel with the vault tasks.
 
 ### Parallel Example: User Story 1
 
@@ -410,6 +471,7 @@ Task: "schema/0001_wiki.sql and schema/0002_sources.sql"
 1. Foundation → US1 (MVP) → US2 (contradictions; knowledge base usable without a model) → US3 (the black hole task) → US4 (checks) → US5 (evaluation and training preparation) → US6 (research).
 2. US9 access control right after US2 if other agents should connect early.
 3. Stories 7 and 8 stay at constraints; their builds are a later milestone.
+4. US10 (browse and edit the wiki) after US2; T144 to T154 first, then the foundations T155 to T158, the core parser T159 to T162, the store T163 to T166, the facade T167 to T169, and the vault tasks T170 to T172 as separate pull requests there.
 
 ### Pull request grouping (suggested)
 
