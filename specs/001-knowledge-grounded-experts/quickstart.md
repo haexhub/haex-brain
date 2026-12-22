@@ -69,7 +69,9 @@ Integration test: `crates/brain-run/tests/story6_tests.rs`. In the vault: `brain
 
 Integration tests: `crates/brain-kb/tests/story10_tests.rs` (and `crates/brain-store/tests/` for versions and derived rows). In the vault: the wiki app and `brain_page_*`.
 
-1. Create a page, save a text with two `{{claim:id}}` references, one unreferenced sentence, a `[[Link]]`, a `#tag` and a property block. Expect: the referenced sentences verified with their claim cards, the other an own note; the target page lists the backlink; the tag and property filter find the page.
+Before step 1, create an expert and two pages (the source page and a link target). Add a source and integrate two claims through intake, then use the returned claim ids below.
+
+1. Save text on the source page with references to both integrated claim ids, one unreferenced sentence, a `[[Target page title]]` link, a `#tag` and a property block. Expect: the referenced sentences verified with their claim cards, the other an own note; the target page lists the backlink; the tag and property filter find the source page.
 2. Edit the text, remove the link, save. Expect: the earlier version still reads and still shows the link; the backlink is gone for the current version.
 3. Retire a referenced claim, remove another from the history. Expect: both references shown as retired and removed, saving not blocked.
 4. Propose a sentence with a source from the editor. Expect: an intake proposal, no claim and no reference until it is integrated.

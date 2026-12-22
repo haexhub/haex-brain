@@ -24,10 +24,10 @@ The user and the vault's own assistant act with their own rights (the assistant 
 | `propose` | claim draft (structured or free text), source reference or supplied text, optional expert and frame | `proposal_id`, stage, check results or rejection reason. Attributed to the caller's `Actor`, starts unrated, never integrated directly |
 | `proposals` | optional stage filter | For an agent, only that agent's proposals and their check results; the user may inspect all proposals |
 | `open_page` | page id, or expert and title | Head version(s) of the page with text, statements marked verified or own note, links, backlinks, unlinked mentions, tags, properties and a conflict flag with every head (Story 10). Prose is returned marked as the owner's own text |
-| `page_history` | page id | Versions with author, time, reason and parents |
+| `page_history` | page id | Earlier versions with text, author, time, reason and parents |
 | `find_pages` | tag, property, terms, expert | Pages; prose hits apart from claim hits, marked as own text |
 | `graph` | optional expert, page, depth | Pages and claims as nodes, links and references as edges |
-| `save_page_text` | page id, text, reason, parent version(s) | New page version or the refusal reason; user-authorized in the vault, and for the assistant through the vault's approval; unavailable to other agents |
+| `save_page_text` | page id, text, reason, one parent version id | New page version or the refusal reason; accepts exactly one parent and cannot merge conflict heads. User-authorized in the vault, and for the assistant through the vault's approval; unavailable to other agents |
 | `merge_page_text` | page id, text, all head version ids | A version naming every head as parent; the user's own action |
 | `add_page` | expert name, page title and kind | Creates an expert and its wiki when needed, then adds a page; user-authorized in the vault and unavailable to agents |
 
