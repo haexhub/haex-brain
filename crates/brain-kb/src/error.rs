@@ -26,10 +26,4 @@ pub enum KbError {
     Invalid(String),
 }
 
-impl From<rusqlite::Error> for KbError {
-    fn from(error: rusqlite::Error) -> Self {
-        KbError::Store(StoreError::Sql(error))
-    }
-}
-
 pub type KbResult<T> = Result<T, KbError>;

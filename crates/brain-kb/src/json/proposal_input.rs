@@ -26,8 +26,8 @@ use brain_core::claim::{
 use brain_core::ids::{ClaimId, RepositoryPath};
 use brain_core::intake::{Content, FrameBasis, FrameLink};
 use brain_core::lang::{BoundRelation, HedgeKind};
+use brain_store::db::Query;
 use brain_store::source_repo::SourceType;
-use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -268,16 +268,16 @@ fn quote(entry: &QuoteEntry) -> KbResult<QuoteInput> {
 /// [`crate::propose::propose`]. Malformed input is refused as invalid; a page that does not exist
 /// is not found.
 pub fn proposal_input(
-    conn: &Connection,
+    db: &mut impl Query,
     actor: &Actor,
     proposal: &Value,
 ) -> KbResult<ProposalInput> {
     let proposal = parse(proposal)?;
-    let page = find_page(conn, actor, &proposal.expert, &proposal.page)?;
+    let page = find_page(db, actor, &proposal.expert, &proposal.page)?;
     let mut frames = Vec::new();
     for frame in &proposal.frames {
         frames.push(FrameLink {
-            frame: find_page(conn, actor, &proposal.expert, &frame.page)?.id,
+            frame: find_page(db, actor, &proposal.expert, &frame.page)?.id,
             basis: if frame.inferred {
                 FrameBasis::Inferred
             } else {

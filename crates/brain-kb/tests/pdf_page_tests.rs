@@ -7,6 +7,7 @@ use brain_core::actor::Actor;
 use brain_core::ports::{FetchMetadata, Fetched, PdfText};
 use brain_kb::read::where_from;
 use brain_kb::sources::SourceRequest;
+use brain_store::db::Transactions;
 use brain_store::source_repo::SourceType;
 use common::*;
 
@@ -16,8 +17,8 @@ const FIRST_PAGE: &str = "Vorwort.\n\n";
 
 #[test]
 fn a_pdf_quote_records_the_page_that_holds_it() {
-    let (mut conn, world) = (db(), World::new());
-    let page = seed(&mut conn);
+    let (test, world) = (test_db(), World::new());
+    let page = seed(&test);
     world.permit.allow(PDF);
     world.fetch.respond(
         PDF,
@@ -44,8 +45,10 @@ fn a_pdf_quote_records_the_page_that_holds_it() {
         ty: SourceType::Pdf,
         file: None,
     };
-    let claim = integrate(&mut conn, &world, input);
-    let view = where_from(&conn, &world.env(), &Actor::User, claim).unwrap();
+    let claim = integrate(&test, &world, input);
+    let view = test
+        .read(|db| where_from(db, &world.env(), &Actor::User, claim))
+        .unwrap();
     let origin = view.origins().next().unwrap();
     assert_eq!(origin.quote.page, Some(2));
     assert_eq!(origin.version.page_count, Some(2));

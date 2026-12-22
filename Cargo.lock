@@ -195,6 +195,7 @@ dependencies = [
  "brain-core",
  "brain-sources",
  "brain-store",
+ "haex-crdt",
  "rusqlite",
  "serde",
  "serde_json",

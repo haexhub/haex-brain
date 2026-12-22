@@ -18,10 +18,9 @@ use brain_core::intake::{
 };
 use brain_core::ports::PdfText;
 use brain_core::quote::{evidence_excerpt, repository_excerpt};
-use brain_store::db::Raw;
+use brain_store::db::Transactions;
 use brain_store::fts;
 use brain_store::wiki_repo::{self, IntakeRecord, QuoteEvidence, Recorded};
-use rusqlite::Connection;
 use uuid::Uuid;
 
 use crate::access::require_propose;
@@ -72,19 +71,19 @@ pub struct ProposalOutcome {
 
 /// Runs a proposal through intake and records the decision.
 pub fn propose(
-    conn: &mut Connection,
+    db: &impl Transactions,
     env: &Env<'_>,
     actor: &Actor,
     input: ProposalInput,
 ) -> KbResult<ProposalOutcome> {
     require_propose(actor, "propose")?;
-    let page = wiki_repo::page(&mut Raw(conn), input.page)?;
+    let page = db.read(|r| -> KbResult<_> { Ok(wiki_repo::page(r, input.page)?) })?;
     for quote in &input.quotes {
         env.vocabulary.language(&quote.language)?;
     }
-    let cited = fetch_sources(conn, env, &input.quotes)?;
+    let cited = fetch_sources(db, env, &input.quotes)?;
     for c in cited.iter().filter(|c| !c.source.new_source) {
-        recheck_against(conn, env, &c.source)?;
+        db.write(|tx| recheck_against(tx, env, &c.source))?;
     }
     let materials: Vec<SourceMaterial<'_>> = cited
         .iter()
@@ -97,7 +96,8 @@ pub fn propose(
         })
         .collect();
     let draft = draft(actor, &input, &cited);
-    let existing = wiki_repo::existing_claims(&mut Raw(conn), page.wiki_id)?;
+    let existing =
+        db.read(|r| -> KbResult<_> { Ok(wiki_repo::existing_claims(r, page.wiki_id)?) })?;
     let now = env.clock.now();
     let ctx = Context {
         vocabulary: env.vocabulary,
@@ -128,24 +128,28 @@ pub fn propose(
         }
     }
     let proposal_id = Uuid::new_v4();
-    let recorded = wiki_repo::record_decision(
-        conn,
-        env.vocabulary.units(),
-        &IntakeRecord {
-            proposal_id,
-            revision_id: Uuid::new_v4(),
-            proposal: &proposal,
-            evidence: &evidence,
-            extractions: &extractions,
-            at: now,
-        },
-    )?;
-    match &recorded {
-        Recorded::NewClaim(claim) => fts::reindex_claim(conn, env.device, *claim)?,
-        Recorded::AttachedSupport { to } => fts::reindex_claim(conn, env.device, *to)?,
-        Recorded::Rejected | Recorded::Pending | Recorded::ReleasedExisting { .. } => {}
-    }
-    upkeep::run(conn, env)?;
+    // The decision and the index entry of its claim commit together.
+    let recorded = db.write(|tx| -> KbResult<_> {
+        let recorded = wiki_repo::record_decision(
+            tx,
+            env.vocabulary.units(),
+            &IntakeRecord {
+                proposal_id,
+                revision_id: Uuid::new_v4(),
+                proposal: &proposal,
+                evidence: &evidence,
+                extractions: &extractions,
+                at: now,
+            },
+        )?;
+        match &recorded {
+            Recorded::NewClaim(claim) => fts::reindex_claim(tx, env.device, *claim)?,
+            Recorded::AttachedSupport { to } => fts::reindex_claim(tx, env.device, *to)?,
+            Recorded::Rejected | Recorded::Pending | Recorded::ReleasedExisting { .. } => {}
+        }
+        Ok(recorded)
+    })?;
+    db.write(|tx| upkeep::run(tx, env))?;
     Ok(ProposalOutcome {
         proposal_id,
         stage: proposal.stage(),
@@ -166,7 +170,7 @@ struct Cited {
 }
 
 fn fetch_sources(
-    conn: &mut Connection,
+    db: &impl Transactions,
     env: &Env<'_>,
     quotes: &[QuoteInput],
 ) -> KbResult<Vec<Cited>> {
@@ -177,7 +181,7 @@ fn fetch_sources(
         }
         cited.push(Cited {
             request: quote.source.clone(),
-            source: fetch_and_record(conn, env, &quote.source, false)?,
+            source: fetch_and_record(db, env, &quote.source, false)?,
             language: quote.language.clone(),
         });
     }

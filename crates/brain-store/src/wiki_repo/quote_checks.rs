@@ -5,12 +5,13 @@
 use brain_core::ids::{QuoteId, SourceExtractionId, SourceVersionId};
 use brain_core::ports::Timestamp;
 use brain_core::recheck::{CheckOutcome, CheckResult, RecordedCheck};
-use rusqlite::{params, Connection};
+use haex_crdt::CrdtTransaction;
+use rusqlite::params;
 use uuid::Uuid;
 
 use super::quotes::read_quote;
 use crate::codec::{timestamp, uuid};
-use crate::db::{Query, Raw};
+use crate::db::Query;
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::history_removal::removal_marker;
 use crate::source_repo::{extraction, source_version};
@@ -41,10 +42,10 @@ pub struct StoredQuoteCheck {
 /// Appends a check of a stored quote. A verification or a missing quote names an extraction of
 /// the quote's own version; a changed source names another stored version of the same source,
 /// with its archive hash, and an extraction of that version.
-pub fn add_quote_check(conn: &Connection, new: &NewQuoteCheck<'_>) -> StoreResult<()> {
+pub fn add_quote_check(tx: &mut CrdtTransaction<'_>, new: &NewQuoteCheck<'_>) -> StoreResult<()> {
     let quote_id = new.quote.to_string();
-    let Some(quote) = read_quote(&mut Raw(conn), &quote_id)? else {
-        return Err(match removal_marker(&mut Raw(conn), &quote_id)? {
+    let Some(quote) = read_quote(tx, &quote_id)? else {
+        return Err(match removal_marker(tx, &quote_id)? {
             Some(_) => StoreError::Removed {
                 what: "quote",
                 id: quote_id,
@@ -61,8 +62,8 @@ pub fn add_quote_check(conn: &Connection, new: &NewQuoteCheck<'_>) -> StoreResul
             archive_hash,
             extraction,
         } => {
-            let old = source_version(&mut Raw(conn), quote.source_version)?;
-            let changed = source_version(&mut Raw(conn), *version)?;
+            let old = source_version(tx, quote.source_version)?;
+            let changed = source_version(tx, *version)?;
             if changed.source_id != old.source_id || changed.id == old.id {
                 return Err(invalid(
                     "observed version",
@@ -80,14 +81,14 @@ pub fn add_quote_check(conn: &Connection, new: &NewQuoteCheck<'_>) -> StoreResul
         CheckResult::Unreachable => None,
     };
     if let Some((version, observed_extraction)) = observed {
-        if extraction(&mut Raw(conn), observed_extraction)?.source_version != version {
+        if extraction(tx, observed_extraction)?.source_version != version {
             return Err(invalid(
                 "observed extraction",
                 "the extraction belongs to another version than the one observed",
             ));
         }
     }
-    conn.execute(
+    tx.execute(
         "INSERT INTO quote_check (id, quote_id, checked_at, checked_on_device, outcome,
                                   observed_source_version_id, observed_source_extraction_id,
                                   verifier_version)

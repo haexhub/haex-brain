@@ -17,14 +17,14 @@ use brain_core::lang::Vocabulary;
 use brain_core::package::license::LicenseStatus;
 use brain_core::ports::Timestamp;
 use brain_core::quote::{evidence_excerpt, extraction_fingerprint, ExtractedText};
+use brain_store::db::Transactions;
 use brain_store::source_repo::{
     self, NewExtraction, NewSource, NewSourceVersion, SourceKind, SourceType, StoredBlob,
 };
 use brain_store::wiki_repo::{self, NewExpert, NewPage, PageKind, QuoteEvidence};
-use rusqlite::Connection;
 use uuid::Uuid;
 
-use super::DEVICE;
+use super::{TestDb, DEVICE};
 
 pub const SOURCE_TEXT: &str = "Vorwort. Ein mathematisches Pendel mit der Länge l = 1,00 m und der Masse m = 0,50 kg wird im Schwerefeld mit g = 9,81 m/s² ausgelenkt. Ende.";
 pub const QUOTE: &str = "Ein mathematisches Pendel mit der Länge l = 1,00 m und der Masse m = 0,50 kg wird im Schwerefeld mit g = 9,81 m/s² ausgelenkt.";
@@ -63,30 +63,34 @@ pub const PAGE: u128 = 200;
 pub const FRAME: u128 = 201;
 
 /// An expert with its wiki, a concept page and a frame page.
-pub fn seed_wiki(conn: &mut Connection) {
-    wiki_repo::create_expert_with_wiki(
-        conn,
-        &NewExpert {
-            expert_id: uuid(1),
-            wiki_id: uuid(2),
-            name: "Physik",
-            domain_description: "Mechanik und Schwingungen",
-        },
-    )
+pub fn seed_wiki(test: &TestDb) {
+    test.write(|tx| {
+        wiki_repo::create_expert_with_wiki(
+            tx,
+            &NewExpert {
+                expert_id: uuid(1),
+                wiki_id: uuid(2),
+                name: "Physik",
+                domain_description: "Mechanik und Schwingungen",
+            },
+        )
+    })
     .unwrap();
     for (id, title, kind) in [
         (PAGE, "Pendel", PageKind::Concept),
         (FRAME, "SI-Einheiten", PageKind::Frame),
     ] {
-        wiki_repo::add_page(
-            conn,
-            &NewPage {
-                id: page_id(id),
-                wiki_id: uuid(2),
-                title,
-                kind,
-            },
-        )
+        test.write(|tx| {
+            wiki_repo::add_page(
+                tx,
+                &NewPage {
+                    id: page_id(id),
+                    wiki_id: uuid(2),
+                    title,
+                    kind,
+                },
+            )
+        })
         .unwrap();
     }
 }
@@ -95,30 +99,32 @@ pub fn unknown_license() -> LicenseStatus {
     LicenseStatus::Unknown
 }
 
-pub fn add_source(conn: &Connection, n: u128, locator: &str) -> SourceId {
-    add_source_keeping(conn, n, locator, false)
+pub fn add_source(test: &TestDb, n: u128, locator: &str) -> SourceId {
+    add_source_keeping(test, n, locator, false)
 }
 
 /// A source whose user asked to keep full copies.
-pub fn add_kept_source(conn: &Connection, n: u128, locator: &str) -> SourceId {
-    add_source_keeping(conn, n, locator, true)
+pub fn add_kept_source(test: &TestDb, n: u128, locator: &str) -> SourceId {
+    add_source_keeping(test, n, locator, true)
 }
 
-fn add_source_keeping(conn: &Connection, n: u128, locator: &str, keep: bool) -> SourceId {
+fn add_source_keeping(test: &TestDb, n: u128, locator: &str, keep: bool) -> SourceId {
     let id = source_id(n);
-    source_repo::add_source(
-        conn,
-        &NewSource {
-            id,
-            locator,
-            kind: SourceKind::Primary,
-            ty: SourceType::TextFile,
-            publisher_id: None,
-            license: &unknown_license(),
-            license_text_ref: None,
-            keep_full_copy: keep,
-        },
-    )
+    test.write(|tx| {
+        source_repo::add_source(
+            tx,
+            &NewSource {
+                id,
+                locator,
+                kind: SourceKind::Primary,
+                ty: SourceType::TextFile,
+                publisher_id: None,
+                license: &unknown_license(),
+                license_text_ref: None,
+                keep_full_copy: keep,
+            },
+        )
+    })
     .unwrap();
     id
 }
@@ -137,59 +143,62 @@ pub const EXTRACTOR: &str = "plain-text/1 (utf-8)";
 
 /// Fingerprints `bytes` as a plain-text version of `source`, records the extraction of their
 /// text, and returns the version id.
-pub fn add_version(conn: &Connection, source: SourceId, bytes: &[u8]) -> SourceVersionId {
-    let version = source_repo::add_source_version(
-        conn,
-        &NewSourceVersion {
-            source_id: source,
-            archive_hash: BlobId::of(bytes),
-            byte_size: Some(bytes.len() as u64),
-            content_type: Some("text/plain"),
-            retrieved_at: at(500_000),
-            retrieved_from: "file:notes.txt",
-            acquired_on_device: DEVICE,
-            revision: None,
-            page_count: None,
-        },
-    )
-    .unwrap()
-    .id;
-    add_extraction(conn, version, &String::from_utf8_lossy(bytes));
+pub fn add_version(test: &TestDb, source: SourceId, bytes: &[u8]) -> SourceVersionId {
+    let version = test
+        .write(|tx| {
+            source_repo::add_source_version(
+                tx,
+                &NewSourceVersion {
+                    source_id: source,
+                    archive_hash: BlobId::of(bytes),
+                    byte_size: Some(bytes.len() as u64),
+                    content_type: Some("text/plain"),
+                    retrieved_at: at(500_000),
+                    retrieved_from: "file:notes.txt",
+                    acquired_on_device: DEVICE,
+                    revision: None,
+                    page_count: None,
+                },
+            )
+        })
+        .unwrap()
+        .id;
+    add_extraction(test, version, &String::from_utf8_lossy(bytes));
     version
 }
 
 /// Records `bytes` as the full copy of `version`, with no separate text.
-pub fn add_full_copy(conn: &Connection, version: SourceVersionId, bytes: &[u8]) -> BlobId {
+pub fn add_full_copy(test: &TestDb, version: SourceVersionId, bytes: &[u8]) -> BlobId {
     let (hash, original) = blob_of(bytes);
-    source_repo::add_full_copy(
-        conn,
-        &source_repo::NewFullCopy {
-            source_version: version,
-            original: &original,
-            texts: &[],
-            requested_at: at(500_000),
-            made_on_device: DEVICE,
-        },
-    )
+    test.write(|tx| {
+        source_repo::add_full_copy(
+            tx,
+            &source_repo::NewFullCopy {
+                source_version: version,
+                original: &original,
+                texts: &[],
+                requested_at: at(500_000),
+                made_on_device: DEVICE,
+            },
+        )
+    })
     .unwrap();
     hash
 }
 
 /// Records the extraction of `text` from `version` and returns its id.
-pub fn add_extraction(
-    conn: &Connection,
-    version: SourceVersionId,
-    text: &str,
-) -> SourceExtractionId {
+pub fn add_extraction(test: &TestDb, version: SourceVersionId, text: &str) -> SourceExtractionId {
     let fingerprint = extraction_fingerprint(&ExtractedText::new(text), EXTRACTOR).unwrap();
-    source_repo::add_extraction(
-        conn,
-        &NewExtraction {
-            source_version: version,
-            path: None,
-            fingerprint: &fingerprint,
-        },
-    )
+    test.write(|tx| {
+        source_repo::add_extraction(
+            tx,
+            &NewExtraction {
+                source_version: version,
+                path: None,
+                fingerprint: &fingerprint,
+            },
+        )
+    })
     .unwrap()
 }
 
@@ -225,9 +234,9 @@ pub fn evidence_in(source_text: &str, proposal: &Proposal) -> Vec<QuoteEvidence>
 }
 
 /// A source with one version holding `SOURCE_TEXT`.
-pub fn seed_source(conn: &Connection) -> SourceVersionId {
-    let source = add_source(conn, 10, "file:notes.txt");
-    add_version(conn, source, SOURCE_TEXT.as_bytes())
+pub fn seed_source(test: &TestDb) -> SourceVersionId {
+    let source = add_source(test, 10, "file:notes.txt");
+    add_version(test, source, SOURCE_TEXT.as_bytes())
 }
 
 pub fn pendulum(mass: f64) -> StructuredValue {
@@ -377,52 +386,49 @@ pub fn user_rating(level: Level, reason: &str, seconds: i64) -> Rating {
     }
 }
 
-fn record_integrated(
-    conn: &mut Connection,
-    version: SourceVersionId,
-    draft: Draft,
-    n: u128,
-) -> ClaimId {
+fn record_integrated(test: &TestDb, version: SourceVersionId, draft: Draft, n: u128) -> ClaimId {
     let id = draft.claim_id;
     let proposal = integrated(version, draft, &[]);
     let evidence = evidence(&proposal);
-    wiki_repo::record_decision(
-        conn,
-        vocabulary().units(),
-        &wiki_repo::IntakeRecord {
-            proposal_id: uuid(5_000 + n),
-            revision_id: uuid(6_000 + n),
-            proposal: &proposal,
-            evidence: &evidence,
-            extractions: &[],
-            at: now(),
-        },
-    )
+    test.write(|tx| {
+        wiki_repo::record_decision(
+            tx,
+            vocabulary().units(),
+            &wiki_repo::IntakeRecord {
+                proposal_id: uuid(5_000 + n),
+                revision_id: uuid(6_000 + n),
+                proposal: &proposal,
+                evidence: &evidence,
+                extractions: &[],
+                at: now(),
+            },
+        )
+    })
     .unwrap();
     id
 }
 
 /// An integrated structured claim about the pendulum's mass.
 pub fn add_structured_claim(
-    conn: &mut Connection,
+    test: &TestDb,
     version: SourceVersionId,
     n: u128,
     mass: f64,
 ) -> ClaimId {
     let draft = draft(version, n, Content::Structured(pendulum(mass)));
-    record_integrated(conn, version, draft, n)
+    record_integrated(test, version, draft, n)
 }
 
 /// An integrated free-text opinion with the given text.
 pub fn add_free_text_claim(
-    conn: &mut Connection,
+    test: &TestDb,
     version: SourceVersionId,
     n: u128,
     text: &str,
 ) -> ClaimId {
     let mut draft = free_text_position(version, n);
     draft.content = Content::FreeText(text.to_owned());
-    record_integrated(conn, version, draft, n)
+    record_integrated(test, version, draft, n)
 }
 
 pub fn units() -> &'static brain_core::lang::UnitTable {
@@ -431,37 +437,31 @@ pub fn units() -> &'static brain_core::lang::UnitTable {
 
 /// Persists the decision of `proposal` under proposal id `n`.
 pub fn record(
-    conn: &mut Connection,
+    test: &TestDb,
     n: u128,
     proposal: &Proposal,
 ) -> Result<wiki_repo::Recorded, brain_store::StoreError> {
     let evidence = evidence(proposal);
-    wiki_repo::record_decision(
-        conn,
-        units(),
-        &wiki_repo::IntakeRecord {
-            proposal_id: uuid(n),
-            revision_id: uuid(n + 1_000),
-            proposal,
-            evidence: &evidence,
-            extractions: &[],
-            at: now(),
-        },
-    )
+    test.write(|tx| {
+        wiki_repo::record_decision(
+            tx,
+            units(),
+            &wiki_repo::IntakeRecord {
+                proposal_id: uuid(n),
+                revision_id: uuid(n + 1_000),
+                proposal,
+                evidence: &evidence,
+                extractions: &[],
+                at: now(),
+            },
+        )
+    })
 }
 
 /// A database with the expert, wiki and pages, and a source version holding `SOURCE_TEXT`.
-pub fn seeded() -> (Connection, SourceVersionId) {
-    let mut conn = super::db();
-    seed_wiki(&mut conn);
-    let version = seed_source(&conn);
-    (conn, version)
-}
-
-/// The data of [`seeded`] in a haex-crdt database, written through its plain connection.
-pub fn seeded_crdt(name: &str) -> (super::TestDb, Connection, SourceVersionId) {
-    let (test, mut conn) = super::crdt_db(name);
-    seed_wiki(&mut conn);
-    let version = seed_source(&conn);
-    (test, conn, version)
+pub fn seeded() -> (TestDb, SourceVersionId) {
+    let test = super::test_db();
+    seed_wiki(&test);
+    let version = seed_source(&test);
+    (test, version)
 }

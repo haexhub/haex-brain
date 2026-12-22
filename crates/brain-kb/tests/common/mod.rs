@@ -1,5 +1,5 @@
-//! Shared setup for the facade tests: a migrated in-memory database with two registered devices,
-//! fake ports, and a German text source with a quote about a pendulum.
+//! Shared setup for the facade tests: a haex-crdt database with two registered devices, fake
+//! ports, and a German text source with a quote about a pendulum.
 
 #![allow(dead_code)]
 
@@ -19,14 +19,15 @@ use brain_kb::pages::add_page;
 use brain_kb::propose::{propose, ProposalInput, ProposalOutcome, QuoteInput};
 use brain_kb::sources::SourceRequest;
 use brain_kb::Env;
-use brain_store::db::Raw;
-use brain_store::migrate;
+use brain_store::db::Transactions;
 use brain_store::source_repo::SourceType;
 use brain_store::wiki_repo::{self, PageKind, Recorded};
-use rusqlite::Connection;
 
-/// The `known_devices` table of the brain-store tests, created before the shared migrations.
-const KNOWN_DEVICES: &str = include_str!("../../../brain-store/tests/common/known_devices.sql");
+/// The haex-crdt test database of the brain-store tests, from its one file.
+#[path = "../../../brain-store/tests/common/crdt_db.rs"]
+mod crdt_db;
+
+pub use crdt_db::TestDb;
 
 pub const DEVICE: &str = "0b6c1a52-3f1e-4d34-9d3a-6c1b7e3c9a10";
 pub const OTHER_DEVICE: &str = "5f0e0c8a-9a52-4a0e-8c2f-0a5d9d5f7b11";
@@ -45,21 +46,9 @@ pub fn vocabulary() -> &'static Vocabulary {
     VOCABULARY.get_or_init(|| Vocabulary::builtin().unwrap())
 }
 
-pub fn db() -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.pragma_update(None, "foreign_keys", true).unwrap();
-    conn.execute_batch(KNOWN_DEVICES).unwrap();
-    for migration in migrate::shared_migrations().unwrap() {
-        conn.execute_batch(migration.sql).unwrap();
-    }
-    for device in [DEVICE, OTHER_DEVICE] {
-        conn.execute(
-            "INSERT INTO known_devices (vault_device_uuid) VALUES (?1)",
-            [device],
-        )
-        .unwrap();
-    }
-    conn
+/// A haex-crdt database with two registered devices.
+pub fn test_db() -> TestDb {
+    TestDb::with_devices("kb", &[DEVICE, OTHER_DEVICE])
 }
 
 /// The ports and data one test runs against.
@@ -142,8 +131,8 @@ pub fn next_second(world: &World) {
 }
 
 /// The physics wiki with the concept page "Pendel"; returns the page.
-pub fn seed(conn: &mut Connection) -> PageId {
-    add_page(conn, &Actor::User, "Physik", "Pendel", PageKind::Concept)
+pub fn seed(test: &TestDb) -> PageId {
+    test.write(|tx| add_page(tx, &Actor::User, "Physik", "Pendel", PageKind::Concept))
         .unwrap()
         .id
 }
@@ -211,8 +200,8 @@ pub fn cart(world: &World, page: PageId) -> ProposalInput {
 }
 
 /// Proposes as the user and returns the new claim.
-pub fn integrate(conn: &mut Connection, world: &World, input: ProposalInput) -> ClaimId {
-    let outcome = propose(conn, &world.env(), &Actor::User, input).unwrap();
+pub fn integrate(test: &TestDb, world: &World, input: ProposalInput) -> ClaimId {
+    let outcome = propose(test, &world.env(), &Actor::User, input).unwrap();
     new_claim(&outcome)
 }
 
@@ -223,11 +212,18 @@ pub fn new_claim(outcome: &ProposalOutcome) -> ClaimId {
     }
 }
 
-pub fn count(conn: &Connection, sql: &str) -> i64 {
-    conn.query_row(sql, [], |row| row.get(0)).unwrap()
+pub fn count(test: &TestDb, sql: &str) -> i64 {
+    test.count(sql, &[])
 }
 
 /// Whether the claim carries the re-check mark.
-pub fn marked_for_recheck(conn: &Connection, claim: ClaimId) -> bool {
-    wiki_repo::claim(&mut Raw(conn), claim).unwrap().recheck
+pub fn marked_for_recheck(test: &TestDb, claim: ClaimId) -> bool {
+    test.read(|db| wiki_repo::claim(db, claim)).unwrap().recheck
+}
+
+/// The one quote origin of a claim view.
+pub fn only_origin(view: &brain_kb::view::ClaimView) -> &brain_kb::view::QuoteOrigin {
+    let origins: Vec<&brain_kb::view::QuoteOrigin> = view.origins().collect();
+    assert_eq!(origins.len(), 1);
+    origins[0]
 }

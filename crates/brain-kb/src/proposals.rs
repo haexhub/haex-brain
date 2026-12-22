@@ -4,9 +4,8 @@
 
 use brain_core::actor::Actor;
 use brain_core::intake::Stage;
-use brain_store::db::Raw;
+use brain_store::db::Query;
 use brain_store::wiki_repo::{self, MadeBy, StoredProposal};
-use rusqlite::Connection;
 
 use crate::access::require_propose;
 use crate::error::KbResult;
@@ -15,7 +14,7 @@ use crate::error::KbResult;
 /// An agent is known by its name and the assistant by its kind, whatever level or model identity
 /// it proposed with.
 pub fn proposals(
-    conn: &Connection,
+    db: &mut impl Query,
     actor: &Actor,
     stage: Option<Stage>,
 ) -> KbResult<Vec<StoredProposal>> {
@@ -25,5 +24,5 @@ pub fn proposals(
         Actor::Assistant { .. } => MadeBy::Assistant,
         Actor::Agent { name, .. } => MadeBy::Agent(name),
     };
-    Ok(wiki_repo::proposals(&mut Raw(conn), made_by, stage)?)
+    Ok(wiki_repo::proposals(db, made_by, stage)?)
 }

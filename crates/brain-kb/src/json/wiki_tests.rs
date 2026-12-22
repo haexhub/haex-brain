@@ -1,5 +1,6 @@
 use brain_core::actor::Actor;
 use brain_core::ids::PageId;
+use brain_store::db::Transactions;
 use brain_store::wiki_repo::PageKind;
 use uuid::Uuid;
 
@@ -23,9 +24,11 @@ fn a_page_names_its_id_title_and_kind() {
 
 #[test]
 fn a_page_view_lists_each_claim_with_its_status_and_type() {
-    let (mut conn, world) = (db(), World::new());
-    let claim = world.claim(&mut conn);
-    let view = page_view(&conn, &Actor::User, claim.page.id).unwrap();
+    let (test, world) = (test_db(), World::new());
+    let claim = world.claim(&test);
+    let view = test
+        .read(|db| page_view(db, &Actor::User, claim.page.id))
+        .unwrap();
     assert_eq!(
         page_view_json(&view),
         json!({
@@ -42,8 +45,8 @@ fn a_page_view_lists_each_claim_with_its_status_and_type() {
 #[test]
 fn an_answer_or_search_lists_its_claims_and_gaps() {
     assert_eq!(claims_json(&[], &[]), json!({ "claims": [], "gaps": [] }));
-    let (mut conn, world) = (db(), World::new());
-    let claim = world.claim(&mut conn);
+    let (test, world) = (test_db(), World::new());
+    let claim = world.claim(&test);
     let gaps = vec!["Schwingungsdauer".to_owned()];
     assert_eq!(
         claims_json(std::slice::from_ref(&claim), &gaps),

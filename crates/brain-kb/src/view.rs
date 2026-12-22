@@ -10,11 +10,10 @@ use brain_core::intake::{Content, FrameLink};
 use brain_core::ports::Timestamp;
 use brain_core::recheck::{recheck_state, CheckResult, QuoteRecord, RecheckState, RecordedCheck};
 use brain_store::archive_report::{location_of, ArchiveLocation};
-use brain_store::db::Raw;
+use brain_store::db::Query;
 use brain_store::history_removal::{removal_marker, Reference, RemovedKind, RemovedMarker};
 use brain_store::source_repo::{self, StoredExtraction, StoredSource, StoredSourceVersion};
 use brain_store::wiki_repo::{self, QuoteRef, StoredPage, StoredQuote, StoredQuoteCheck};
-use rusqlite::Connection;
 
 use crate::env::Env;
 use crate::error::KbResult;
@@ -91,17 +90,15 @@ impl ClaimView {
 
 /// Reads a claim with its quotes and computes what is shown with it. Warnings for freshness are
 /// left to the caller, which knows whether it revalidated.
-pub fn claim_view(conn: &Connection, env: &Env<'_>, id: ClaimId) -> KbResult<ClaimView> {
-    let claim = wiki_repo::claim(&mut Raw(conn), id)?;
-    let page = wiki_repo::page(&mut Raw(conn), claim.page_id)?;
-    let content = wiki_repo::current_revision(&mut Raw(conn), id)?.map(|revision| revision.content);
-    let frames = wiki_repo::frames_of_claim(&mut Raw(conn), id)?;
-    let quotes = wiki_repo::quotes_of_claim(&mut Raw(conn), id)?
+pub fn claim_view(db: &mut impl Query, env: &Env<'_>, id: ClaimId) -> KbResult<ClaimView> {
+    let claim = wiki_repo::claim(db, id)?;
+    let page = wiki_repo::page(db, claim.page_id)?;
+    let content = wiki_repo::current_revision(db, id)?.map(|revision| revision.content);
+    let frames = wiki_repo::frames_of_claim(db, id)?;
+    let quotes = wiki_repo::quotes_of_claim(db, id)?
         .into_iter()
         .map(|quote| match quote {
-            QuoteRef::Present(quote) => {
-                Ok(QuoteView::Present(Box::new(origin(conn, env, *quote)?)))
-            }
+            QuoteRef::Present(quote) => Ok(QuoteView::Present(Box::new(origin(db, env, *quote)?))),
             QuoteRef::Removed(marker) => Ok(QuoteView::Removed(marker)),
         })
         .collect::<KbResult<Vec<_>>>()?;
@@ -113,7 +110,7 @@ pub fn claim_view(conn: &Connection, env: &Env<'_>, id: ClaimId) -> KbResult<Cla
         let mut dependencies = origin.relies_on.clone();
         let mut next = 0;
         while next < dependencies.len() {
-            for dependency in source_repo::relies_on(&mut Raw(conn), dependencies[next])? {
+            for dependency in source_repo::relies_on(db, dependencies[next])? {
                 if dependency != origin.source.id && !dependencies.contains(&dependency) {
                     dependencies.push(dependency);
                 }
@@ -168,21 +165,21 @@ pub(crate) fn confirmed_at(claim: &Claim, quotes: &[QuoteView]) -> Timestamp {
 }
 
 pub(crate) fn origin(
-    conn: &Connection,
+    db: &mut impl Query,
     env: &Env<'_>,
     quote: StoredQuote,
 ) -> KbResult<QuoteOrigin> {
-    let version = source_repo::source_version(&mut Raw(conn), quote.source_version)?;
-    let source = source_repo::source(&mut Raw(conn), version.source_id)?;
-    let extraction = source_repo::extraction(&mut Raw(conn), quote.source_extraction)?;
+    let version = source_repo::source_version(db, quote.source_version)?;
+    let source = source_repo::source(db, version.source_id)?;
+    let extraction = source_repo::extraction(db, quote.source_extraction)?;
     let recheck = recheck_state(
         &quote_record(&quote, &version),
-        &recorded_checks(conn, &quote)?,
+        &recorded_checks(db, &quote)?,
     );
     let mut removed_observations = Vec::new();
-    for check in wiki_repo::quote_checks(&mut Raw(conn), quote.id)? {
+    for check in wiki_repo::quote_checks(db, quote.id)? {
         if let Some(observed) = check.observed_version {
-            if let Some(marker) = removal_marker(&mut Raw(conn), &observed.to_string())? {
+            if let Some(marker) = removal_marker(db, &observed.to_string())? {
                 if marker.kind == RemovedKind::SourceVersion.as_str() {
                     removed_observations.push(marker);
                 }
@@ -191,17 +188,13 @@ pub(crate) fn origin(
     }
     let last = recheck.last_success();
     let verified_here = recheck.is_verified() && last.device == env.device;
-    let rating = current_rating(
-        env,
-        &source_repo::ratings(&mut Raw(conn), source.id)?,
-        &version,
-    );
-    let relies_on = source_repo::relies_on(&mut Raw(conn), source.id)?;
-    let full_copy = match source_repo::full_copy(&mut Raw(conn), version.id)? {
+    let rating = current_rating(env, &source_repo::ratings(db, source.id)?, &version);
+    let relies_on = source_repo::relies_on(db, source.id)?;
+    let full_copy = match source_repo::full_copy(db, version.id)? {
         Some(copy) => {
-            let held_here = source_repo::blob_location(&mut Raw(conn), env.device, &copy.original)?
+            let held_here = source_repo::blob_location(db, env.device, &copy.original)?
                 .is_some_and(|location| location.present);
-            let location = location_of(&mut Raw(conn), &copy.original, env.settings, env.clock)?;
+            let location = location_of(db, &copy.original, env.settings, env.clock)?;
             Some(FullCopyState {
                 hash: copy.original,
                 held_here,
@@ -236,16 +229,16 @@ pub(crate) fn quote_record(quote: &StoredQuote, version: &StoredSourceVersion) -
 
 /// The stored checks of a quote in the form the re-check decision reads.
 pub(crate) fn recorded_checks(
-    conn: &Connection,
+    db: &mut impl Query,
     quote: &StoredQuote,
 ) -> KbResult<Vec<RecordedCheck>> {
-    wiki_repo::quote_checks(&mut Raw(conn), quote.id)?
+    wiki_repo::quote_checks(db, quote.id)?
         .into_iter()
-        .map(|check| recorded(conn, check))
+        .map(|check| recorded(db, check))
         .collect()
 }
 
-fn recorded(conn: &Connection, check: StoredQuoteCheck) -> KbResult<RecordedCheck> {
+fn recorded(db: &mut impl Query, check: StoredQuoteCheck) -> KbResult<RecordedCheck> {
     use brain_core::recheck::CheckOutcome::*;
     let corrupt = || brain_store::StoreError::Corrupt {
         field: "quote_check",
@@ -264,10 +257,10 @@ fn recorded(conn: &Connection, check: StoredQuoteCheck) -> KbResult<RecordedChec
         },
         SourceChanged => {
             let version = check.observed_version.ok_or_else(corrupt)?;
-            let archive_hash = match source_repo::source_version(&mut Raw(conn), version) {
+            let archive_hash = match source_repo::source_version(db, version) {
                 Ok(version) => version.archive_hash,
                 Err(error) => match brain_store::history_removal::resolve(
-                    &mut Raw(conn),
+                    db,
                     RemovedKind::SourceVersion,
                     &version.to_string(),
                 )? {

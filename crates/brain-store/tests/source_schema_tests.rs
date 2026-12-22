@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{count, db, failure, rows, DEVICE, UNKNOWN_DEVICE};
+use common::{count, failure, plain_db, rows, DEVICE, UNKNOWN_DEVICE};
 use rusqlite::Connection;
 
 const HASH_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -53,7 +53,7 @@ const ADD_EXTRACTION: &str = "INSERT INTO source_extraction (id, source_version_
      VALUES (?1, ?2, ?3, ?4, ?5, 'quote-normalize/1')";
 
 fn seeded() -> Connection {
-    let conn = db();
+    let conn = plain_db();
     add_source(&conn, "s1", "file:notes.txt", "text_file");
     add_source(&conn, "s2", "file:copy.txt", "text_file");
     add_source(&conn, "r1", "https://example.org/repo.git", "repository");
@@ -73,7 +73,7 @@ fn remove(conn: &Connection, version: &str) {
 
 #[test]
 fn a_source_version_row_holds_no_content() {
-    let conn = db();
+    let conn = plain_db();
     let columns: Vec<String> = conn
         .prepare("SELECT name FROM pragma_table_info('source_version') ORDER BY cid")
         .unwrap()
@@ -223,7 +223,7 @@ fn a_source_version_never_changes_and_is_never_deleted_routinely() {
 
 #[test]
 fn a_blob_row_is_never_changed_or_deleted() {
-    let conn = db();
+    let conn = plain_db();
     add_blob(&conn, HASH_A);
     assert!(conn.execute("UPDATE blob SET size = 99", []).is_err());
     assert!(conn.execute("DELETE FROM blob", []).is_err());
@@ -369,7 +369,7 @@ fn a_license_is_either_known_with_all_its_terms_or_unknown_with_none() {
 
 #[test]
 fn a_source_kind_and_type_are_checked() {
-    let conn = db();
+    let conn = plain_db();
     let insert = "INSERT INTO source (id, origin_id, locator, kind, type, license_status) VALUES ('s', 's', 'l', ?1, ?2, 'unknown')";
     assert!(conn.execute(insert, ["tertiary", "web"]).is_err());
     assert!(conn.execute(insert, ["primary", "video"]).is_err());

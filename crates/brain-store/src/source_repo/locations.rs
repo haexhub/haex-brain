@@ -2,7 +2,8 @@
 //! keeps it current; the store only reads and writes the rows.
 
 use brain_core::ids::BlobId;
-use rusqlite::{params, Connection};
+use haex_crdt::CrdtTransaction;
+use rusqlite::params;
 
 use crate::db::Query;
 use crate::error::StoreResult;
@@ -16,12 +17,12 @@ pub struct BlobLocation {
 
 /// Records that `device` holds the file for `hash` at `path`, replacing an earlier record.
 pub fn record_blob_location(
-    conn: &Connection,
+    tx: &mut CrdtTransaction<'_>,
     device: &str,
     hash: &BlobId,
     path: &str,
 ) -> StoreResult<()> {
-    conn.execute(
+    tx.execute(
         "INSERT INTO blob_location_no_sync (sha256, vault_device_uuid, path_under_brain_folder, present)
          VALUES (?1, ?2, ?3, 1)
          ON CONFLICT (sha256, vault_device_uuid)
@@ -32,8 +33,12 @@ pub fn record_blob_location(
 }
 
 /// Records that `device` no longer holds the file. Without a record nothing changes.
-pub fn mark_blob_absent(conn: &Connection, device: &str, hash: &BlobId) -> StoreResult<()> {
-    conn.execute(
+pub fn mark_blob_absent(
+    tx: &mut CrdtTransaction<'_>,
+    device: &str,
+    hash: &BlobId,
+) -> StoreResult<()> {
+    tx.execute(
         "UPDATE blob_location_no_sync SET present = 0 WHERE sha256 = ?1 AND vault_device_uuid = ?2",
         params![hash.as_str(), device],
     )?;

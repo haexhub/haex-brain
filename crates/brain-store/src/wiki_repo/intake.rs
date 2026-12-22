@@ -1,6 +1,6 @@
-//! Persists one intake decision of `brain-core` in one transaction: the proposal with its checks
-//! and, when it was integrated, the claim with its first revision, quotes, frames and derivation
-//! (FR-005, FR-091). The store records what the checks decided; it decides nothing itself.
+//! Persists one intake decision of `brain-core` in the caller's transaction: the proposal with its
+//! checks and, when it was integrated, the claim with its first revision, quotes, frames and
+//! derivation (FR-005, FR-091). The store records what the checks decided; it decides nothing itself.
 //! The recorded proposals are read back with their stage and check results, filtered by actor
 //! and stage.
 
@@ -12,7 +12,8 @@ use brain_core::ids::{
 use brain_core::intake::{Check, Checked, Content, Disposition, FrameBasis, Proposal, Stage};
 use brain_core::lang::UnitTable;
 use brain_core::ports::Timestamp;
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use haex_crdt::CrdtTransaction;
+use rusqlite::params;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -20,7 +21,7 @@ use super::quotes::{insert_accepted, link_quote, QuoteEvidence};
 use super::revisions::{append_revision, current_key, Author, NewRevision};
 use super::{claim, insert_claim, release_as_fact};
 use crate::codec::{actor_columns, actor_from, from_json, timestamp, to_json, uuid};
-use crate::db::{Query, Raw};
+use crate::db::Query;
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::time;
 
@@ -58,21 +59,10 @@ pub enum Recorded {
     },
 }
 
-/// Writes everything of one intake decision atomically. When any write fails, nothing of the
-/// decision stays.
+/// Writes everything of one intake decision in the caller's transaction. When any write fails,
+/// the error is returned and the host's transaction rolls back, so nothing of the decision stays.
 pub fn record_decision(
-    conn: &mut Connection,
-    units: &UnitTable,
-    record: &IntakeRecord<'_>,
-) -> StoreResult<Recorded> {
-    let tx = conn.transaction()?;
-    let recorded = write(&tx, units, record)?;
-    tx.commit()?;
-    Ok(recorded)
-}
-
-fn write(
-    tx: &Transaction<'_>,
+    tx: &mut CrdtTransaction<'_>,
     units: &UnitTable,
     record: &IntakeRecord<'_>,
 ) -> StoreResult<Recorded> {
@@ -87,7 +77,7 @@ fn write(
 }
 
 fn integrate(
-    tx: &Transaction<'_>,
+    tx: &mut CrdtTransaction<'_>,
     units: &UnitTable,
     record: &IntakeRecord<'_>,
 ) -> StoreResult<(Recorded, Option<ClaimId>)> {
@@ -98,7 +88,7 @@ fn integrate(
     })?;
     let recorded = match &checked.disposition {
         Disposition::NewClaim(new) => {
-            validate_frame_links(&mut Raw(tx), &proposal.draft().frames)?;
+            validate_frame_links(tx, &proposal.draft().frames)?;
             insert_claim(tx, new)?;
             let draft = proposal.draft();
             append_revision(
@@ -131,7 +121,7 @@ fn integrate(
                 tx.execute(
                     "INSERT INTO claim_derivation (id, claim_id, from_claim_id)
                      VALUES (?1, ?2, ?3)",
-                    [
+                    params![
                         derive_claim_derivation_id(new.id, *from).to_string(),
                         new.id.to_string(),
                         from.to_string(),
@@ -141,18 +131,18 @@ fn integrate(
             Recorded::NewClaim(new.id)
         }
         Disposition::AttachSupport { to } => {
-            claim(&mut Raw(tx), *to)?;
+            claim(tx, *to)?;
             attach_quotes(tx, *to, checked, record.evidence)?;
             Recorded::AttachedSupport { to: *to }
         }
         Disposition::ReleaseExisting { to } => {
-            let target = claim(&mut Raw(tx), *to)?;
+            let target = claim(tx, *to)?;
             let draft = proposal.draft();
             let checked_key = match &draft.content {
                 Content::Structured(value) => duplicate_key(units, target.ty, value),
                 Content::FreeText(text) => free_text_key(target.ty, text),
             };
-            if current_key(&mut Raw(tx), *to)? != checked_key {
+            if current_key(tx, *to)? != checked_key {
                 return Err(invalid(
                     "decision",
                     "the existing claim changed after the duplicate check",
@@ -173,7 +163,7 @@ fn integrate(
 }
 
 fn attach_quotes(
-    tx: &Transaction<'_>,
+    tx: &mut CrdtTransaction<'_>,
     claim: ClaimId,
     checked: &Checked,
     evidence: &[QuoteEvidence],
@@ -325,7 +315,7 @@ fn verified_quotes_json(proposal: &Proposal) -> Value {
 type ProposalIdentity = (String, Option<String>, Option<String>, String, String);
 
 fn upsert_proposal(
-    tx: &Transaction<'_>,
+    tx: &mut CrdtTransaction<'_>,
     record: &IntakeRecord<'_>,
     claim_id: Option<ClaimId>,
 ) -> StoreResult<()> {
@@ -342,22 +332,20 @@ fn upsert_proposal(
     let id = record.proposal_id.to_string();
     let draft = draft_json(proposal);
     let source_ref = to_json(&sources);
-    let identity: Option<ProposalIdentity> = tx
-        .query_row(
-            "SELECT actor_kind, actor_ref, actor_level, claim_draft, source_ref
-             FROM proposal WHERE id = ?1",
-            [&id],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
-        )
-        .optional()?;
+    let identity: Option<ProposalIdentity> = tx.query_row(
+        "SELECT actor_kind, actor_ref, actor_level, claim_draft, source_ref
+         FROM proposal WHERE id = ?1",
+        &[&id],
+        |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        },
+    )?;
     match identity {
         Some(identity)
             if identity

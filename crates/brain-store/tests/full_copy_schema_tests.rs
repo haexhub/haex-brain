@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{db, failure, rows};
+use common::{failure, plain_db, rows};
 use rusqlite::Connection;
 
 const HASH_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -13,7 +13,7 @@ const HASH_T: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
 
 /// Two sources with a version each of the bytes `HASH_A`, and an extraction of each.
 fn seeded() -> Connection {
-    let conn = db();
+    let conn = plain_db();
     for (source, version, extraction) in [("s1", "v1", "e1"), ("s2", "v2", "e2")] {
         conn.execute(
             "INSERT INTO source (id, origin_id, locator, kind, type, license_status, keep_full_copy)

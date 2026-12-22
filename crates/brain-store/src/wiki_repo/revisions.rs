@@ -7,14 +7,14 @@ use brain_core::ids::{derive_structured_value_id, ClaimId};
 use brain_core::intake::Content;
 use brain_core::lang::UnitTable;
 use brain_core::ports::Timestamp;
-use rusqlite::{params, Connection, Row};
+use haex_crdt::CrdtTransaction;
+use rusqlite::{params, Row};
 use uuid::Uuid;
 
 use crate::codec::{
     enum_text, exists, from_json, parse_enum, timestamp, to_json, uuid, validate_structured,
-    with_savepoint,
 };
-use crate::db::{Query, Raw};
+use crate::db::Query;
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::time;
 
@@ -124,12 +124,12 @@ fn structured_columns(value: &StructuredValue) -> [Option<String>; 10] {
 }
 
 fn insert_structured(
-    conn: &Connection,
+    tx: &mut CrdtTransaction<'_>,
     revision: Uuid,
     value: &StructuredValue,
 ) -> StoreResult<()> {
     let columns = structured_columns(value);
-    conn.execute(
+    tx.execute(
         "INSERT INTO structured_value (id, claim_revision_id, subject, property, value, scope,
                                        qualifiers, polarity, qualification, bound_qualifiers,
                                        position, subject_key, property_key)
@@ -155,62 +155,57 @@ fn insert_structured(
 
 /// Appends a revision to a claim. The first revision has no parent; every later one names an
 /// existing revision of the same claim, so history is a DAG and nothing is replaced. The content
-/// keeps the class of its claim.
+/// keeps the class of its claim. The revision and its structured value are written in the
+/// caller's transaction; on an error the host rolls back both.
 pub fn append_revision(
-    conn: &Connection,
+    tx: &mut CrdtTransaction<'_>,
     units: &UnitTable,
     revision: &NewRevision<'_>,
 ) -> StoreResult<()> {
-    with_savepoint(conn, || {
-        if let Content::Structured(value) = revision.content {
-            validate_structured(value)?;
-        }
-        let id = revision.id.to_string();
-        if exists(
-            &mut Raw(conn),
-            "SELECT 1 FROM removed_content WHERE id = ?1",
-            &[&id],
-        )? {
-            return Err(StoreError::Removed {
-                what: "claim revision",
-                id,
-            });
-        }
-        let (class, ty) = super::claim_class(&mut Raw(conn), revision.claim_id)?;
-        if revision.content.class() != class {
-            return Err(invalid("content", format!("the claim is {class:?}")));
-        }
-        check_parent(&mut Raw(conn), revision)?;
-        let key = match revision.content {
-            Content::Structured(value) => duplicate_key(units, ty, value),
-            Content::FreeText(text) => free_text_key(ty, text),
-        };
-        let text = match revision.content {
-            Content::FreeText(text) => Some(text.as_str()),
-            Content::Structured(_) => None,
-        };
-        let (author_kind, author_ref) = revision.author.columns();
-        conn.execute(
-            "INSERT INTO claim_revision (id, claim_id, parent_revision_id, text, duplicate_key,
-                                         author_kind, author_ref, reason, at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![
-                revision.id.to_string(),
-                revision.claim_id.to_string(),
-                revision.parent.map(|p| p.to_string()),
-                text,
-                key,
-                author_kind,
-                author_ref,
-                revision.reason,
-                time::to_text(revision.at),
-            ],
-        )?;
-        if let Content::Structured(value) = revision.content {
-            insert_structured(conn, revision.id, value)?;
-        }
-        Ok(())
-    })
+    if let Content::Structured(value) = revision.content {
+        validate_structured(value)?;
+    }
+    let id = revision.id.to_string();
+    if exists(tx, "SELECT 1 FROM removed_content WHERE id = ?1", &[&id])? {
+        return Err(StoreError::Removed {
+            what: "claim revision",
+            id,
+        });
+    }
+    let (class, ty) = super::claim_class(tx, revision.claim_id)?;
+    if revision.content.class() != class {
+        return Err(invalid("content", format!("the claim is {class:?}")));
+    }
+    check_parent(tx, revision)?;
+    let key = match revision.content {
+        Content::Structured(value) => duplicate_key(units, ty, value),
+        Content::FreeText(text) => free_text_key(ty, text),
+    };
+    let text = match revision.content {
+        Content::FreeText(text) => Some(text.as_str()),
+        Content::Structured(_) => None,
+    };
+    let (author_kind, author_ref) = revision.author.columns();
+    tx.execute(
+        "INSERT INTO claim_revision (id, claim_id, parent_revision_id, text, duplicate_key,
+                                     author_kind, author_ref, reason, at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            revision.id.to_string(),
+            revision.claim_id.to_string(),
+            revision.parent.map(|p| p.to_string()),
+            text,
+            key,
+            author_kind,
+            author_ref,
+            revision.reason,
+            time::to_text(revision.at),
+        ],
+    )?;
+    if let Content::Structured(value) = revision.content {
+        insert_structured(tx, revision.id, value)?;
+    }
+    Ok(())
 }
 
 fn check_parent(db: &mut impl Query, revision: &NewRevision<'_>) -> StoreResult<()> {
@@ -438,8 +433,11 @@ pub struct StoredRendering {
     pub model_record_id: Option<String>,
 }
 
-pub fn add_rendering(conn: &Connection, rendering: &NewRendering<'_>) -> StoreResult<()> {
-    conn.execute(
+pub fn add_rendering(
+    tx: &mut CrdtTransaction<'_>,
+    rendering: &NewRendering<'_>,
+) -> StoreResult<()> {
+    tx.execute(
         "INSERT INTO rendering (id, claim_revision_id, text, language, machine_made, model_record_id)
          VALUES (?1, ?2, ?3, ?4, 1, ?5)",
         params![

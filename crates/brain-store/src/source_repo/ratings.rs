@@ -2,7 +2,8 @@
 
 use brain_core::credibility::{RatedBy, Rating};
 use brain_core::ids::{derive_relies_on_id, SourceId};
-use rusqlite::{params, Connection};
+use haex_crdt::CrdtTransaction;
+use rusqlite::params;
 use uuid::Uuid;
 
 use crate::codec::{enum_text, from_json, parse_enum, timestamp, to_json, uuid};
@@ -12,7 +13,7 @@ use crate::time;
 
 /// Appends one rating to the history of a source (FR-009). Nothing is replaced.
 pub fn add_rating(
-    conn: &Connection,
+    tx: &mut CrdtTransaction<'_>,
     id: Uuid,
     source: SourceId,
     rating: &Rating,
@@ -21,7 +22,7 @@ pub fn add_rating(
         RatedBy::Rule(rule) => ("rule", Some(rule.as_str())),
         RatedBy::User => ("user", None),
     };
-    conn.execute(
+    tx.execute(
         "INSERT INTO credibility_rating (id, source_id, level, reasons, set_by, rule_id, at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
@@ -70,11 +71,15 @@ pub fn ratings(db: &mut impl Query, source: SourceId) -> StoreResult<Vec<Rating>
 }
 
 /// Records that `source` relies on `primary`; recording it again changes nothing.
-pub fn add_relies_on(conn: &Connection, source: SourceId, primary: SourceId) -> StoreResult<()> {
-    conn.execute(
+pub fn add_relies_on(
+    tx: &mut CrdtTransaction<'_>,
+    source: SourceId,
+    primary: SourceId,
+) -> StoreResult<()> {
+    tx.execute(
         "INSERT INTO relies_on (id, source_id, primary_source_id) VALUES (?1, ?2, ?3)
          ON CONFLICT (source_id, primary_source_id) DO NOTHING",
-        [
+        params![
             derive_relies_on_id(source, primary).to_string(),
             source.to_string(),
             primary.to_string(),

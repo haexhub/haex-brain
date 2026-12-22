@@ -8,12 +8,13 @@ use brain_core::ids::{
     SourceVersionId,
 };
 use brain_core::ports::Timestamp;
-use rusqlite::{params, Connection};
+use haex_crdt::CrdtTransaction;
+use rusqlite::params;
 
 use super::{blob_id, source_version, StoredBlob};
-use crate::codec::{timestamp, uuid, with_savepoint};
-use crate::db::{Query, Raw};
-use crate::error::{invalid, StoreResult};
+use crate::codec::{timestamp, uuid};
+use crate::db::Query;
+use crate::error::{invalid, not_found, StoreResult};
 use crate::time;
 
 #[derive(Debug, Clone)]
@@ -37,16 +38,18 @@ pub struct StoredFullCopy {
     pub made_on_device: String,
 }
 
-/// Records the files of a full copy in one step. Refused unless the version's source asks for a
-/// full copy, and for a repository version. Recording it again adds texts of new extractions and
-/// leaves the rest as it is.
-pub fn add_full_copy(conn: &Connection, copy: &NewFullCopy<'_>) -> StoreResult<()> {
-    let version = source_version(&mut Raw(conn), copy.source_version)?;
-    let (keep, source_type): (bool, String) = conn.query_row(
-        "SELECT keep_full_copy, type FROM source WHERE id = ?1",
-        [version.source_id.to_string()],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
+/// Records the files of a full copy in the caller's transaction. Refused unless the version's
+/// source asks for a full copy, and for a repository version. Recording it again adds texts of
+/// new extractions and leaves the rest as it is.
+pub fn add_full_copy(tx: &mut CrdtTransaction<'_>, copy: &NewFullCopy<'_>) -> StoreResult<()> {
+    let version = source_version(tx, copy.source_version)?;
+    let (keep, source_type): (bool, String) = tx
+        .query_row(
+            "SELECT keep_full_copy, type FROM source WHERE id = ?1",
+            &[&version.source_id.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?
+        .ok_or_else(|| not_found("source", version.source_id))?;
     if !keep {
         return Err(invalid(
             "full copy",
@@ -60,52 +63,52 @@ pub fn add_full_copy(conn: &Connection, copy: &NewFullCopy<'_>) -> StoreResult<(
         ));
     }
     let id = copy.source_version.to_string();
-    with_savepoint(conn, || {
-        ensure_blob(conn, copy.original)?;
-        conn.execute(
-            "INSERT INTO full_copy (id, source_version_id, original_blob, requested_at,
-                                    made_on_device)
-             VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT (source_version_id) DO NOTHING",
+    ensure_blob(tx, copy.original)?;
+    tx.execute(
+        "INSERT INTO full_copy (id, source_version_id, original_blob, requested_at,
+                                made_on_device)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (source_version_id) DO NOTHING",
+        params![
+            derive_full_copy_id(copy.source_version).to_string(),
+            id,
+            copy.original.hash.as_str(),
+            time::to_text(copy.requested_at),
+            copy.made_on_device,
+        ],
+    )?;
+    for (extraction, text) in copy.texts {
+        ensure_blob(tx, text)?;
+        tx.execute(
+            "INSERT INTO full_copy_extraction (id, source_version_id, source_extraction_id,
+                                               text_blob)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (source_version_id, source_extraction_id) DO NOTHING",
             params![
-                derive_full_copy_id(copy.source_version).to_string(),
+                derive_full_copy_extraction_id(copy.source_version, *extraction).to_string(),
                 id,
-                copy.original.hash.as_str(),
-                time::to_text(copy.requested_at),
-                copy.made_on_device,
+                extraction.to_string(),
+                text.hash.as_str()
             ],
         )?;
-        for (extraction, text) in copy.texts {
-            ensure_blob(conn, text)?;
-            conn.execute(
-                "INSERT INTO full_copy_extraction (id, source_version_id, source_extraction_id,
-                                                   text_blob)
-                 VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT (source_version_id, source_extraction_id) DO NOTHING",
-                params![
-                    derive_full_copy_extraction_id(copy.source_version, *extraction).to_string(),
-                    id,
-                    extraction.to_string(),
-                    text.hash.as_str()
-                ],
-            )?;
-        }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 /// Records a blob row, or checks that the existing row for this hash has the same size.
-fn ensure_blob(conn: &Connection, blob: &StoredBlob) -> StoreResult<()> {
+fn ensure_blob(tx: &mut CrdtTransaction<'_>, blob: &StoredBlob) -> StoreResult<()> {
     let size = i64::try_from(blob.size).map_err(|_| invalid("blob size", "too large"))?;
-    conn.execute(
+    tx.execute(
         "INSERT INTO blob (sha256, size) VALUES (?1, ?2) ON CONFLICT (sha256) DO NOTHING",
         params![blob.hash.as_str(), size],
     )?;
-    let stored: i64 = conn.query_row(
-        "SELECT size FROM blob WHERE sha256 = ?1",
-        [blob.hash.as_str()],
-        |row| row.get(0),
-    )?;
+    let stored: i64 = tx
+        .query_row(
+            "SELECT size FROM blob WHERE sha256 = ?1",
+            &[&blob.hash.as_str()],
+            |row| row.get(0),
+        )?
+        .ok_or_else(|| not_found("blob", &blob.hash))?;
     if stored != size {
         return Err(invalid(
             "blob size",

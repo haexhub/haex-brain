@@ -1,20 +1,19 @@
 //! The source repository: sources with their license and full-copy request, version
-//! fingerprints derived from source and archive hash, extractions, full copies with shared blob
-//! rows and rating history (T030, T048, T063g, FR-006, FR-007, FR-008, FR-096).
+//! fingerprints derived from source and archive hash, extractions and full copies with shared blob
+//! rows (T030, T048, T063g, FR-006, FR-007, FR-096); ratings and chains are in
+//! `source_rating_tests.rs`.
 
 mod common;
 
-use brain_core::credibility::{Level, RatedBy, Rating};
 use brain_core::ids::{BlobId, SourceId, SourceVersionId};
 use brain_core::package::license::{KnownLicense, LicenseStatus};
-use brain_store::db::Raw;
+use brain_store::db::Transactions;
 use brain_store::source_repo::{
     self, NewFullCopy, NewSource, NewSourceVersion, SourceKind, SourceType, StoredBlob,
 };
 use brain_store::StoreError;
 use common::fixtures::*;
-use common::{count, crdt_db, db, read_both, rows, DEVICE};
-use rusqlite::Connection;
+use common::{read_both, test_db, TestDb, DEVICE};
 
 fn version<'a>(source: SourceId, bytes: &[u8]) -> NewSourceVersion<'a> {
     NewSourceVersion {
@@ -31,27 +30,29 @@ fn version<'a>(source: SourceId, bytes: &[u8]) -> NewSourceVersion<'a> {
 }
 
 fn full_copy(
-    conn: &Connection,
+    test: &TestDb,
     version: SourceVersionId,
     original: &StoredBlob,
 ) -> Result<(), StoreError> {
-    source_repo::add_full_copy(
-        conn,
-        &NewFullCopy {
-            source_version: version,
-            original,
-            texts: &[],
-            requested_at: at(600_000),
-            made_on_device: DEVICE,
-        },
-    )
+    test.write(|tx| {
+        source_repo::add_full_copy(
+            tx,
+            &NewFullCopy {
+                source_version: version,
+                original,
+                texts: &[],
+                requested_at: at(600_000),
+                made_on_device: DEVICE,
+            },
+        )
+    })
 }
 
 // ---- sources and licenses ----
 
 #[test]
 fn a_known_license_round_trips_with_every_term() {
-    let (test, conn) = crdt_db("a-known-license-round");
+    let test = test_db();
     let license = LicenseStatus::Known(KnownLicense {
         name: "CC-BY-SA-4.0".into(),
         allows_redistribution: true,
@@ -59,19 +60,21 @@ fn a_known_license_round_trips_with_every_term() {
         requires_attribution: true,
         requires_share_alike: true,
     });
-    source_repo::add_source(
-        &conn,
-        &NewSource {
-            id: source_id(1),
-            locator: "HTTPS://Example.ORG:443/doc/#top",
-            kind: SourceKind::Secondary,
-            ty: SourceType::Web,
-            publisher_id: Some("pub-1"),
-            license: &license,
-            license_text_ref: Some("LICENSE"),
-            keep_full_copy: true,
-        },
-    )
+    test.write(|tx| {
+        source_repo::add_source(
+            tx,
+            &NewSource {
+                id: source_id(1),
+                locator: "HTTPS://Example.ORG:443/doc/#top",
+                kind: SourceKind::Secondary,
+                ty: SourceType::Web,
+                publisher_id: Some("pub-1"),
+                license: &license,
+                license_text_ref: Some("LICENSE"),
+                keep_full_copy: true,
+            },
+        )
+    })
     .unwrap();
     let stored = read_both!(test, |db| source_repo::source(db, source_id(1))).unwrap();
     assert_eq!(stored.license, license);
@@ -106,17 +109,17 @@ fn a_known_license_round_trips_with_every_term() {
 
 #[test]
 fn an_unknown_license_stays_unknown() {
-    let conn = db();
-    let id = add_source(&conn, 1, "file:notes.txt");
-    let stored = source_repo::source(&mut Raw(&conn), id).unwrap();
+    let test = test_db();
+    let id = add_source(&test, 1, "file:notes.txt");
+    let stored = test.read(|db| source_repo::source(db, id)).unwrap();
     assert_eq!(stored.license, LicenseStatus::Unknown);
     assert_eq!(stored.license.statement(), "unknown");
 }
 
 #[test]
 fn the_license_can_be_established_later_but_not_the_identity() {
-    let conn = db();
-    let id = add_source(&conn, 1, "file:notes.txt");
+    let test = test_db();
+    let id = add_source(&test, 1, "file:notes.txt");
     let known = LicenseStatus::Known(KnownLicense {
         name: "MIT".into(),
         allows_redistribution: true,
@@ -124,15 +127,16 @@ fn the_license_can_be_established_later_but_not_the_identity() {
         requires_attribution: true,
         requires_share_alike: false,
     });
-    source_repo::set_license(&conn, id, &known, Some("LICENSE.txt")).unwrap();
-    let stored = source_repo::source(&mut Raw(&conn), id).unwrap();
+    test.write(|tx| source_repo::set_license(tx, id, &known, Some("LICENSE.txt")))
+        .unwrap();
+    let stored = test.read(|db| source_repo::source(db, id)).unwrap();
     assert_eq!(stored.license, known);
     assert_eq!(stored.license_text_ref.as_deref(), Some("LICENSE.txt"));
 }
 
 #[test]
 fn an_unknown_source_is_not_found() {
-    let (test, _) = crdt_db("an-unknown-source-is");
+    let test = test_db();
     let result = read_both!(test, |db| source_repo::source(db, source_id(404)));
     assert!(
         matches!(result, Err(StoreError::NotFound { what: "source", .. })),
@@ -144,11 +148,13 @@ fn an_unknown_source_is_not_found() {
 
 #[test]
 fn a_version_id_is_derived_from_the_source_and_the_archive_hash_and_its_fingerprint_round_trips() {
-    let (test, conn) = crdt_db("a-version-id-is");
-    let source = add_source(&conn, 1, "file:notes.txt");
+    let test = test_db();
+    let source = add_source(&test, 1, "file:notes.txt");
     let mut new = version(source, b"alpha");
     new.page_count = Some(3);
-    let added = source_repo::add_source_version(&conn, &new).unwrap();
+    let added = test
+        .write(|tx| source_repo::add_source_version(tx, &new))
+        .unwrap();
     assert!(added.created);
     assert_eq!(
         added.id,
@@ -172,11 +178,13 @@ fn a_version_id_is_derived_from_the_source_and_the_archive_hash_and_its_fingerpr
 
 #[test]
 fn a_version_without_a_content_type_reads_back_without_one() {
-    let (test, conn) = crdt_db("a-version-without-a");
-    let source = add_source(&conn, 1, "file:notes.txt");
+    let test = test_db();
+    let source = add_source(&test, 1, "file:notes.txt");
     let mut new = version(source, b"alpha");
     new.content_type = None;
-    let added = source_repo::add_source_version(&conn, &new).unwrap();
+    let added = test
+        .write(|tx| source_repo::add_source_version(tx, &new))
+        .unwrap();
     assert_eq!(
         read_both!(test, |db| source_repo::source_version(db, added.id))
             .unwrap()
@@ -187,26 +195,30 @@ fn a_version_without_a_content_type_reads_back_without_one() {
 
 #[test]
 fn a_version_stores_no_content_and_no_blob() {
-    let conn = db();
-    let source = add_source(&conn, 1, "file:notes.txt");
-    source_repo::add_source_version(&conn, &version(source, b"fetched bytes")).unwrap();
-    assert_eq!(rows(&conn, "blob"), 0);
-    assert_eq!(rows(&conn, "full_copy"), 0);
+    let test = test_db();
+    let source = add_source(&test, 1, "file:notes.txt");
+    test.write(|tx| source_repo::add_source_version(tx, &version(source, b"fetched bytes")))
+        .unwrap();
+    assert_eq!(test.rows("blob"), 0);
+    assert_eq!(test.rows("full_copy"), 0);
 }
 
 #[test]
 fn identical_bytes_from_different_sources_are_distinct_versions() {
-    let conn = db();
-    let first = add_source(&conn, 1, "file:a.txt");
-    let second = add_source(&conn, 2, "file:b.txt");
-    let one = source_repo::add_source_version(&conn, &version(first, b"same bytes")).unwrap();
-    let two = source_repo::add_source_version(&conn, &version(second, b"same bytes")).unwrap();
+    let test = test_db();
+    let first = add_source(&test, 1, "file:a.txt");
+    let second = add_source(&test, 2, "file:b.txt");
+    let one = test
+        .write(|tx| source_repo::add_source_version(tx, &version(first, b"same bytes")))
+        .unwrap();
+    let two = test
+        .write(|tx| source_repo::add_source_version(tx, &version(second, b"same bytes")))
+        .unwrap();
 
     assert_ne!(one.id, two.id);
     assert!(one.created && two.created);
     assert_eq!(
-        count(
-            &conn,
+        test.count(
             "SELECT count(*) FROM source_version WHERE archive_hash = ?1",
             &[&BlobId::of(b"same bytes").as_str()]
         ),
@@ -216,25 +228,33 @@ fn identical_bytes_from_different_sources_are_distinct_versions() {
 
 #[test]
 fn the_same_bytes_under_the_same_source_are_one_version() {
-    let conn = db();
-    let source = add_source(&conn, 1, "file:a.txt");
-    let first = source_repo::add_source_version(&conn, &version(source, b"alpha")).unwrap();
-    let again = source_repo::add_source_version(&conn, &version(source, b"alpha")).unwrap();
+    let test = test_db();
+    let source = add_source(&test, 1, "file:a.txt");
+    let first = test
+        .write(|tx| source_repo::add_source_version(tx, &version(source, b"alpha")))
+        .unwrap();
+    let again = test
+        .write(|tx| source_repo::add_source_version(tx, &version(source, b"alpha")))
+        .unwrap();
     assert_eq!(again.id, first.id);
     assert!(!again.created);
-    assert_eq!(rows(&conn, "source_version"), 1);
+    assert_eq!(test.rows("source_version"), 1);
 }
 
 #[test]
 fn changed_content_adds_a_version_and_keeps_the_earlier_one() {
-    let (test, conn) = crdt_db("changed-content-adds-a");
-    let source = add_source(&conn, 1, "file:a.txt");
+    let test = test_db();
+    let source = add_source(&test, 1, "file:a.txt");
     let mut first = version(source, b"first state");
     first.retrieved_at = at(100);
-    let one = source_repo::add_source_version(&conn, &first).unwrap();
+    let one = test
+        .write(|tx| source_repo::add_source_version(tx, &first))
+        .unwrap();
     let mut second = version(source, b"second state");
     second.retrieved_at = at(200);
-    let two = source_repo::add_source_version(&conn, &second).unwrap();
+    let two = test
+        .write(|tx| source_repo::add_source_version(tx, &second))
+        .unwrap();
 
     assert_ne!(one.id, two.id);
     let versions = read_both!(test, |db| source_repo::versions_of(db, source)).unwrap();
@@ -246,12 +266,12 @@ fn changed_content_adds_a_version_and_keeps_the_earlier_one() {
 
 #[test]
 fn a_document_version_needs_a_byte_size_sqlite_can_hold() {
-    let conn = db();
-    let source = add_source(&conn, 1, "file:a.txt");
+    let test = test_db();
+    let source = add_source(&test, 1, "file:a.txt");
     let mut new = version(source, b"alpha");
     for size in [None, Some(u64::MAX)] {
         new.byte_size = size;
-        let result = source_repo::add_source_version(&conn, &new);
+        let result = test.write(|tx| source_repo::add_source_version(tx, &new));
         assert!(
             matches!(
                 result,
@@ -263,7 +283,7 @@ fn a_document_version_needs_a_byte_size_sqlite_can_hold() {
             "{size:?}: {result:?}"
         );
     }
-    assert_eq!(rows(&conn, "source_version"), 0);
+    assert_eq!(test.rows("source_version"), 0);
 }
 
 const COMMIT: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f001122334";
@@ -284,22 +304,26 @@ fn repository_version<'a>(
 
 #[test]
 fn a_repository_version_records_its_exact_commit_and_no_size() {
-    let conn = db();
+    let test = test_db();
     let locator = "https://example.org/repo.git";
-    let source = repository_source(&conn, 1, locator);
-    let added =
-        source_repo::add_source_version(&conn, &repository_version(source, locator, COMMIT))
-            .unwrap();
-    let stored = source_repo::source_version(&mut Raw(&conn), added.id).unwrap();
+    let source = repository_source(&test, 1, locator);
+    let added = test
+        .write(|tx| {
+            source_repo::add_source_version(tx, &repository_version(source, locator, COMMIT))
+        })
+        .unwrap();
+    let stored = test
+        .read(|db| source_repo::source_version(db, added.id))
+        .unwrap();
     assert_eq!(stored.revision.as_deref(), Some(COMMIT));
     assert_eq!((stored.byte_size, stored.content_type), (None, None));
 }
 
 #[test]
 fn a_repository_version_must_be_the_record_of_its_own_locator_and_commit() {
-    let conn = db();
+    let test = test_db();
     let locator = "https://example.org/repo.git";
-    let source = repository_source(&conn, 1, locator);
+    let source = repository_source(&test, 1, locator);
     let other_commit = "1f1e2d3c4b5a69788796a5b4c3d2e1f001122334";
     let wrong = [
         repository_version(source, "https://example.org/other.git", COMMIT),
@@ -318,45 +342,51 @@ fn a_repository_version_must_be_the_record_of_its_own_locator_and_commit() {
     ];
     for new in &wrong {
         assert!(
-            source_repo::add_source_version(&conn, new).is_err(),
+            test.write(|tx| source_repo::add_source_version(tx, new))
+                .is_err(),
             "{new:?}"
         );
     }
-    assert_eq!(rows(&conn, "source_version"), 0);
+    assert_eq!(test.rows("source_version"), 0);
 }
 
-fn repository_source(conn: &Connection, n: u128, locator: &str) -> SourceId {
+fn repository_source(test: &TestDb, n: u128, locator: &str) -> SourceId {
     let id = source_id(n);
-    source_repo::add_source(
-        conn,
-        &NewSource {
-            id,
-            locator,
-            kind: SourceKind::Primary,
-            ty: SourceType::Repository,
-            publisher_id: None,
-            license: &unknown_license(),
-            license_text_ref: None,
-            keep_full_copy: false,
-        },
-    )
+    test.write(|tx| {
+        source_repo::add_source(
+            tx,
+            &NewSource {
+                id,
+                locator,
+                kind: SourceKind::Primary,
+                ty: SourceType::Repository,
+                publisher_id: None,
+                license: &unknown_license(),
+                license_text_ref: None,
+                keep_full_copy: false,
+            },
+        )
+    })
     .unwrap();
     id
 }
 
 #[test]
 fn a_repository_version_gets_no_full_copy_even_when_one_is_requested() {
-    let conn = db();
+    let test = test_db();
     let locator = "https://example.org/repo.git";
-    let source = repository_source(&conn, 1, locator);
-    source_repo::set_keep_full_copy(&conn, source, true).unwrap();
+    let source = repository_source(&test, 1, locator);
+    test.write(|tx| source_repo::set_keep_full_copy(tx, source, true))
+        .unwrap();
     let new = repository_version(source, locator, COMMIT);
-    let added = source_repo::add_source_version(&conn, &new).unwrap();
+    let added = test
+        .write(|tx| source_repo::add_source_version(tx, &new))
+        .unwrap();
     let record = StoredBlob {
         hash: new.archive_hash.clone(),
         size: 1,
     };
-    let result = full_copy(&conn, added.id, &record);
+    let result = full_copy(&test, added.id, &record);
     assert!(
         matches!(
             result,
@@ -367,13 +397,14 @@ fn a_repository_version_gets_no_full_copy_even_when_one_is_requested() {
         ),
         "{result:?}"
     );
-    assert_eq!((rows(&conn, "full_copy"), rows(&conn, "blob")), (0, 0));
+    assert_eq!((test.rows("full_copy"), test.rows("blob")), (0, 0));
 }
 
 #[test]
 fn a_version_of_an_unknown_source_is_refused() {
-    let conn = db();
-    let result = source_repo::add_source_version(&conn, &version(source_id(404), b"orphan"));
+    let test = test_db();
+    let result =
+        test.write(|tx| source_repo::add_source_version(tx, &version(source_id(404), b"orphan")));
     assert!(
         matches!(result, Err(StoreError::NotFound { what: "source", .. })),
         "{result:?}"
@@ -384,12 +415,14 @@ fn a_version_of_an_unknown_source_is_refused() {
 
 #[test]
 fn a_full_copy_is_kept_only_when_the_user_asked_for_one() {
-    let conn = db();
-    let source = add_source(&conn, 1, "file:a.txt");
-    let added = source_repo::add_source_version(&conn, &version(source, b"alpha")).unwrap();
+    let test = test_db();
+    let source = add_source(&test, 1, "file:a.txt");
+    let added = test
+        .write(|tx| source_repo::add_source_version(tx, &version(source, b"alpha")))
+        .unwrap();
     let (_, original) = blob_of(b"alpha");
 
-    let refused = full_copy(&conn, added.id, &original);
+    let refused = full_copy(&test, added.id, &original);
     assert!(
         matches!(
             refused,
@@ -400,20 +433,23 @@ fn a_full_copy_is_kept_only_when_the_user_asked_for_one() {
         ),
         "{refused:?}"
     );
-    assert_eq!((rows(&conn, "full_copy"), rows(&conn, "blob")), (0, 0));
+    assert_eq!((test.rows("full_copy"), test.rows("blob")), (0, 0));
     assert_eq!(
-        source_repo::full_copy(&mut Raw(&conn), added.id).unwrap(),
+        test.read(|db| source_repo::full_copy(db, added.id))
+            .unwrap(),
         None
     );
 
-    source_repo::set_keep_full_copy(&conn, source, true).unwrap();
+    test.write(|tx| source_repo::set_keep_full_copy(tx, source, true))
+        .unwrap();
     assert!(
-        source_repo::source(&mut Raw(&conn), source)
+        test.read(|db| source_repo::source(db, source))
             .unwrap()
             .keep_full_copy
     );
-    full_copy(&conn, added.id, &original).unwrap();
-    let stored = source_repo::full_copy(&mut Raw(&conn), added.id)
+    full_copy(&test, added.id, &original).unwrap();
+    let stored = test
+        .read(|db| source_repo::full_copy(db, added.id))
         .unwrap()
         .unwrap();
     assert_eq!(stored.original, BlobId::of(b"alpha"));
@@ -422,48 +458,4 @@ fn a_full_copy_is_kept_only_when_the_user_asked_for_one() {
         (at(600_000), DEVICE)
     );
     assert!(stored.texts.is_empty());
-}
-
-// ---- ratings and chains ----
-
-#[test]
-fn ratings_keep_their_history_in_order() {
-    let (test, conn) = crdt_db("ratings-keep-their-history");
-    let source = add_source(&conn, 1, "file:a.txt");
-    let rule = Rating {
-        level: Level::Unrated,
-        at: at(100),
-        set_by: RatedBy::Rule("unrated".into()),
-        reasons: vec!["no published rule applies".into()],
-    };
-    source_repo::add_rating(&conn, uuid(1), source, &rule).unwrap();
-    let user = user_rating(Level::High, "checked by hand", 200);
-    source_repo::add_rating(&conn, uuid(2), source, &user).unwrap();
-
-    let history = read_both!(test, |db| source_repo::ratings(db, source)).unwrap();
-    assert_eq!(history, vec![rule, user]);
-    assert!(source_repo::add_rating(
-        &conn,
-        uuid(3),
-        source_id(404),
-        &user_rating(Level::Low, "x", 300)
-    )
-    .is_err());
-}
-
-#[test]
-fn sources_that_rely_on_another_are_recorded_once() {
-    let (test, conn) = crdt_db("sources-that-rely-on");
-    let primary = add_source(&conn, 1, "file:primary.txt");
-    let report = add_source(&conn, 2, "file:report.txt");
-    source_repo::add_relies_on(&conn, report, primary).unwrap();
-    source_repo::add_relies_on(&conn, report, primary).unwrap();
-    assert_eq!(
-        read_both!(test, |db| source_repo::relies_on(db, report)).unwrap(),
-        vec![primary]
-    );
-    assert!(read_both!(test, |db| source_repo::relies_on(db, primary))
-        .unwrap()
-        .is_empty());
-    assert!(source_repo::add_relies_on(&conn, primary, primary).is_err());
 }

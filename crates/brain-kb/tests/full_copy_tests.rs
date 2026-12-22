@@ -14,28 +14,28 @@ use brain_kb::sources::{add_source, RepositoryFile, SourceRequest};
 use brain_kb::KbError;
 use brain_sources::archive::SourcesError;
 use brain_store::archive_report::{location_of, ArchiveLocation};
-use brain_store::db::Raw;
+use brain_store::db::Transactions;
 use brain_store::source_repo::{self, SourceType};
 use common::*;
-use rusqlite::Connection;
 use uuid::Uuid;
 
 const CHANGED: &str = "Vorwort.\n\nAnders.";
 
 /// The pendulum text added as a source without a full copy.
-fn known_source(conn: &mut Connection, world: &World) -> SourceId {
-    add_source(conn, &world.env(), &Actor::User, &text_source(LOCATOR))
+fn known_source(test: &TestDb, world: &World) -> SourceId {
+    add_source(test, &world.env(), &Actor::User, &text_source(LOCATOR))
         .unwrap()
         .source
         .id
 }
 
-fn held_here_and_reported(conn: &Connection, world: &World, hash: &BlobId) -> bool {
-    let held = source_repo::blob_location(&mut Raw(conn), DEVICE, hash)
+fn held_here_and_reported(test: &TestDb, world: &World, hash: &BlobId) -> bool {
+    let held = test
+        .read(|db| source_repo::blob_location(db, DEVICE, hash))
         .unwrap()
         .is_some_and(|location| location.present);
     let reported = matches!(
-        location_of(&mut Raw(conn), hash, &world.settings, &world.clock).unwrap(),
+        test.read(|db| location_of(db, hash, &world.settings, &world.clock)).unwrap(),
         ArchiveLocation::Known { holders } if holders.iter().any(|h| h.device == DEVICE)
     );
     held && reported
@@ -43,10 +43,13 @@ fn held_here_and_reported(conn: &Connection, world: &World, hash: &BlobId) -> bo
 
 #[test]
 fn equal_bytes_attach_the_copy_to_the_existing_version() {
-    let (mut conn, world) = (db(), World::new());
-    let source = known_source(&mut conn, &world);
-    let version = source_repo::versions_of(&mut Raw(&conn), source).unwrap()[0].id;
-    let result = keep_full_copy(&mut conn, &world.env(), &Actor::User, source).unwrap();
+    let (test, world) = (test_db(), World::new());
+    let source = known_source(&test, &world);
+    let version = test
+        .read(|db| source_repo::versions_of(db, source))
+        .unwrap()[0]
+        .id;
+    let result = keep_full_copy(&test, &world.env(), &Actor::User, source).unwrap();
     let original = BlobId::of(SOURCE_TEXT.as_bytes());
     assert_eq!(
         result.outcome,
@@ -56,26 +59,29 @@ fn equal_bytes_attach_the_copy_to_the_existing_version() {
         }
     );
     assert!(result.source.keep_full_copy);
-    assert_eq!(count(&conn, "SELECT count(*) FROM source_version"), 1);
+    assert_eq!(count(&test, "SELECT count(*) FROM source_version"), 1);
     assert_eq!(
-        source_repo::full_copy(&mut Raw(&conn), version)
+        test.read(|db| source_repo::full_copy(db, version))
             .unwrap()
             .unwrap()
             .original,
         original
     );
     assert_eq!(world.blobs.len(), 1, "the text equals the original bytes");
-    assert!(held_here_and_reported(&conn, &world, &original));
+    assert!(held_here_and_reported(&test, &world, &original));
 }
 
 #[test]
 fn changed_bytes_give_the_copy_to_the_new_version_and_name_the_earlier_one() {
-    let (mut conn, world) = (db(), World::new());
-    let source = known_source(&mut conn, &world);
-    let earlier = source_repo::versions_of(&mut Raw(&conn), source).unwrap()[0].id;
+    let (test, world) = (test_db(), World::new());
+    let source = known_source(&test, &world);
+    let earlier = test
+        .read(|db| source_repo::versions_of(db, source))
+        .unwrap()[0]
+        .id;
     world.advance_days(1);
     world.serve(LOCATOR, CHANGED);
-    let result = keep_full_copy(&mut conn, &world.env(), &Actor::User, source).unwrap();
+    let result = keep_full_copy(&test, &world.env(), &Actor::User, source).unwrap();
     let FullCopyOutcome::KeptForNewVersion {
         version,
         original,
@@ -87,21 +93,23 @@ fn changed_bytes_give_the_copy_to_the_new_version_and_name_the_earlier_one() {
     assert_eq!(reported, earlier);
     assert_ne!(version, earlier);
     assert_eq!(original, BlobId::of(CHANGED.as_bytes()));
-    assert!(source_repo::full_copy(&mut Raw(&conn), earlier)
+    assert!(test
+        .read(|db| source_repo::full_copy(db, earlier))
         .unwrap()
         .is_none());
-    assert!(source_repo::full_copy(&mut Raw(&conn), version)
+    assert!(test
+        .read(|db| source_repo::full_copy(db, version))
         .unwrap()
         .is_some());
     assert!(world.blobs.exists(&original).unwrap());
-    let again = keep_full_copy(&mut conn, &world.env(), &Actor::User, source).unwrap();
+    let again = keep_full_copy(&test, &world.env(), &Actor::User, source).unwrap();
     assert_eq!(again.outcome, FullCopyOutcome::Kept { version, original });
 }
 
 #[test]
 fn an_unreachable_source_gets_no_copy_and_the_reason_is_given() {
-    let (mut conn, world) = (db(), World::new());
-    let source = known_source(&mut conn, &world);
+    let (test, world) = (test_db(), World::new());
+    let source = known_source(&test, &world);
     world.fetch.fail(
         LOCATOR,
         PortError::NotFound {
@@ -109,26 +117,26 @@ fn an_unreachable_source_gets_no_copy_and_the_reason_is_given() {
             what: LOCATOR.into(),
         },
     );
-    let result = keep_full_copy(&mut conn, &world.env(), &Actor::User, source).unwrap();
+    let result = keep_full_copy(&test, &world.env(), &Actor::User, source).unwrap();
     match &result.outcome {
         FullCopyOutcome::NotMade { reason } => assert!(reason.contains(LOCATOR), "{reason}"),
         other => panic!("expected no copy, got {other:?}"),
     }
     assert!(!result.source.keep_full_copy, "the request is not kept");
-    assert_eq!(count(&conn, "SELECT count(*) FROM full_copy"), 0);
+    assert_eq!(count(&test, "SELECT count(*) FROM full_copy"), 0);
     assert_eq!(world.blobs.writes(), 0);
 }
 
 #[test]
 fn a_source_that_is_not_permitted_is_refused_and_left_as_it_was() {
-    let (mut conn, world) = (db(), World::new());
-    let source = known_source(&mut conn, &world);
+    let (test, world) = (test_db(), World::new());
+    let source = known_source(&test, &world);
     let nothing = brain_core::ports_fakes::FakePermit::new();
     let env = brain_kb::Env {
         permit: &nothing,
         ..world.env()
     };
-    let error = keep_full_copy(&mut conn, &env, &Actor::User, source).unwrap_err();
+    let error = keep_full_copy(&test, &env, &Actor::User, source).unwrap_err();
     assert!(
         matches!(
             error,
@@ -137,7 +145,8 @@ fn a_source_that_is_not_permitted_is_refused_and_left_as_it_was() {
         "{error:?}"
     );
     assert!(
-        !source_repo::source(&mut Raw(&conn), source)
+        !test
+            .read(|db| source_repo::source(db, source))
             .unwrap()
             .keep_full_copy
     );
@@ -145,18 +154,18 @@ fn a_source_that_is_not_permitted_is_refused_and_left_as_it_was() {
 
 #[test]
 fn only_the_user_may_ask_for_a_full_copy() {
-    let (mut conn, world) = (db(), World::new());
-    let source = known_source(&mut conn, &world);
+    let (test, world) = (test_db(), World::new());
+    let source = known_source(&test, &world);
     let fetches = world.fetch.calls().len();
     let assistant = Actor::Assistant {
         model_identity_id: ModelIdentityId::from_uuid(Uuid::from_u128(1)),
     };
     let agent = Actor::agent("helfer", AccessLevel::ReadPropose).unwrap();
     for actor in [agent, assistant] {
-        let error = keep_full_copy(&mut conn, &world.env(), &actor, source).unwrap_err();
+        let error = keep_full_copy(&test, &world.env(), &actor, source).unwrap_err();
         assert!(matches!(error, KbError::NotAllowed { .. }), "{error:?}");
         let error = add_source_keeping_full_copy(
-            &mut conn,
+            &test,
             &world.env(),
             &actor,
             &text_source("notes/neu.txt"),
@@ -166,7 +175,8 @@ fn only_the_user_may_ask_for_a_full_copy() {
     }
     assert_eq!(world.fetch.calls().len(), fetches, "nothing fetched");
     assert!(
-        !source_repo::source(&mut Raw(&conn), source)
+        !test
+            .read(|db| source_repo::source(db, source))
             .unwrap()
             .keep_full_copy
     );
@@ -174,9 +184,9 @@ fn only_the_user_may_ask_for_a_full_copy() {
 
 #[test]
 fn a_new_source_added_with_the_option_keeps_its_first_version() {
-    let (mut conn, world) = (db(), World::new());
+    let (test, world) = (test_db(), World::new());
     let result =
-        add_source_keeping_full_copy(&mut conn, &world.env(), &Actor::User, &text_source(LOCATOR))
+        add_source_keeping_full_copy(&test, &world.env(), &Actor::User, &text_source(LOCATOR))
             .unwrap();
     assert!(result.source.keep_full_copy);
     let FullCopyOutcome::Kept { version, original } = result.outcome else {
@@ -185,12 +195,12 @@ fn a_new_source_added_with_the_option_keeps_its_first_version() {
     assert_eq!(result.fetched.unwrap().version.id, version);
     assert_eq!(original, BlobId::of(SOURCE_TEXT.as_bytes()));
     assert_eq!(world.blobs.get(&original).unwrap(), SOURCE_TEXT.as_bytes());
-    assert!(held_here_and_reported(&conn, &world, &original));
+    assert!(held_here_and_reported(&test, &world, &original));
 }
 
 #[test]
 fn a_web_page_keeps_its_html_and_its_text_and_this_device_reports_both() {
-    let (mut conn, world) = (db(), World::new());
+    let (test, world) = (test_db(), World::new());
     let page = "https://example.org/pendel";
     let html = "<html><body><p>Ein Pendel schwingt.</p></body></html>";
     world.permit.allow(page);
@@ -210,23 +220,23 @@ fn a_web_page_keeps_its_html_and_its_text_and_this_device_reports_both() {
         ty: SourceType::Web,
         file: None,
     };
-    let result =
-        add_source_keeping_full_copy(&mut conn, &world.env(), &Actor::User, &request).unwrap();
+    let result = add_source_keeping_full_copy(&test, &world.env(), &Actor::User, &request).unwrap();
     let FullCopyOutcome::Kept { version, original } = result.outcome else {
         panic!("expected a kept copy, got {:?}", result.outcome);
     };
-    let copy = source_repo::full_copy(&mut Raw(&conn), version)
+    let copy = test
+        .read(|db| source_repo::full_copy(db, version))
         .unwrap()
         .unwrap();
     assert_eq!(world.blobs.len(), 2);
     assert_eq!(copy.texts.len(), 1);
-    assert!(held_here_and_reported(&conn, &world, &original));
-    assert!(held_here_and_reported(&conn, &world, &copy.texts[0].1));
+    assert!(held_here_and_reported(&test, &world, &original));
+    assert!(held_here_and_reported(&test, &world, &copy.texts[0].1));
 }
 
 #[test]
 fn a_repository_source_has_no_full_copy() {
-    let (mut conn, world) = (db(), World::new());
+    let (test, world) = (test_db(), World::new());
     let request = SourceRequest {
         locator: "https://example.org/physik.git".to_owned(),
         ty: SourceType::Repository,
@@ -236,7 +246,7 @@ fn a_repository_source_has_no_full_copy() {
         }),
     };
     let error =
-        add_source_keeping_full_copy(&mut conn, &world.env(), &Actor::User, &request).unwrap_err();
+        add_source_keeping_full_copy(&test, &world.env(), &Actor::User, &request).unwrap_err();
     assert!(matches!(error, KbError::Invalid(_)), "{error:?}");
     assert!(world.fetch.calls().is_empty());
 }

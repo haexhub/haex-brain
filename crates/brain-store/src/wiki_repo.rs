@@ -2,9 +2,9 @@
 //!
 //! History is append-only: a claim's content lives in revisions that point at their parent, and
 //! only the status columns of a claim change in place. Readers take `&mut impl Query`, so they run
-//! on the read view and inside a write; writers take `&Connection`, so they also run inside a
-//! transaction the caller owns; the one entry point that opens its own is [`record_decision`],
-//! which writes everything of one intake decision atomically.
+//! on the read view and inside a write; writers take the host's `&mut CrdtTransaction` and open
+//! none of their own, so everything one operation writes commits or rolls back with the host's
+//! transaction (research R17).
 
 mod browse;
 mod intake;
@@ -17,12 +17,13 @@ use brain_core::claim::{
 };
 use brain_core::ids::{derive_page_link_id, ClaimId, PageId};
 use brain_core::intake::ExistingClaim;
-use rusqlite::{params, Connection, Row};
+use haex_crdt::CrdtTransaction;
+use rusqlite::{params, Row, ToSql};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::codec::{enum_text, optional_timestamp, parse_enum, uuid};
-use crate::db::{Query, Raw};
+use crate::codec::{enum_text, exists, optional_timestamp, parse_enum, uuid};
+use crate::db::Query;
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::time;
 
@@ -65,10 +66,12 @@ pub struct NewPage<'a> {
     pub kind: PageKind,
 }
 
-/// Creates an expert together with its one wiki, in one transaction (FR-001). Other experts and
-/// their wikis are not touched.
-pub fn create_expert_with_wiki(conn: &mut Connection, expert: &NewExpert<'_>) -> StoreResult<()> {
-    let tx = conn.transaction()?;
+/// Creates an expert together with its one wiki, in the caller's transaction (FR-001). Other
+/// experts and their wikis are not touched.
+pub fn create_expert_with_wiki(
+    tx: &mut CrdtTransaction<'_>,
+    expert: &NewExpert<'_>,
+) -> StoreResult<()> {
     tx.execute(
         "INSERT INTO expert (id, name, domain_description) VALUES (?1, ?2, ?3)",
         params![
@@ -81,7 +84,6 @@ pub fn create_expert_with_wiki(conn: &mut Connection, expert: &NewExpert<'_>) ->
         "INSERT INTO wiki (id, expert_id) VALUES (?1, ?2)",
         params![expert.wiki_id.to_string(), expert.expert_id.to_string()],
     )?;
-    tx.commit()?;
     Ok(())
 }
 
@@ -95,8 +97,8 @@ pub fn wiki_of_expert(db: &mut impl Query, expert_id: Uuid) -> StoreResult<Uuid>
         .and_then(|id| uuid("wiki id", &id))
 }
 
-pub fn add_page(conn: &Connection, page: &NewPage<'_>) -> StoreResult<()> {
-    conn.execute(
+pub fn add_page(tx: &mut CrdtTransaction<'_>, page: &NewPage<'_>) -> StoreResult<()> {
+    tx.execute(
         "INSERT INTO page (id, origin_id, wiki_id, title, kind) VALUES (?1, ?1, ?2, ?3, ?4)",
         params![
             page.id.to_string(),
@@ -121,11 +123,11 @@ pub fn find_page(db: &mut impl Query, wiki_id: Uuid, title: &str) -> StoreResult
 }
 
 /// Records a link between pages; recording it again changes nothing.
-pub fn add_page_link(conn: &Connection, from: PageId, to: PageId) -> StoreResult<()> {
-    conn.execute(
+pub fn add_page_link(tx: &mut CrdtTransaction<'_>, from: PageId, to: PageId) -> StoreResult<()> {
+    tx.execute(
         "INSERT INTO page_link (id, from_page, to_page) VALUES (?1, ?2, ?3)
          ON CONFLICT (from_page, to_page) DO NOTHING",
-        [
+        params![
             derive_page_link_id(from, to).to_string(),
             from.to_string(),
             to.to_string(),
@@ -197,7 +199,7 @@ pub fn claim(db: &mut impl Query, id: ClaimId) -> StoreResult<Claim> {
 /// Writes a claim header. The rule of FR-058 and the rule that only a fact has an evidence status
 /// are checked again here, because the schema cannot hold multi-column rules over columns that
 /// change in place.
-pub(crate) fn insert_claim(conn: &Connection, claim: &Claim) -> StoreResult<()> {
+pub(crate) fn insert_claim(tx: &mut CrdtTransaction<'_>, claim: &Claim) -> StoreResult<()> {
     claim
         .kind
         .check(claim.class, claim.ty, claim.fact_release)?;
@@ -208,7 +210,7 @@ pub(crate) fn insert_claim(conn: &Connection, claim: &Claim) -> StoreResult<()> 
         ));
     }
     let time = |at: Option<brain_core::ports::Timestamp>| at.map(time::to_text);
-    conn.execute(
+    tx.execute(
         "INSERT INTO claim (id, origin_id, page_id, class, type, kind, status, evidence_status,
                             fact_release, frame_independent, recheck, valid_from, valid_to,
                             published_at, recorded_at, derived)
@@ -234,61 +236,81 @@ pub(crate) fn insert_claim(conn: &Connection, claim: &Claim) -> StoreResult<()> 
     Ok(())
 }
 
+/// Sets columns of a claim header. A row whose columns already hold these values is left alone:
+/// haex-crdt stamps every updated row with a new HLC, even when no value changes, and upkeep marks
+/// expired claims at every start (research R17). The guard compares with `IS DISTINCT FROM`, the
+/// spelling of `IS NOT` that haex-crdt's statement parser accepts for a parameter.
 fn update_claim(
-    conn: &Connection,
+    tx: &mut CrdtTransaction<'_>,
     id: ClaimId,
-    set: &str,
-    args: &[&dyn rusqlite::ToSql],
+    columns: &[(&str, &dyn ToSql)],
 ) -> StoreResult<()> {
     let id_text = id.to_string();
-    let mut all: Vec<&dyn rusqlite::ToSql> = vec![&id_text];
-    all.extend_from_slice(args);
-    let changed = conn.execute(
-        &format!("UPDATE claim SET {set} WHERE id = ?1"),
+    let mut all: Vec<&dyn ToSql> = vec![&id_text];
+    all.extend(columns.iter().map(|(_, value)| *value));
+    let numbered = || {
+        columns
+            .iter()
+            .enumerate()
+            .map(|(i, (column, _))| (i + 2, column))
+    };
+    let set: Vec<String> = numbered().map(|(n, c)| format!("{c} = ?{n}")).collect();
+    let differs: Vec<String> = numbered()
+        .map(|(n, c)| format!("{c} IS DISTINCT FROM ?{n}"))
+        .collect();
+    let changed = tx.execute(
+        &format!(
+            "UPDATE claim SET {} WHERE id = ?1 AND ({})",
+            set.join(", "),
+            differs.join(" OR ")
+        ),
         all.as_slice(),
     )?;
-    if changed == 0 {
+    if changed == 0 && !exists(tx, "SELECT 1 FROM claim WHERE id = ?1", &[&id_text])? {
         return Err(not_found("claim", id));
     }
     Ok(())
 }
 
-pub fn set_claim_status(conn: &Connection, id: ClaimId, status: ClaimStatus) -> StoreResult<()> {
-    update_claim(conn, id, "status = ?2", &[&enum_text(&status)])
+pub fn set_claim_status(
+    tx: &mut CrdtTransaction<'_>,
+    id: ClaimId,
+    status: ClaimStatus,
+) -> StoreResult<()> {
+    update_claim(tx, id, &[("status", &enum_text(&status))])
 }
 
 /// Only a fact has an evidence status; `brain-core` decides, the store records.
 pub fn set_evidence_status(
-    conn: &Connection,
+    tx: &mut CrdtTransaction<'_>,
     id: ClaimId,
     status: EvidenceStatus,
 ) -> StoreResult<()> {
-    let mut header = claim(&mut Raw(conn), id)?;
+    let mut header = claim(tx, id)?;
     header.set_evidence_status(status)?;
-    update_claim(conn, id, "evidence_status = ?2", &[&enum_text(&status)])
+    update_claim(tx, id, &[("evidence_status", &enum_text(&status))])
 }
 
-pub fn set_recheck(conn: &Connection, id: ClaimId, recheck: bool) -> StoreResult<()> {
-    update_claim(conn, id, "recheck = ?2", &[&recheck])
+pub fn set_recheck(tx: &mut CrdtTransaction<'_>, id: ClaimId, recheck: bool) -> StoreResult<()> {
+    update_claim(tx, id, &[("recheck", &recheck)])
 }
 
 /// The user released an existing claim as a fact (FR-058): kind, release and evidence status
 /// follow from `brain-core`'s rule; the revisions stay as they are.
-pub(crate) fn release_as_fact(conn: &Connection, id: ClaimId) -> StoreResult<()> {
-    let header = claim(&mut Raw(conn), id)?;
+pub(crate) fn release_as_fact(tx: &mut CrdtTransaction<'_>, id: ClaimId) -> StoreResult<()> {
+    let header = claim(tx, id)?;
     let release = FactRelease::UserReleased;
     let kind = ClaimKind::determine(header.class, header.ty, release)?;
     let evidence = header
         .evidence_status
         .unwrap_or(EvidenceStatus::SingleSource);
     update_claim(
-        conn,
+        tx,
         id,
-        "kind = ?2, fact_release = ?3, evidence_status = ?4",
         &[
-            &enum_text(&kind),
-            &enum_text(&release),
-            &enum_text(&evidence),
+            ("kind", &enum_text(&kind)),
+            ("fact_release", &enum_text(&release)),
+            ("evidence_status", &enum_text(&evidence)),
         ],
     )
 }

@@ -21,8 +21,10 @@ pub fn apply_shared_migrations(conn: &Connection) {
     }
 }
 
-/// A fresh connection with `known_devices`, every shipped migration, and two registered devices.
-pub fn db() -> Connection {
+/// A plain in-memory connection with `known_devices`, every shipped migration, and two registered
+/// devices, for the schema tests, which run raw SQL against the shared migrations; brain's own
+/// functions run on [`test_db`].
+pub fn plain_db() -> Connection {
     let conn = Connection::open_in_memory().unwrap();
     conn.pragma_update(None, "foreign_keys", true).unwrap();
     conn.execute_batch(KNOWN_DEVICES).unwrap();
@@ -41,14 +43,9 @@ fn register_devices(conn: &Connection) {
     }
 }
 
-/// A haex-crdt database with two registered devices, and a plain connection to it for the
-/// writers, which take a `Connection` until research R17's pull request 3; the readers under test
-/// read through the database with [`read_both!`].
-pub fn crdt_db(name: &str) -> (TestDb, Connection) {
-    let test = TestDb::new(name);
-    let conn = test.plain();
-    register_devices(&conn);
-    (test, conn)
+/// A haex-crdt database with two registered devices.
+pub fn test_db() -> TestDb {
+    TestDb::with_devices("store", &[DEVICE, OTHER_DEVICE])
 }
 
 /// Runs a reader on haex-crdt's read view and again inside a write transaction, checks that both

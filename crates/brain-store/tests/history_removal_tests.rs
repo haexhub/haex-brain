@@ -11,7 +11,7 @@ use brain_core::intake::Content;
 use brain_core::ports::BlobPort;
 use brain_core::ports_fakes::{FixedClock, MemoryBlobs};
 use brain_store::archive_report;
-use brain_store::db::Raw;
+use brain_store::db::Transactions;
 use brain_store::history_removal::{
     dangling_references, remove_permanently, resolve, OwnerRemoval, Reference, RemovalTarget,
     RemovedKind,
@@ -20,11 +20,10 @@ use brain_store::source_repo;
 use brain_store::wiki_repo::{self, Author, NewRevision, QuoteRef};
 use brain_store::StoreError;
 use common::fixtures::*;
-use common::{count, read_both, rows, TestDb, DEVICE, OTHER_DEVICE};
-use rusqlite::Connection;
+use common::{read_both, TestDb, DEVICE, OTHER_DEVICE};
 
 struct World {
-    conn: Connection,
+    test: TestDb,
     blobs: MemoryBlobs,
     version: SourceVersionId,
     hash: BlobId,
@@ -32,26 +31,22 @@ struct World {
 
 /// A claim citing a quote of a version whose full copy this device holds.
 fn world() -> World {
-    let (conn, version) = seeded();
-    world_on(conn, version)
+    let (test, version) = seeded();
+    world_on(test, version)
 }
 
-/// The data of [`world`] in a haex-crdt database, written through its plain connection.
-fn world_crdt(name: &str) -> (TestDb, World) {
-    let (test, conn, version) = seeded_crdt(name);
-    (test, world_on(conn, version))
-}
-
-fn world_on(mut conn: Connection, version: SourceVersionId) -> World {
-    add_structured_claim(&mut conn, version, 100, 0.5);
-    source_repo::set_keep_full_copy(&conn, source_id(10), true).unwrap();
-    add_full_copy(&conn, version, SOURCE_TEXT.as_bytes());
+fn world_on(test: TestDb, version: SourceVersionId) -> World {
+    add_structured_claim(&test, version, 100, 0.5);
+    test.write(|tx| source_repo::set_keep_full_copy(tx, source_id(10), true))
+        .unwrap();
+    add_full_copy(&test, version, SOURCE_TEXT.as_bytes());
     let blobs = MemoryBlobs::new();
     let hash = blobs.put(SOURCE_TEXT.as_bytes()).unwrap();
     let clock = FixedClock::new(at(2_000_000));
-    archive_report::file_added(&conn, DEVICE, &hash, "al/pha", &clock).unwrap();
+    test.write(|tx| archive_report::file_added(tx, DEVICE, &hash, "al/pha", &clock))
+        .unwrap();
     World {
-        conn,
+        test,
         blobs,
         version,
         hash,
@@ -71,7 +66,7 @@ fn remove_version(
     reason: &str,
 ) -> Result<brain_store::history_removal::RemovalOutcome, StoreError> {
     remove_permanently(
-        &mut w.conn,
+        &w.test,
         &w.blobs,
         DEVICE,
         &owner(reason),
@@ -84,32 +79,29 @@ fn remove_version(
 #[test]
 fn removing_a_source_version_leaves_removal_rows_and_takes_the_history_rows() {
     let mut w = world();
-    let quote_id = match &wiki_repo::quotes_of_claim(&mut Raw(&w.conn), claim_id(100)).unwrap()[0] {
+    let quote_id = match &w
+        .test
+        .read(|db| wiki_repo::quotes_of_claim(db, claim_id(100)))
+        .unwrap()[0]
+    {
         QuoteRef::Present(quote) => quote.id,
         other => panic!("{other:?}"),
     };
     let outcome = remove_version(&mut w, "license withdrawn").unwrap();
 
     for table in ["source_version", "source_extraction", "quote", "full_copy"] {
-        assert_eq!(rows(&w.conn, table), 0, "{table}");
+        assert_eq!(w.test.rows(table), 0, "{table}");
     }
-    assert_eq!(rows(&w.conn, "claim_quote"), 1, "the claim still cites it");
-    let extraction: String = w
-        .conn
-        .query_row(
-            "SELECT id FROM removed_content WHERE kind = 'source_extraction'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    let kinds: Vec<(String, String, String)> = w
-        .conn
-        .prepare("SELECT id, kind, reason FROM removed_content ORDER BY kind")
-        .unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
+    assert_eq!(w.test.rows("claim_quote"), 1, "the claim still cites it");
+    let extraction: String = w.test.one(
+        "SELECT id FROM removed_content WHERE kind = 'source_extraction'",
+        &[],
+    );
+    let kinds: Vec<(String, String, String)> = w.test.all(
+        "SELECT id, kind, reason FROM removed_content ORDER BY kind",
+        &[],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    );
     assert_eq!(
         kinds,
         vec![
@@ -131,14 +123,10 @@ fn removing_a_source_version_leaves_removal_rows_and_takes_the_history_rows() {
         ]
     );
     assert_eq!(outcome.removed.len(), 3);
-    let removed_at: String = w
-        .conn
-        .query_row(
-            "SELECT removed_at FROM removed_content WHERE kind = 'source_version'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
+    let removed_at: String = w.test.one(
+        "SELECT removed_at FROM removed_content WHERE kind = 'source_version'",
+        &[],
+    );
     assert_eq!(removed_at, brain_store::time::to_text(at(3_000_000)));
 }
 
@@ -146,20 +134,13 @@ fn removing_a_source_version_leaves_removal_rows_and_takes_the_history_rows() {
 fn the_full_copy_hashes_are_persisted_with_the_removal() {
     let mut w = world();
     remove_version(&mut w, "privacy").unwrap();
-    let recorded: Vec<(String, String)> = w
-        .conn
-        .prepare("SELECT removed_content_id, sha256 FROM removed_content_blob")
-        .unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
-    assert_eq!(recorded, vec![(w.version.to_string(), w.hash.to_string())]);
-    assert_eq!(
-        rows(&w.conn, "blob"),
-        1,
-        "hash and size stay, never contents"
+    let recorded: Vec<(String, String)> = w.test.all(
+        "SELECT removed_content_id, sha256 FROM removed_content_blob",
+        &[],
+        |r| Ok((r.get(0)?, r.get(1)?)),
     );
+    assert_eq!(recorded, vec![(w.version.to_string(), w.hash.to_string())]);
+    assert_eq!(w.test.rows("blob"), 1, "hash and size stay, never contents");
 }
 
 #[test]
@@ -168,50 +149,47 @@ fn the_local_file_is_deleted_through_the_blob_port_and_the_report_follows() {
     let outcome = remove_version(&mut w, "privacy").unwrap();
     assert!(!w.blobs.exists(&w.hash).unwrap());
     assert_eq!(outcome.files.deleted, vec![w.hash.clone()]);
-    assert_eq!(rows(&w.conn, "blob_location_no_sync"), 0);
-    let present: bool = w
-        .conn
-        .query_row(
-            "SELECT present FROM archive_location_report WHERE sha256 = ?1",
-            [w.hash.as_str()],
-            |r| r.get(0),
-        )
-        .unwrap();
+    assert_eq!(w.test.rows("blob_location_no_sync"), 0);
+    let present: bool = w.test.one(
+        "SELECT present FROM archive_location_report WHERE sha256 = ?1",
+        &[&w.hash.as_str()],
+    );
     assert!(!present, "the removal is reported");
 }
 
 #[test]
 fn bytes_that_another_full_copy_still_holds_keep_their_file_and_hash_row() {
     let mut w = world();
-    let other = add_kept_source(&w.conn, 11, "file:copy.txt");
-    let kept = add_version(&w.conn, other, SOURCE_TEXT.as_bytes());
-    add_full_copy(&w.conn, kept, SOURCE_TEXT.as_bytes());
+    let other = add_kept_source(&w.test, 11, "file:copy.txt");
+    let kept = add_version(&w.test, other, SOURCE_TEXT.as_bytes());
+    add_full_copy(&w.test, kept, SOURCE_TEXT.as_bytes());
     let outcome = remove_version(&mut w, "one source only").unwrap();
 
     assert!(
         w.blobs.exists(&w.hash).unwrap(),
         "the other version still needs the file"
     );
-    assert_eq!(rows(&w.conn, "removed_content_blob"), 0);
+    assert_eq!(w.test.rows("removed_content_blob"), 0);
     assert_eq!(outcome.files.kept, vec![w.hash.clone()]);
     assert_eq!(
-        source_repo::full_copy(&mut Raw(&w.conn), kept)
+        w.test
+            .read(|db| source_repo::full_copy(db, kept))
             .unwrap()
             .unwrap()
             .original,
         w.hash
     );
-    assert_eq!(rows(&w.conn, "blob_location_no_sync"), 1);
+    assert_eq!(w.test.rows("blob_location_no_sync"), 1);
 }
 
 // ---- references read "removed" ----
 
 #[test]
 fn a_claim_that_cited_a_removed_quote_shows_it_as_removed() {
-    let (test, mut w) = world_crdt("a-claim-that-cited");
+    let mut w = world();
     remove_version(&mut w, "license withdrawn").unwrap();
 
-    let quotes = read_both!(test, |db| wiki_repo::quotes_of_claim(db, claim_id(100))).unwrap();
+    let quotes = read_both!(w.test, |db| wiki_repo::quotes_of_claim(db, claim_id(100))).unwrap();
     assert_eq!(quotes.len(), 1);
     let QuoteRef::Removed(marker) = &quotes[0] else {
         panic!("the reference reads removed: {quotes:?}");
@@ -221,7 +199,7 @@ fn a_claim_that_cited_a_removed_quote_shows_it_as_removed() {
     assert_eq!(marker.removed_at, at(3_000_000));
     // The claim itself and its history are still there.
     assert!(
-        read_both!(test, |db| wiki_repo::current_revision(db, claim_id(100)))
+        read_both!(w.test, |db| wiki_repo::current_revision(db, claim_id(100)))
             .unwrap()
             .is_some()
     );
@@ -229,19 +207,24 @@ fn a_claim_that_cited_a_removed_quote_shows_it_as_removed() {
 
 #[test]
 fn a_reference_resolves_to_present_removed_or_missing() {
-    let (test, mut w) = world_crdt("a-reference-resolves-to");
+    let mut w = world();
     let version = w.version.to_string();
     assert_eq!(
-        read_both!(test, |db| resolve(db, RemovedKind::SourceVersion, &version)).unwrap(),
+        read_both!(w.test, |db| resolve(
+            db,
+            RemovedKind::SourceVersion,
+            &version
+        ))
+        .unwrap(),
         Reference::Present
     );
     remove_version(&mut w, "x").unwrap();
     assert!(matches!(
-        read_both!(test, |db| resolve(db, RemovedKind::SourceVersion, &version)).unwrap(),
+        read_both!(w.test, |db| resolve(db, RemovedKind::SourceVersion, &version)).unwrap(),
         Reference::Removed(marker) if marker.id == version && marker.kind == "source_version"
     ));
     assert_eq!(
-        read_both!(test, |db| resolve(
+        read_both!(w.test, |db| resolve(
             db,
             RemovedKind::SourceVersion,
             "never-existed"
@@ -253,27 +236,27 @@ fn a_reference_resolves_to_present_removed_or_missing() {
 
 #[test]
 fn no_reference_dangles_after_a_removal() {
-    let (test, mut w) = world_crdt("no-reference-dangles-after");
-    assert!(read_both!(test, |db| dangling_references(db))
+    let mut w = world();
+    assert!(read_both!(w.test, |db| dangling_references(db))
         .unwrap()
         .is_empty());
     remove_version(&mut w, "x").unwrap();
-    assert!(read_both!(test, |db| dangling_references(db))
+    assert!(read_both!(w.test, |db| dangling_references(db))
         .unwrap()
         .is_empty());
 }
 
 #[test]
 fn a_reference_that_is_neither_stored_nor_removed_is_reported_as_dangling() {
-    let (test, w) = world_crdt("a-reference-that-is");
+    let w = world();
     // A row that arrived without its target and without a removal record.
-    w.conn
+    w.test
         .execute(
             "INSERT INTO claim_quote (id, claim_id, quote_id) VALUES (?1 || 'ghost', ?1, 'ghost')",
-            [claim_id(100).to_string()],
+            &[&claim_id(100).to_string()],
         )
         .unwrap();
-    let dangling = read_both!(test, |db| dangling_references(db)).unwrap();
+    let dangling = read_both!(w.test, |db| dangling_references(db)).unwrap();
     assert_eq!(dangling.len(), 1);
     assert_eq!(
         (
@@ -284,7 +267,7 @@ fn a_reference_that_is_neither_stored_nor_removed_is_reported_as_dangling() {
         ("claim_quote", "quote_id", "ghost")
     );
     assert!(matches!(
-        read_both!(test, |db| wiki_repo::quotes_of_claim(db, claim_id(100))),
+        read_both!(w.test, |db| wiki_repo::quotes_of_claim(db, claim_id(100))),
         Err(StoreError::Corrupt { .. })
     ));
 }
@@ -298,7 +281,7 @@ fn a_proposal_cannot_cite_a_removed_source_version() {
         draft(w.version, 101, Content::Structured(pendulum_length())),
         &[],
     );
-    let error = record(&mut w.conn, 7, &again).unwrap_err();
+    let error = record(&w.test, 7, &again).unwrap_err();
     assert!(
         matches!(
             error,
@@ -309,32 +292,37 @@ fn a_proposal_cannot_cite_a_removed_source_version() {
         ),
         "{error:?}"
     );
-    assert_eq!(rows(&w.conn, "claim"), 1);
+    assert_eq!(w.test.rows("claim"), 1);
 }
 
 // ---- earlier wiki states ----
 
 fn with_two_revisions(w: &mut World) -> (uuid::Uuid, uuid::Uuid) {
-    let first = wiki_repo::current_revision(&mut Raw(&w.conn), claim_id(100))
+    let first = w
+        .test
+        .read(|db| wiki_repo::current_revision(db, claim_id(100)))
         .unwrap()
         .unwrap();
     let content = Content::Structured(pendulum(0.5));
-    wiki_repo::append_revision(
-        &w.conn,
-        units(),
-        &NewRevision {
-            id: uuid(9_000),
-            claim_id: claim_id(100),
-            parent: Some(first.id),
-            content: &content,
-            author: Author::Code {
-                rule: "unit-normalised".into(),
-            },
-            reason: "normalised",
-            at: at(2_500_000),
-        },
-    )
-    .unwrap();
+    w.test
+        .write(|tx| {
+            wiki_repo::append_revision(
+                tx,
+                units(),
+                &NewRevision {
+                    id: uuid(9_000),
+                    claim_id: claim_id(100),
+                    parent: Some(first.id),
+                    content: &content,
+                    author: Author::Code {
+                        rule: "unit-normalised".into(),
+                    },
+                    reason: "normalised",
+                    at: at(2_500_000),
+                },
+            )
+        })
+        .unwrap();
     (first.id, uuid(9_000))
 }
 
@@ -343,7 +331,7 @@ fn an_earlier_revision_can_be_removed_and_its_child_then_points_at_a_removed_rev
     let mut w = world();
     let (first, second) = with_two_revisions(&mut w);
     let outcome = remove_permanently(
-        &mut w.conn,
+        &w.test,
         &w.blobs,
         DEVICE,
         &owner("contained a personal name"),
@@ -353,25 +341,27 @@ fn an_earlier_revision_can_be_removed_and_its_child_then_points_at_a_removed_rev
     assert_eq!(outcome.removed.len(), 1);
 
     assert_eq!(
-        rows(&w.conn, "claim_revision"),
+        w.test.rows("claim_revision"),
         2,
         "the removed revision keeps only content-free ancestry"
     );
-    assert_eq!(
-        rows(&w.conn, "structured_value"),
-        1,
-        "its value went with it"
-    );
-    let current = wiki_repo::current_revision(&mut Raw(&w.conn), claim_id(100))
+    assert_eq!(w.test.rows("structured_value"), 1, "its value went with it");
+    let current = w
+        .test
+        .read(|db| wiki_repo::current_revision(db, claim_id(100)))
         .unwrap()
         .unwrap();
     assert_eq!(current.id, second);
     assert_eq!(current.parent, Some(first));
     assert!(matches!(
-        resolve(&mut Raw(&w.conn), RemovedKind::ClaimRevision, &first.to_string()).unwrap(),
+        w.test.read(|db| resolve(db, RemovedKind::ClaimRevision, &first.to_string())).unwrap(),
         Reference::Removed(marker) if marker.reason == "contained a personal name"
     ));
-    assert!(dangling_references(&mut Raw(&w.conn)).unwrap().is_empty());
+    assert!(w
+        .test
+        .read(|db| dangling_references(db))
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -379,7 +369,7 @@ fn the_current_revision_cannot_be_removed() {
     let mut w = world();
     let (_, second) = with_two_revisions(&mut w);
     let result = remove_permanently(
-        &mut w.conn,
+        &w.test,
         &w.blobs,
         DEVICE,
         &owner("x"),
@@ -395,15 +385,15 @@ fn the_current_revision_cannot_be_removed() {
         ),
         "{result:?}"
     );
-    assert_eq!(rows(&w.conn, "claim_revision"), 2);
-    assert_eq!(rows(&w.conn, "removed_content"), 0);
+    assert_eq!(w.test.rows("claim_revision"), 2);
+    assert_eq!(w.test.rows("removed_content"), 0);
 }
 
 // ---- explicit owner action only ----
 
 #[test]
 fn only_the_owner_may_remove_and_a_refusal_changes_nothing() {
-    let mut w = world();
+    let w = world();
     let agent = Actor::agent("helper", AccessLevel::ReadPropose).unwrap();
     let assistant = Actor::Assistant {
         model_identity_id: brain_core::ids::ModelIdentityId::from_uuid(uuid(77)),
@@ -415,7 +405,7 @@ fn only_the_owner_may_remove_and_a_refusal_changes_nothing() {
             at: at(3_000_000),
         };
         let result = remove_permanently(
-            &mut w.conn,
+            &w.test,
             &w.blobs,
             DEVICE,
             &request,
@@ -423,8 +413,8 @@ fn only_the_owner_may_remove_and_a_refusal_changes_nothing() {
         );
         assert!(matches!(result, Err(StoreError::NotOwner)), "{result:?}");
     }
-    assert_eq!(rows(&w.conn, "source_version"), 1);
-    assert_eq!(rows(&w.conn, "removed_content"), 0);
+    assert_eq!(w.test.rows("source_version"), 1);
+    assert_eq!(w.test.rows("removed_content"), 0);
     assert!(w.blobs.exists(&w.hash).unwrap());
 }
 
@@ -434,15 +424,15 @@ fn a_removal_needs_a_reason() {
     for reason in ["", "   "] {
         assert!(remove_version(&mut w, reason).is_err());
     }
-    assert_eq!(rows(&w.conn, "source_version"), 1);
+    assert_eq!(w.test.rows("source_version"), 1);
 }
 
 #[test]
 fn an_unknown_target_changes_nothing_and_leaves_the_file_alone() {
-    let mut w = world();
+    let w = world();
     let unknown = SourceVersionId::from_uuid(uuid(404));
     let result = remove_permanently(
-        &mut w.conn,
+        &w.test,
         &w.blobs,
         DEVICE,
         &owner("x"),
@@ -452,7 +442,7 @@ fn an_unknown_target_changes_nothing_and_leaves_the_file_alone() {
         matches!(result, Err(StoreError::NotFound { .. })),
         "{result:?}"
     );
-    assert_eq!(rows(&w.conn, "removed_content"), 0);
+    assert_eq!(w.test.rows("removed_content"), 0);
     assert!(w.blobs.exists(&w.hash).unwrap());
 }
 
@@ -465,8 +455,7 @@ fn removing_the_same_version_twice_is_refused() {
         Err(StoreError::Removed { .. })
     ));
     assert_eq!(
-        count(
-            &w.conn,
+        w.test.count(
             "SELECT count(*) FROM removed_content WHERE kind = 'source_version'",
             &[]
         ),
@@ -477,21 +466,13 @@ fn removing_the_same_version_twice_is_refused() {
 #[test]
 fn another_device_report_is_not_touched_by_this_removal() {
     let mut w = world();
-    w.conn
-        .execute(
-            "INSERT INTO archive_location_report (id, sha256, vault_device_uuid, present, checked_at) VALUES (?1 || ?2, ?1, ?2, 1, '2026-01-01T00:00:00Z')",
-            [w.hash.as_str(), OTHER_DEVICE],
-        )
+    w.test.execute("INSERT INTO archive_location_report (id, sha256, vault_device_uuid, present, checked_at) VALUES (?1 || ?2, ?1, ?2, 1, '2026-01-01T00:00:00Z')", &[&w.hash.as_str(), &OTHER_DEVICE])
         .unwrap();
     remove_version(&mut w, "x").unwrap();
-    let present: bool = w
-        .conn
-        .query_row(
-            "SELECT present FROM archive_location_report WHERE vault_device_uuid = ?1",
-            [OTHER_DEVICE],
-            |r| r.get(0),
-        )
-        .unwrap();
+    let present: bool = w.test.one(
+        "SELECT present FROM archive_location_report WHERE vault_device_uuid = ?1",
+        &[&OTHER_DEVICE],
+    );
     assert!(
         present,
         "that device updates its own report when it applies the removal"

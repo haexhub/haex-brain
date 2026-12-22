@@ -17,11 +17,12 @@ use brain_core::ids::{
     derive_proposal_payload_removal_id, derive_removed_content_blob_id, SourceVersionId,
 };
 use brain_core::ports::{BlobPort, Timestamp};
-use rusqlite::{params, Connection, Transaction};
+use haex_crdt::CrdtTransaction;
+use rusqlite::params;
 use uuid::Uuid;
 
 use crate::codec::{exists, from_json, require_device, timestamp};
-use crate::db::{Query, Raw};
+use crate::db::{Query, Transactions};
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::time;
 use brain_core::actor::Actor;
@@ -185,7 +186,7 @@ pub struct RemovalOutcome {
 }
 
 fn insert_marker(
-    tx: &Transaction<'_>,
+    tx: &mut CrdtTransaction<'_>,
     request: &OwnerRemoval<'_>,
     id: &str,
     kind: RemovedKind,
@@ -203,7 +204,7 @@ fn insert_marker(
 }
 
 fn scrub_proposal_payload(
-    tx: &Transaction<'_>,
+    tx: &mut CrdtTransaction<'_>,
     proposal_id: &str,
     removed_id: &str,
 ) -> StoreResult<()> {
@@ -218,23 +219,21 @@ fn scrub_proposal_payload(
     )?;
     tx.execute(
         "UPDATE proposal SET claim_draft = '{}' WHERE id = ?1",
-        [proposal_id],
+        &[&proposal_id],
     )?;
     Ok(())
 }
 
 fn scrub_proposals_for_source(
-    tx: &Transaction<'_>,
+    tx: &mut CrdtTransaction<'_>,
     removed_id: &str,
     source_id: &str,
 ) -> StoreResult<()> {
-    let proposals = {
-        let mut stmt = tx.prepare("SELECT id, source_ref FROM proposal ORDER BY id")?;
-        let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        rows.collect::<Result<Vec<_>, _>>()?
-    };
+    let proposals = tx.query_map(
+        "SELECT id, source_ref FROM proposal ORDER BY id",
+        &[],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )?;
     for (proposal_id, source_ref) in proposals {
         let sources: Vec<String> = from_json("proposal source references", &source_ref)?;
         if sources.iter().any(|source| source == source_id) {
@@ -244,13 +243,14 @@ fn scrub_proposals_for_source(
     Ok(())
 }
 
-/// Removes content permanently. The database changes happen in one transaction, in the order the
-/// schema demands: removal records, then the hashes of the full-copy files, then the rows. Only
-/// afterwards are the files of this device deleted through `blobs`, so a failed database change
-/// never costs a file; a file that cannot be deleted is listed in the outcome and retried by
-/// [`apply_pending_removals`].
+/// Removes content permanently. The database changes happen in one of the host's write
+/// transactions, in the order the schema demands: removal records, then the hashes of the
+/// full-copy files, then the rows. Only after it committed are the files of this device deleted
+/// through `blobs`, in a second write that also updates their location rows and reports, so a
+/// failed database change never costs a file; a file that cannot be deleted is listed in the
+/// outcome and retried by [`apply_pending_removals`].
 pub fn remove_permanently(
-    conn: &mut Connection,
+    db: &impl Transactions,
     blobs: &dyn BlobPort,
     device: &str,
     request: &OwnerRemoval<'_>,
@@ -262,44 +262,45 @@ pub fn remove_permanently(
     if request.reason.trim().is_empty() {
         return Err(invalid("reason", "a removal needs a reason"));
     }
-    require_device(&mut Raw(conn), device)?;
-    let tx = conn.transaction()?;
-    let (removed, hashes) = match target {
-        RemovalTarget::SourceVersion(id) => remove_source_version(&tx, request, id)?,
-        RemovalTarget::ClaimRevision(id) => (remove_revision(&tx, request, id)?, Vec::new()),
-    };
-    tx.commit()?;
-    let files = apply::apply_hashes(conn, blobs, device, request.at, &hashes)?;
+    let (removed, hashes) = db.write(|tx| {
+        require_device(tx, device)?;
+        match target {
+            RemovalTarget::SourceVersion(id) => remove_source_version(tx, request, id),
+            RemovalTarget::ClaimRevision(id) => Ok((remove_revision(tx, request, id)?, Vec::new())),
+        }
+    })?;
+    let files = db.write(|tx| apply::apply_hashes(tx, blobs, device, request.at, &hashes))?;
     Ok(RemovalOutcome { removed, files })
 }
 
 fn remove_source_version(
-    tx: &Transaction<'_>,
+    tx: &mut CrdtTransaction<'_>,
     request: &OwnerRemoval<'_>,
     id: SourceVersionId,
 ) -> StoreResult<(Vec<RemovedMarker>, Vec<brain_core::ids::BlobId>)> {
     let id_text = id.to_string();
-    if removal_marker(&mut Raw(tx), &id_text)?.is_some() {
+    if removal_marker(tx, &id_text)?.is_some() {
         return Err(StoreError::Removed {
             what: "source version",
             id: id_text,
         });
     }
-    crate::source_repo::source_version(&mut Raw(tx), id)?;
+    crate::source_repo::source_version(tx, id)?;
     let mut removed = vec![insert_marker(
         tx,
         request,
         &id_text,
         RemovedKind::SourceVersion,
     )?];
-    let ids = |sql: &str| -> StoreResult<Vec<String>> {
-        let mut stmt = tx.prepare(sql)?;
-        let rows = stmt.query_map([&id_text], |row| row.get::<_, String>(0))?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    let ids = |tx: &mut CrdtTransaction<'_>, sql: &str| -> StoreResult<Vec<String>> {
+        Query::query_map(tx, sql, &[&id_text], |row| row.get::<_, String>(0))
     };
-    let extractions =
-        ids("SELECT id FROM source_extraction WHERE source_version_id = ?1 ORDER BY id")?;
+    let extractions = ids(
+        tx,
+        "SELECT id FROM source_extraction WHERE source_version_id = ?1 ORDER BY id",
+    )?;
     let quotes = ids(
+        tx,
         "SELECT q.id FROM quote q JOIN source_extraction e ON e.id = q.source_extraction_id
          WHERE e.source_version_id = ?1 ORDER BY q.id",
     )?;
@@ -317,6 +318,7 @@ fn remove_source_version(
     scrub_proposals_for_source(tx, &id_text, &id_text)?;
 
     let hashes = ids(
+        tx,
         "SELECT original_blob FROM full_copy WHERE source_version_id = ?1
          UNION SELECT text_blob FROM full_copy_extraction WHERE source_version_id = ?1
          ORDER BY 1",
@@ -326,7 +328,7 @@ fn remove_source_version(
     .collect::<StoreResult<Vec<_>>>()?;
     for hash in &hashes {
         let held_elsewhere = exists(
-            &mut Raw(tx),
+            tx,
             "SELECT 1 FROM full_copy WHERE source_version_id <> ?1 AND original_blob = ?2
              UNION ALL
              SELECT 1 FROM full_copy_extraction WHERE source_version_id <> ?1 AND text_blob = ?2",
@@ -345,45 +347,40 @@ fn remove_source_version(
         }
     }
     for quote in &quotes {
-        tx.execute("DELETE FROM quote_check WHERE quote_id = ?1", [quote])?;
-        tx.execute("DELETE FROM quote WHERE id = ?1", [quote])?;
+        tx.execute("DELETE FROM quote_check WHERE quote_id = ?1", &[quote])?;
+        tx.execute("DELETE FROM quote WHERE id = ?1", &[quote])?;
     }
     for table in ["full_copy_extraction", "full_copy", "source_extraction"] {
         tx.execute(
             &format!("DELETE FROM {table} WHERE source_version_id = ?1"),
-            [&id_text],
+            &[&id_text],
         )?;
     }
-    tx.execute("DELETE FROM source_version WHERE id = ?1", [&id_text])?;
+    tx.execute("DELETE FROM source_version WHERE id = ?1", &[&id_text])?;
     Ok((removed, hashes))
 }
 
 fn remove_revision(
-    tx: &Transaction<'_>,
+    tx: &mut CrdtTransaction<'_>,
     request: &OwnerRemoval<'_>,
     id: Uuid,
 ) -> StoreResult<Vec<RemovedMarker>> {
     let id_text = id.to_string();
-    if removal_marker(&mut Raw(tx), &id_text)?.is_some() {
+    if removal_marker(tx, &id_text)?.is_some() {
         return Err(StoreError::Removed {
             what: "claim revision",
             id: id_text,
         });
     }
+    let (claim_id, parent): (String, Option<String>) = tx
+        .query_row(
+            "SELECT claim_id, parent_revision_id FROM claim_revision WHERE id = ?1",
+            &[&id_text],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?
+        .ok_or_else(|| not_found("claim revision", id))?;
     if !exists(
-        &mut Raw(tx),
-        "SELECT 1 FROM claim_revision WHERE id = ?1",
-        &[&id_text],
-    )? {
-        return Err(not_found("claim revision", id));
-    }
-    let (claim_id, parent): (String, Option<String>) = tx.query_row(
-        "SELECT claim_id, parent_revision_id FROM claim_revision WHERE id = ?1",
-        [&id_text],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    if !exists(
-        &mut Raw(tx),
+        tx,
         "SELECT 1 FROM claim_revision WHERE parent_revision_id = ?1",
         &[&id_text],
     )? {
@@ -394,28 +391,28 @@ fn remove_revision(
     }
     let marker = insert_marker(tx, request, &id_text, RemovedKind::ClaimRevision)?;
     if parent.is_none() {
-        let proposal_ids = {
-            let mut stmt = tx.prepare("SELECT id FROM proposal WHERE claim_id = ?1 ORDER BY id")?;
-            let rows = stmt.query_map([&claim_id], |row| row.get::<_, String>(0))?;
-            rows.collect::<Result<Vec<_>, _>>()?
-        };
+        let proposal_ids = tx.query_map(
+            "SELECT id FROM proposal WHERE claim_id = ?1 ORDER BY id",
+            &[&claim_id],
+            |row| row.get::<_, String>(0),
+        )?;
         for proposal_id in proposal_ids {
             scrub_proposal_payload(tx, &proposal_id, &id_text)?;
         }
     }
     tx.execute(
         "DELETE FROM structured_value WHERE claim_revision_id = ?1",
-        [&id_text],
+        &[&id_text],
     )?;
     tx.execute(
         "DELETE FROM rendering WHERE claim_revision_id = ?1",
-        [&id_text],
+        &[&id_text],
     )?;
     tx.execute(
         "UPDATE claim_revision SET text = NULL, duplicate_key = '', author_kind = 'code',
                                    author_ref = 'removed', reason = 'removed'
          WHERE id = ?1",
-        [&id_text],
+        &[&id_text],
     )?;
     Ok(vec![marker])
 }

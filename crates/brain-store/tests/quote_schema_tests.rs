@@ -5,14 +5,14 @@
 
 mod common;
 
-use common::{db, failure, rows};
+use common::{failure, plain_db, rows};
 use rusqlite::{params, Connection};
 
 const HASH: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 /// A document extraction `x1` and a repository file extraction `xr` of `src/lib.rs`.
 fn seeded() -> Connection {
-    let conn = db();
+    let conn = plain_db();
     conn.execute_batch(&format!(
         "INSERT INTO source (id, origin_id, locator, kind, type, license_status)
          VALUES ('s1', 's1', 'file:a.txt', 'primary', 'text_file', 'unknown'),

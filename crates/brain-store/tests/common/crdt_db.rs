@@ -1,6 +1,7 @@
 //! A haex-crdt database as haex-vault opens one, for tests: in a scratch directory, with the test
 //! signer, a raw test key, and the vault's `known_devices` table before the shared migrations
-//! (research R17). Self-contained, so the tests of brain-kb can include it by path.
+//! (research R17). Self-contained, so the tests of brain-kb can include it by path. A [`TestDb`]
+//! is the host's [`Transactions`], as the vault's database is.
 
 #![allow(dead_code)]
 
@@ -8,24 +9,22 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use brain_store::migrate;
+use brain_store::db::{CrdtTransaction, Reader, Transactions};
+use brain_store::{migrate, StoreError};
 use haex_crdt::{
-    ConnectionContext, Database, DatabaseConfig, MigrationName, SqlCipherKey, StaticDeviceId,
-    StaticMigrationSource, TestSigner, DEFAULT_TRIGGER_VERSION,
+    Database, DatabaseConfig, MigrationName, SqlCipherKey, StaticDeviceId, StaticMigrationSource,
+    TestSigner, DEFAULT_TRIGGER_VERSION,
 };
-use rusqlite::Connection;
+use rusqlite::types::FromSql;
+use rusqlite::{Row, ToSql};
 use uuid::Uuid;
 
 /// The test's `known_devices` table, shared with the tests of brain-kb.
 pub const KNOWN_DEVICES: &str = include_str!("known_devices.sql");
 
 /// A raw SQLCipher key of 32 bytes, which skips the key derivation of a passphrase.
-fn test_key_text() -> String {
-    format!("x'{}'", "ab".repeat(32))
-}
-
 fn test_key() -> SqlCipherKey {
-    SqlCipherKey::new(test_key_text())
+    SqlCipherKey::new(format!("x'{}'", "ab".repeat(32)))
 }
 
 /// A scratch directory removed when the test ends.
@@ -100,18 +99,84 @@ impl TestDb {
         }
     }
 
-    /// A plain connection to the same file, beside haex-crdt's own, for the writers that still
-    /// take a `Connection` until they take the host's transactions (research R17, pull request
-    /// 3). Its rows carry no HLC; the readers under test read them through `db`.
-    pub fn plain(&self) -> Connection {
-        haex_crdt::open_and_init_db(
-            self.scratch.0.join("vault.db").to_str().unwrap(),
-            &test_key_text(),
-            false,
-            self.db.hlc().clone(),
-            Arc::new(TestSigner::new("brain")),
-            ConnectionContext::new(),
-        )
+    /// A fresh database with `devices` registered in `known_devices`.
+    pub fn with_devices(name: &str, devices: &[&str]) -> Self {
+        let test = Self::new(name);
+        Transactions::write(&test, |tx| -> Result<(), StoreError> {
+            for device in devices {
+                tx.execute(
+                    "INSERT INTO known_devices (vault_device_uuid) VALUES (?1)",
+                    &[device],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        test
+    }
+
+    /// The one row a query returns, mapped by `f`, read on the read view.
+    pub fn row<T>(
+        &self,
+        sql: &str,
+        params: &[&dyn ToSql],
+        f: impl FnOnce(&Row<'_>) -> rusqlite::Result<T>,
+    ) -> T {
+        Transactions::read(self, |db| -> Result<T, StoreError> {
+            Ok(brain_store::db::Query::query_row(db, sql, params, f)?
+                .unwrap_or_else(|| panic!("a row for {sql}")))
+        })
         .unwrap()
+    }
+
+    /// Every row a query returns, mapped by `f`, read on the read view.
+    pub fn all<T>(
+        &self,
+        sql: &str,
+        params: &[&dyn ToSql],
+        f: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
+    ) -> Vec<T> {
+        Transactions::read(self, |db| -> Result<Vec<T>, StoreError> {
+            brain_store::db::Query::query_map(db, sql, params, f)
+        })
+        .unwrap()
+    }
+
+    /// The first column of the one row a query returns, read on the read view.
+    pub fn one<T: FromSql>(&self, sql: &str, params: &[&dyn ToSql]) -> T {
+        self.row(sql, params, |row| row.get(0))
+    }
+
+    /// The single number a query returns, read on the read view.
+    pub fn count(&self, sql: &str, params: &[&dyn ToSql]) -> i64 {
+        self.one(sql, params)
+    }
+
+    /// Runs one statement in a write transaction of its own.
+    pub fn execute(&self, sql: &str, params: &[&dyn ToSql]) -> Result<usize, StoreError> {
+        Transactions::write(self, |tx| -> Result<usize, StoreError> {
+            Ok(tx.execute(sql, params)?)
+        })
+    }
+
+    /// The number of rows of `table`.
+    pub fn rows(&self, table: &str) -> i64 {
+        self.count(&format!("SELECT count(*) FROM {table}"), &[])
+    }
+}
+
+impl Transactions for TestDb {
+    fn read<R, E>(&self, f: impl FnOnce(&mut Reader<'_, '_>) -> Result<R, E>) -> Result<R, E>
+    where
+        E: From<StoreError> + std::error::Error + Send + Sync + 'static,
+    {
+        Transactions::read(&self.db, f)
+    }
+
+    fn write<R, E>(&self, f: impl FnOnce(&mut CrdtTransaction<'_>) -> Result<R, E>) -> Result<R, E>
+    where
+        E: From<StoreError> + std::error::Error + Send + Sync + 'static,
+    {
+        Transactions::write(&self.db, f)
     }
 }

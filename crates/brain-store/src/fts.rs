@@ -9,11 +9,12 @@
 use brain_core::claim::{Atom, Measure, StructuredValue, Value};
 use brain_core::ids::ClaimId;
 use brain_core::intake::Content;
-use rusqlite::{params, Connection};
+use haex_crdt::CrdtTransaction;
+use rusqlite::params;
 use uuid::Uuid;
 
-use crate::codec::{require_device, uuid, with_savepoint};
-use crate::db::{Query, Raw};
+use crate::codec::{require_device, uuid};
+use crate::db::Query;
 use crate::error::{not_found, StoreResult};
 use crate::wiki_repo::current_revision;
 
@@ -77,8 +78,13 @@ fn index_text(db: &mut impl Query, claim: ClaimId) -> StoreResult<Option<String>
     )
 }
 
-fn insert_entry(conn: &Connection, device: &str, claim: ClaimId, text: &str) -> StoreResult<()> {
-    conn.execute(
+fn insert_entry(
+    tx: &mut CrdtTransaction<'_>,
+    device: &str,
+    claim: ClaimId,
+    text: &str,
+) -> StoreResult<()> {
+    tx.execute(
         "INSERT INTO claim_fts_no_sync (claim_id, vault_device_uuid, text) VALUES (?1, ?2, ?3)",
         params![claim.to_string(), device, text],
     )?;
@@ -86,48 +92,47 @@ fn insert_entry(conn: &Connection, device: &str, claim: ClaimId, text: &str) -> 
 }
 
 /// Rebuilds the index of `device` from the live claims and returns how many it holds. Entries of
-/// other devices are not touched; repeating it gives the same index.
-pub fn rebuild(conn: &mut Connection, device: &str) -> StoreResult<usize> {
-    require_device(&mut Raw(conn), device)?;
-    let tx = conn.transaction()?;
+/// other devices are not touched; repeating it gives the same index. Runs in the caller's
+/// transaction, so the index is never seen half rebuilt.
+pub fn rebuild(tx: &mut CrdtTransaction<'_>, device: &str) -> StoreResult<usize> {
+    require_device(tx, device)?;
     tx.execute(
         "DELETE FROM claim_fts_no_sync WHERE vault_device_uuid = ?1",
-        [device],
+        &[&device],
     )?;
-    let ids = {
-        let mut stmt = tx.prepare(&format!(
-            "SELECT id FROM claim WHERE status IN {LIVE} ORDER BY id"
-        ))?;
-        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-        rows.collect::<Result<Vec<_>, _>>()?
-    };
+    let ids = tx.query_map(
+        &format!("SELECT id FROM claim WHERE status IN {LIVE} ORDER BY id"),
+        &[],
+        |row| row.get::<_, String>(0),
+    )?;
     let mut indexed = 0;
     for id in ids {
         let claim = ClaimId::from_uuid(uuid("claim id", &id)?);
-        if let Some(text) = index_text(&mut Raw(&tx), claim)? {
-            insert_entry(&tx, device, claim, &text)?;
+        if let Some(text) = index_text(tx, claim)? {
+            insert_entry(tx, device, claim, &text)?;
             indexed += 1;
         }
     }
-    tx.commit()?;
     Ok(indexed)
 }
 
 /// Brings the entry of one claim up to date: replaced while the claim is live, dropped
 /// otherwise.
-pub fn reindex_claim(conn: &Connection, device: &str, claim: ClaimId) -> StoreResult<()> {
-    require_device(&mut Raw(conn), device)?;
-    with_savepoint(conn, || {
-        let text = index_text(&mut Raw(conn), claim)?;
-        conn.execute(
-            "DELETE FROM claim_fts_no_sync WHERE claim_id = ?1 AND vault_device_uuid = ?2",
-            params![claim.to_string(), device],
-        )?;
-        if let Some(text) = text {
-            insert_entry(conn, device, claim, &text)?;
-        }
-        Ok(())
-    })
+pub fn reindex_claim(
+    tx: &mut CrdtTransaction<'_>,
+    device: &str,
+    claim: ClaimId,
+) -> StoreResult<()> {
+    require_device(tx, device)?;
+    let text = index_text(tx, claim)?;
+    tx.execute(
+        "DELETE FROM claim_fts_no_sync WHERE claim_id = ?1 AND vault_device_uuid = ?2",
+        params![claim.to_string(), device],
+    )?;
+    if let Some(text) = text {
+        insert_entry(tx, device, claim, &text)?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq)]

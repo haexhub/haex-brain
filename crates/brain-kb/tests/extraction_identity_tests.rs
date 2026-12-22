@@ -13,6 +13,7 @@ use brain_kb::propose::{propose, ProposalInput, QuoteInput};
 use brain_kb::read::where_from;
 use brain_kb::sources::{RepositoryFile, SourceRequest};
 use brain_kb::view::QuoteOrigin;
+use brain_store::db::Transactions;
 use brain_store::source_repo::SourceType;
 use common::*;
 use serde_json::Value;
@@ -71,15 +72,17 @@ fn quoting(page: brain_core::ids::PageId, quotes: &[(&str, &str)]) -> ProposalIn
 
 #[test]
 fn quotes_from_two_files_of_one_commit_are_each_checked_against_their_own_file() {
-    let (mut conn, world) = (db(), World::new());
-    let page = seed(&mut conn);
+    let (test, world) = (test_db(), World::new());
+    let page = seed(&test);
     serve_file(&world, "a.txt", SOURCE_TEXT);
     serve_file(&world, "b.txt", OTHER_FILE_QUOTE);
     let input = quoting(page, &[("a.txt", QUOTE), ("b.txt", OTHER_FILE_QUOTE)]);
-    let outcome = propose(&mut conn, &world.env(), &Actor::User, input).unwrap();
+    let outcome = propose(&test, &world.env(), &Actor::User, input).unwrap();
     assert_eq!(outcome.stage, Stage::Integrated, "{:?}", outcome.rejection);
     assert_eq!(outcome.quotes.len(), 2);
-    let view = where_from(&conn, &world.env(), &Actor::User, new_claim(&outcome)).unwrap();
+    let view = test
+        .read(|db| where_from(db, &world.env(), &Actor::User, new_claim(&outcome)))
+        .unwrap();
     let mut by_file: Vec<(String, String)> = view
         .origins()
         .map(|origin| {
@@ -99,14 +102,16 @@ fn quotes_from_two_files_of_one_commit_are_each_checked_against_their_own_file()
 
 #[test]
 fn equal_spans_in_two_extractions_give_two_quote_ids_derived_from_each_extraction() {
-    let (mut conn, world) = (db(), World::new());
-    let page = seed(&mut conn);
+    let (test, world) = (test_db(), World::new());
+    let page = seed(&test);
     serve_file(&world, "a.txt", SOURCE_TEXT);
     serve_file(&world, "b.txt", SOURCE_TEXT);
     let input = quoting(page, &[("a.txt", QUOTE), ("b.txt", QUOTE)]);
-    let outcome = propose(&mut conn, &world.env(), &Actor::User, input).unwrap();
+    let outcome = propose(&test, &world.env(), &Actor::User, input).unwrap();
     assert_eq!(outcome.stage, Stage::Integrated, "{:?}", outcome.rejection);
-    let view = where_from(&conn, &world.env(), &Actor::User, new_claim(&outcome)).unwrap();
+    let view = test
+        .read(|db| where_from(db, &world.env(), &Actor::User, new_claim(&outcome)))
+        .unwrap();
     let origins: Vec<&QuoteOrigin> = view.origins().collect();
     assert_eq!(origins.len(), 2);
     assert_eq!(
@@ -126,26 +131,26 @@ fn equal_spans_in_two_extractions_give_two_quote_ids_derived_from_each_extractio
 
 #[test]
 fn the_replay_record_keeps_the_extraction_of_every_quote_of_one_version() {
-    let (mut conn, world) = (db(), World::new());
-    let page = seed(&mut conn);
+    let (test, world) = (test_db(), World::new());
+    let page = seed(&test);
     serve_file(&world, "a.txt", SOURCE_TEXT);
     serve_file(&world, "b.txt", OTHER_FILE_QUOTE);
     let input = quoting(page, &[("a.txt", QUOTE), ("b.txt", OTHER_FILE_QUOTE)]);
-    let outcome = propose(&mut conn, &world.env(), &Actor::User, input).unwrap();
-    let view = where_from(&conn, &world.env(), &Actor::User, new_claim(&outcome)).unwrap();
+    let outcome = propose(&test, &world.env(), &Actor::User, input).unwrap();
+    let view = test
+        .read(|db| where_from(db, &world.env(), &Actor::User, new_claim(&outcome)))
+        .unwrap();
     let extraction_of = |text: &str| {
         view.origins()
             .find(|origin| origin.quote.text == text)
             .map(|origin| origin.extraction.id.to_string())
             .unwrap()
     };
-    let (draft, results): (String, String) = conn
-        .query_row(
-            "SELECT claim_draft, check_results FROM proposal",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap();
+    let (draft, results): (String, String) = test.row(
+        "SELECT claim_draft, check_results FROM proposal",
+        &[],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    );
     let draft: Value = serde_json::from_str(&draft).unwrap();
     let results: Value = serde_json::from_str(&results).unwrap();
     for (index, text) in [QUOTE, OTHER_FILE_QUOTE].into_iter().enumerate() {
@@ -163,12 +168,12 @@ fn the_replay_record_keeps_the_extraction_of_every_quote_of_one_version() {
 
 #[test]
 fn a_new_claim_from_one_file_rechecks_only_the_quotes_of_that_file() {
-    let (mut conn, world) = (db(), World::new());
-    let page = seed(&mut conn);
+    let (test, world) = (test_db(), World::new());
+    let page = seed(&test);
     serve_file(&world, "a.txt", SOURCE_TEXT);
     serve_file(&world, "b.txt", OTHER_FILE_QUOTE);
     let input = quoting(page, &[("a.txt", QUOTE), ("b.txt", OTHER_FILE_QUOTE)]);
-    propose(&mut conn, &world.env(), &Actor::User, input).unwrap();
+    propose(&test, &world.env(), &Actor::User, input).unwrap();
     let mut again = quoting(page, &[("a.txt", QUOTE)]);
     again.content = Content::Structured(StructuredValue::new(
         Atom::Surface("Pendel".into()),
@@ -179,16 +184,12 @@ fn a_new_claim_from_one_file_rechecks_only_the_quotes_of_that_file() {
             uncertainty: None,
         }),
     ));
-    let outcome = propose(&mut conn, &world.env(), &Actor::User, again).unwrap();
+    let outcome = propose(&test, &world.env(), &Actor::User, again).unwrap();
     assert_eq!(outcome.stage, Stage::Integrated, "{:?}", outcome.rejection);
-    let checked: Vec<String> = {
-        let mut stmt = conn
-            .prepare("SELECT q.path FROM quote_check c JOIN quote q ON q.id = c.quote_id")
-            .unwrap();
-        stmt.query_map([], |row| row.get(0))
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap()
-    };
+    let checked: Vec<String> = test.all(
+        "SELECT q.path FROM quote_check c JOIN quote q ON q.id = c.quote_id",
+        &[],
+        |row| row.get(0),
+    );
     assert_eq!(checked, ["a.txt"]);
 }
