@@ -72,9 +72,7 @@ fn a_device_with_the_file_deletes_it_clears_its_location_and_updates_its_report(
     let hash = holding(&test, &blobs, b"secret bytes", DEVICE);
     receive_removal(&test, "v1", &[&hash]);
 
-    let applied = test
-        .write(|tx| apply_pending_removals(tx, &blobs, DEVICE, &clock()))
-        .unwrap();
+    let applied = apply_pending_removals(&test, &blobs, DEVICE, &clock()).unwrap();
     assert_eq!(applied.deleted, vec![hash.clone()]);
     assert!(applied.failed.is_empty());
     assert!(!blobs.exists(&hash).unwrap());
@@ -93,16 +91,14 @@ fn a_device_without_the_file_only_records_the_removal() {
     let (hash, _) = blob_of(b"never held here");
     receive_removal(&test, "v1", &[&hash]);
 
-    let applied = test
-        .write(|tx| apply_pending_removals(tx, &blobs, DEVICE, &clock()))
-        .unwrap();
+    let applied = apply_pending_removals(&test, &blobs, DEVICE, &clock()).unwrap();
     assert!(applied.deleted.is_empty());
     assert_eq!(applied.recorded_only, vec![hash.clone()]);
     assert!(applied.failed.is_empty());
     assert_eq!(
         test.rows("archive_location_report"),
-        0,
-        "nothing to report for a file never held"
+        1,
+        "the absent report prevents this hash from being retried forever"
     );
     assert_eq!(test.rows("removed_content_blob"), 1);
 }
@@ -115,9 +111,7 @@ fn a_location_whose_file_is_gone_is_cleared_and_reported_absent() {
     blobs.delete(&hash).unwrap();
     receive_removal(&test, "v1", &[&hash]);
 
-    let applied = test
-        .write(|tx| apply_pending_removals(tx, &blobs, DEVICE, &clock()))
-        .unwrap();
+    let applied = apply_pending_removals(&test, &blobs, DEVICE, &clock()).unwrap();
     assert_eq!(applied.recorded_only, vec![hash.clone()]);
     assert_eq!(test.rows("blob_location_no_sync"), 0);
     assert!(!report(&test, DEVICE, &hash).unwrap().0);
@@ -129,14 +123,11 @@ fn applying_twice_changes_nothing_the_second_time() {
     let blobs = MemoryBlobs::new();
     let hash = holding(&test, &blobs, b"secret bytes", DEVICE);
     receive_removal(&test, "v1", &[&hash]);
-    test.write(|tx| apply_pending_removals(tx, &blobs, DEVICE, &clock()))
-        .unwrap();
+    apply_pending_removals(&test, &blobs, DEVICE, &clock()).unwrap();
     let after_first = report(&test, DEVICE, &hash);
 
     let later = FixedClock::new(at(9_000_000));
-    let again = test
-        .write(|tx| apply_pending_removals(tx, &blobs, DEVICE, &later))
-        .unwrap();
+    let again = apply_pending_removals(&test, &blobs, DEVICE, &later).unwrap();
     assert!(again.deleted.is_empty() && again.failed.is_empty());
     assert_eq!(
         report(&test, DEVICE, &hash),
@@ -159,14 +150,11 @@ fn a_removal_that_arrives_later_is_applied_by_the_next_run() {
     let first = holding(&test, &blobs, b"first", DEVICE);
     let second = holding(&test, &blobs, b"second", DEVICE);
     receive_removal(&test, "v1", &[&first]);
-    test.write(|tx| apply_pending_removals(tx, &blobs, DEVICE, &clock()))
-        .unwrap();
+    apply_pending_removals(&test, &blobs, DEVICE, &clock()).unwrap();
     assert!(blobs.exists(&second).unwrap());
 
     receive_removal(&test, "v2", &[&second]);
-    let applied = test
-        .write(|tx| apply_pending_removals(tx, &blobs, DEVICE, &clock()))
-        .unwrap();
+    let applied = apply_pending_removals(&test, &blobs, DEVICE, &clock()).unwrap();
     assert_eq!(applied.deleted, vec![second.clone()]);
     assert!(!blobs.exists(&second).unwrap());
 }
@@ -178,9 +166,7 @@ fn a_hash_named_by_two_removals_is_handled_once() {
     let hash = holding(&test, &blobs, b"shared", DEVICE);
     receive_removal(&test, "v1", &[&hash]);
     receive_removal(&test, "v2", &[&hash]);
-    let applied = test
-        .write(|tx| apply_pending_removals(tx, &blobs, DEVICE, &clock()))
-        .unwrap();
+    let applied = apply_pending_removals(&test, &blobs, DEVICE, &clock()).unwrap();
     assert_eq!(applied.deleted, vec![hash]);
 }
 
@@ -194,9 +180,7 @@ fn a_file_that_a_live_full_copy_still_holds_is_kept() {
     add_full_copy(&test, version, SOURCE_TEXT.as_bytes());
     receive_removal(&test, "elsewhere", &[&hash]);
 
-    let applied = test
-        .write(|tx| apply_pending_removals(tx, &blobs, DEVICE, &clock()))
-        .unwrap();
+    let applied = apply_pending_removals(&test, &blobs, DEVICE, &clock()).unwrap();
     assert_eq!(applied.kept, vec![hash.clone()]);
     assert!(blobs.exists(&hash).unwrap());
     assert_eq!(test.rows("blob_location_no_sync"), 1);
@@ -213,9 +197,7 @@ fn a_live_version_without_a_full_copy_does_not_keep_a_removed_file() {
     add_version(&test, source, SOURCE_TEXT.as_bytes());
     receive_removal(&test, "elsewhere", &[&hash]);
 
-    let applied = test
-        .write(|tx| apply_pending_removals(tx, &blobs, DEVICE, &clock()))
-        .unwrap();
+    let applied = apply_pending_removals(&test, &blobs, DEVICE, &clock()).unwrap();
     assert_eq!(applied.deleted, vec![hash.clone()]);
     assert!(!blobs.exists(&hash).unwrap());
 }
@@ -274,9 +256,7 @@ fn removing_a_full_copy_deletes_its_files_on_every_device_that_holds_them() {
     );
 
     // The other device receives the rows and applies the removal to its own files.
-    let applied = test
-        .write(|tx| apply_pending_removals(tx, &there, OTHER_DEVICE, &clock()))
-        .unwrap();
+    let applied = apply_pending_removals(&test, &there, OTHER_DEVICE, &clock()).unwrap();
     assert_eq!(applied.deleted, files);
     for hash in &files {
         assert!(!here.exists(hash).unwrap() && !there.exists(hash).unwrap());
@@ -294,8 +274,7 @@ fn only_this_devices_rows_are_touched() {
     test.execute("INSERT INTO archive_location_report (id, sha256, vault_device_uuid, present, checked_at) VALUES (?1 || ?2, ?1, ?2, 1, '2026-01-01T00:00:00Z')", &[&hash.as_str(), &OTHER_DEVICE])
     .unwrap();
     receive_removal(&test, "v1", &[&hash]);
-    test.write(|tx| apply_pending_removals(tx, &blobs, DEVICE, &clock()))
-        .unwrap();
+    apply_pending_removals(&test, &blobs, DEVICE, &clock()).unwrap();
 
     assert!(test
         .read(|db| source_repo::blob_location(db, OTHER_DEVICE, &hash))
@@ -307,9 +286,8 @@ fn only_this_devices_rows_are_touched() {
 #[test]
 fn a_device_that_is_not_registered_cannot_apply() {
     let test = test_db();
-    let result = test.write(|tx| {
-        apply_pending_removals(tx, &MemoryBlobs::new(), common::UNKNOWN_DEVICE, &clock())
-    });
+    let result =
+        apply_pending_removals(&test, &MemoryBlobs::new(), common::UNKNOWN_DEVICE, &clock());
     assert!(result.is_err());
 }
 
@@ -342,9 +320,7 @@ fn a_file_that_cannot_be_deleted_is_reported_and_retried_without_blocking_the_ot
     receive_removal(&test, "v1", &[&stuck]);
     let broken = BrokenDelete(memory);
 
-    let applied = test
-        .write(|tx| apply_pending_removals(tx, &broken, DEVICE, &clock()))
-        .unwrap();
+    let applied = apply_pending_removals(&test, &broken, DEVICE, &clock()).unwrap();
     assert_eq!(applied.failed.len(), 1);
     assert_eq!(applied.failed[0].0, stuck);
     assert!(applied.deleted.is_empty());
@@ -356,8 +332,6 @@ fn a_file_that_cannot_be_deleted_is_reported_and_retried_without_blocking_the_ot
     assert!(report(&test, DEVICE, &stuck).unwrap().0);
 
     let fixed = broken.0;
-    let retried = test
-        .write(|tx| apply_pending_removals(tx, &fixed, DEVICE, &clock()))
-        .unwrap();
+    let retried = apply_pending_removals(&test, &fixed, DEVICE, &clock()).unwrap();
     assert_eq!(retried.deleted, vec![stuck]);
 }

@@ -269,7 +269,7 @@ pub fn remove_permanently(
             RemovalTarget::ClaimRevision(id) => Ok((remove_revision(tx, request, id)?, Vec::new())),
         }
     })?;
-    let files = db.write(|tx| apply::apply_hashes(tx, blobs, device, request.at, &hashes))?;
+    let files = apply::apply_hashes(db, blobs, device, request.at, &hashes)?;
     Ok(RemovalOutcome { removed, files })
 }
 

@@ -122,6 +122,31 @@ pub(crate) fn mark_reported_absent(
     Ok(changed > 0)
 }
 
+/// Records this device's absence even when it never had a location row. Removal replay uses this
+/// durable negative report to skip hashes already handled on this device.
+pub(crate) fn record_reported_absent(
+    tx: &mut CrdtTransaction<'_>,
+    device: &str,
+    hash: &BlobId,
+    at: Timestamp,
+) -> StoreResult<bool> {
+    let changed = tx.execute(
+        "INSERT INTO archive_location_report
+             (id, sha256, vault_device_uuid, present, checked_at)
+         VALUES (?1, ?2, ?3, 0, ?4)
+         ON CONFLICT (sha256, vault_device_uuid)
+         DO UPDATE SET present = 0, checked_at = excluded.checked_at
+         WHERE archive_location_report.present = 1",
+        params![
+            derive_archive_location_report_id(hash, device).to_string(),
+            hash.as_str(),
+            device,
+            time::to_text(at)
+        ],
+    )?;
+    Ok(changed > 0)
+}
+
 /// Where the archived file for `hash` is, judged on the reports of all devices.
 pub fn location_of(
     db: &mut impl Query,

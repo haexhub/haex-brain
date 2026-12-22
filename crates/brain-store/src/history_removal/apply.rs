@@ -7,8 +7,9 @@ use brain_core::ports::{BlobPort, ClockPort, Timestamp};
 use haex_crdt::CrdtTransaction;
 use rusqlite::params;
 
-use crate::archive_report::mark_reported_absent;
+use crate::archive_report::record_reported_absent;
 use crate::codec::{exists, require_device};
+use crate::db::{Query, Transactions};
 use crate::error::{StoreError, StoreResult};
 
 /// What applying removals did on this device, per full-copy file hash.
@@ -28,31 +29,84 @@ pub struct ApplyReport {
 /// start and after every synchronisation: a hash that is already handled changes nothing, and a
 /// device that never held the file only records the removal.
 pub fn apply_pending_removals(
-    tx: &mut CrdtTransaction<'_>,
+    db: &impl Transactions,
     blobs: &dyn BlobPort,
     device: &str,
     clock: &dyn ClockPort,
 ) -> StoreResult<ApplyReport> {
-    require_device(tx, device)?;
-    let hashes = tx
-        .query_map(
-            "SELECT DISTINCT sha256 FROM removed_content_blob ORDER BY sha256",
-            &[],
-            |row| row.get::<_, String>(0),
-        )?
-        .iter()
-        .map(|hash| BlobId::parse(hash).map_err(StoreError::from))
+    let rows = db.read(|read| {
+        require_device(read, device)?;
+        read.query_map(
+            "SELECT DISTINCT removed.sha256,
+                    EXISTS (SELECT 1 FROM archive_location_report report
+                            WHERE report.sha256 = removed.sha256
+                              AND report.vault_device_uuid = ?1 AND report.present = 0),
+                    EXISTS (SELECT 1 FROM blob_location_no_sync location
+                            WHERE location.sha256 = removed.sha256
+                              AND location.vault_device_uuid = ?1)
+             FROM removed_content_blob removed ORDER BY removed.sha256",
+            &[&device],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, bool>(2)?,
+                ))
+            },
+        )
+    })?;
+    let hashes = rows
+        .into_iter()
+        .map(|(hash, reported_absent, has_location)| {
+            Ok((
+                BlobId::parse(&hash).map_err(StoreError::from)?,
+                reported_absent,
+                has_location,
+            ))
+        })
         .collect::<StoreResult<Vec<_>>>()?;
-    apply_hashes(tx, blobs, device, clock.now(), &hashes)
+
+    let mut report = ApplyReport::default();
+    let pending = hashes
+        .into_iter()
+        .filter_map(|(hash, reported_absent, has_location)| {
+            if reported_absent && !has_location && matches!(blobs.exists(&hash), Ok(false)) {
+                None
+            } else {
+                Some(hash)
+            }
+        })
+        .collect::<Vec<_>>();
+    for batch in pending.chunks(128) {
+        let applied = db.write(|tx| apply_hash_batch(tx, blobs, device, clock.now(), batch))?;
+        report.append(applied);
+    }
+    Ok(report)
 }
 
 pub(super) fn apply_hashes(
+    db: &impl Transactions,
+    blobs: &dyn BlobPort,
+    device: &str,
+    at: Timestamp,
+    hashes: &[BlobId],
+) -> StoreResult<ApplyReport> {
+    let mut report = ApplyReport::default();
+    for batch in hashes.chunks(128) {
+        let applied = db.write(|tx| apply_hash_batch(tx, blobs, device, at, batch))?;
+        report.append(applied);
+    }
+    Ok(report)
+}
+
+fn apply_hash_batch(
     tx: &mut CrdtTransaction<'_>,
     blobs: &dyn BlobPort,
     device: &str,
     at: Timestamp,
     hashes: &[BlobId],
 ) -> StoreResult<ApplyReport> {
+    require_device(tx, device)?;
     let mut report = ApplyReport::default();
     let mut seen: Vec<&BlobId> = Vec::new();
     for hash in hashes {
@@ -81,7 +135,7 @@ pub(super) fn apply_hashes(
             "DELETE FROM blob_location_no_sync WHERE sha256 = ?1 AND vault_device_uuid = ?2",
             params![hash.as_str(), device],
         )?;
-        mark_reported_absent(tx, device, hash, at)?;
+        record_reported_absent(tx, device, hash, at)?;
         if deleted {
             report.deleted.push(hash.clone());
         } else {
@@ -89,6 +143,15 @@ pub(super) fn apply_hashes(
         }
     }
     Ok(report)
+}
+
+impl ApplyReport {
+    fn append(&mut self, mut other: Self) {
+        self.deleted.append(&mut other.deleted);
+        self.recorded_only.append(&mut other.recorded_only);
+        self.kept.append(&mut other.kept);
+        self.failed.append(&mut other.failed);
+    }
 }
 
 /// Deletes the file if this device has it; returns whether it did.
