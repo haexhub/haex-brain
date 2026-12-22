@@ -8,7 +8,8 @@
 use uuid::Uuid;
 
 use super::{
-    derive_id, BlobId, ClaimId, PageId, QuoteId, SourceExtractionId, SourceId, SourceVersionId,
+    derive_id, BlobId, ClaimId, PageId, PageVersionId, QuoteId, SourceExtractionId, SourceId,
+    SourceVersionId,
 };
 
 #[cfg(test)]
@@ -79,4 +80,66 @@ pub fn derive_relies_on_id(source: SourceId, primary: SourceId) -> Uuid {
 /// `archive_location_report (sha256, vault_device_uuid)`.
 pub fn derive_archive_location_report_id(sha256: &BlobId, device: &str) -> Uuid {
     row_id("archive_location_report", &[sha256.as_str(), device])
+}
+
+/// `page_version_parent (version_id, parent_version_id)`.
+pub fn derive_page_version_parent_id(version: PageVersionId, parent: PageVersionId) -> Uuid {
+    row_id(
+        "page_version_parent",
+        &[&version.to_string(), &parent.to_string()],
+    )
+}
+
+/// `page_version_link (version_id, to_page_id, heading, alias, embed)`; `heading` and `alias` are
+/// empty when the text has none, `embed` is `0` or `1`, as stored.
+pub fn derive_page_version_link_id(
+    version: PageVersionId,
+    to_page: PageId,
+    heading: &str,
+    alias: &str,
+    embed: bool,
+) -> Uuid {
+    row_id(
+        "page_version_link",
+        &[
+            &version.to_string(),
+            &to_page.to_string(),
+            heading,
+            alias,
+            embed_text(embed),
+        ],
+    )
+}
+
+/// `page_version_claim_ref (version_id, claim_id, embed)`.
+pub fn derive_page_version_claim_ref_id(
+    version: PageVersionId,
+    claim: ClaimId,
+    embed: bool,
+) -> Uuid {
+    row_id(
+        "page_version_claim_ref",
+        &[&version.to_string(), &claim.to_string(), embed_text(embed)],
+    )
+}
+
+/// `page_version_tag (version_id, tag)`.
+pub fn derive_page_version_tag_id(version: PageVersionId, tag: &str) -> Uuid {
+    row_id("page_version_tag", &[&version.to_string(), tag])
+}
+
+/// `page_version_property (version_id, key, position)`.
+pub fn derive_page_version_property_id(version: PageVersionId, key: &str, position: usize) -> Uuid {
+    row_id(
+        "page_version_property",
+        &[&version.to_string(), key, &position.to_string()],
+    )
+}
+
+fn embed_text(embed: bool) -> &'static str {
+    if embed {
+        "1"
+    } else {
+        "0"
+    }
 }
