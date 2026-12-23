@@ -111,18 +111,29 @@ pub fn links_of_version(
 
 /// Whether `text` holds `title` as whole words, ignoring case.
 fn mentions(text: &str, title: &str) -> bool {
-    let (text, title) = (text.to_lowercase(), title.trim().to_lowercase());
+    let fold = |text: &str| {
+        text.chars()
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
+    let (text, title) = (fold(text), fold(title.trim()));
     !title.is_empty()
-        && text.match_indices(&title).any(|(start, found)| {
+        && text.char_indices().any(|(start, _)| {
+            if !text[start..].starts_with(&title) {
+                return false;
+            }
+            let end = start + title.len();
             let before = text[..start].chars().next_back();
-            let after = text[start + found.len()..].chars().next();
+            let after = text[end..].chars().next();
             !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
         })
 }
 
 /// Pages of the same wiki whose head text names the title of `page` as words but neither links
 /// to it in that text nor has a structural link to it, in the order of the prose index (rank,
-/// then page id). The candidates come from the prose index of `device`, so it must be current.
+/// then page id), except titles with no indexable token, which scan pages by id. The candidates
+/// come from the prose index of `device` when the title has an indexable token, so it must be
+/// current.
 pub fn unlinked_mentions(
     db: &mut impl Query,
     device: &str,
@@ -133,20 +144,35 @@ pub fn unlinked_mentions(
         .into_iter()
         .map(|link| link.page_id)
         .collect();
+    let candidates = if stored.title.chars().any(char::is_alphanumeric) {
+        page_fts::search(db, device, &stored.title, usize::MAX)?
+            .into_iter()
+            .map(|hit| hit.page_id)
+            .collect()
+    } else {
+        let ids = db.query_map(
+            "SELECT id FROM page WHERE wiki_id = ?1 ORDER BY id",
+            &[&stored.wiki_id.to_string()],
+            |row| row.get::<_, String>(0),
+        )?;
+        ids.iter()
+            .map(|id| page_id(id))
+            .collect::<StoreResult<Vec<_>>>()?
+    };
     let mut found = Vec::new();
-    for hit in page_fts::search(db, device, &stored.title, usize::MAX)? {
-        if hit.page_id == target || linked.contains(&hit.page_id) {
+    for candidate in candidates {
+        if candidate == target || linked.contains(&candidate) {
             continue;
         }
-        if page(db, hit.page_id)?.wiki_id != stored.wiki_id {
+        if page(db, candidate)?.wiki_id != stored.wiki_id {
             continue;
         }
-        let named = heads(db, hit.page_id)?
+        let named = heads(db, candidate)?
             .iter()
             .filter_map(|version| version.text.as_deref())
             .any(|text| mentions(text, &stored.title));
         if named {
-            found.push(hit.page_id);
+            found.push(candidate);
         }
     }
     Ok(found)
