@@ -4,6 +4,7 @@
 
 use brain_core::ids::{PageId, PageVersionId};
 use brain_core::page_text::parse;
+use brain_core::ports::Timestamp;
 use brain_store::db::Transactions;
 use brain_store::wiki_repo::{self, Author, NewPageVersion, StoredPageVersion};
 use brain_store::StoreError;
@@ -23,6 +24,17 @@ pub fn save(
     parents: &[u128],
     text: &str,
 ) -> Result<(), StoreError> {
+    save_at(test, page, n, parents, text, at(1_000_000 + n as i64))
+}
+
+pub fn save_at(
+    test: &TestDb,
+    page: PageId,
+    n: u128,
+    parents: &[u128],
+    text: &str,
+    at: Timestamp,
+) -> Result<(), StoreError> {
     let rules = &vocabulary().language("de").unwrap().sentences;
     let parsed = parse(text, rules).unwrap();
     let parents: Vec<PageVersionId> = parents.iter().copied().map(version_id).collect();
@@ -37,7 +49,7 @@ pub fn save(
                 parsed: &parsed,
                 author: Author::User,
                 reason: "edit",
-                at: at(1_000_000 + n as i64),
+                at,
             },
         )
     })
