@@ -282,6 +282,51 @@ fn ask_with_prose_adds_no_gap_line_when_claims_matched_or_nothing_did() {
 }
 
 #[test]
+fn ask_with_prose_counts_a_word_once_in_any_case_and_with_punctuation() {
+    let wiki = wiki();
+    let env = wiki.world.env();
+    let answer = ask_with_prose(
+        &wiki.test,
+        &env,
+        &Actor::User,
+        "Pendel? pendel Masse Wagens",
+        None,
+    )
+    .unwrap();
+    // "Notizen" and "Wagen" hold two words of the question, "Pendel" one, however often it is
+    // asked.
+    let prose = titles(&answer.prose);
+    assert_eq!(prose.len(), 3, "{prose:?}");
+    assert_eq!(prose[2], "Pendel", "{prose:?}");
+}
+
+#[test]
+fn ask_with_prose_ranks_pages_holding_as_many_words_as_the_prose_index_does() {
+    let wiki = wiki();
+    // A short page about nothing but the word, which bm25 ranks first.
+    let waage = wiki
+        .test
+        .write(|tx| add_page(tx, &Actor::User, "Mechanik", "Waage", PageKind::Concept))
+        .unwrap()
+        .id;
+    page_version(&wiki.test, waage, 5, None, "Masse, Masse, Masse.\n");
+    index(&wiki.test);
+    let env = wiki.world.env();
+    let answer = ask_with_prose(&wiki.test, &env, &Actor::User, "Masse", None).unwrap();
+    let indexed: Vec<PageId> = wiki
+        .test
+        .read(|db| page_fts::search(db, DEVICE, "Masse", 10))
+        .unwrap()
+        .into_iter()
+        .map(|hit| hit.page_id)
+        .collect();
+    let prose: Vec<PageId> = answer.prose.iter().map(|page| page.id).collect();
+    assert_eq!(prose.len(), 3);
+    assert_eq!(indexed[0], waage);
+    assert_eq!(prose, indexed);
+}
+
+#[test]
 fn ask_with_prose_keeps_to_the_named_expert_and_refuses_an_unknown_one() {
     let wiki = wiki();
     let env = wiki.world.env();
