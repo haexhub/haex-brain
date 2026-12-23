@@ -6,14 +6,17 @@
 //! `known_devices`. Results come back in a fixed order (rank, then claim id), so identical
 //! inputs give identical output (FR-042).
 
+use std::collections::BTreeMap;
+
 use brain_core::claim::{Atom, Measure, StructuredValue, Value};
 use brain_core::ids::ClaimId;
 use brain_core::intake::Content;
+use brain_core::ports::Timestamp;
 use haex_crdt::CrdtTransaction;
 use rusqlite::params;
 use uuid::Uuid;
 
-use crate::codec::{require_device, uuid};
+use crate::codec::{require_device, timestamp, uuid};
 use crate::db::Query;
 use crate::error::{not_found, StoreResult};
 use crate::wiki_repo::current_revision;
@@ -195,33 +198,55 @@ pub fn lookup_structured(
     subject: &Atom,
     property: Option<&Atom>,
 ) -> StoreResult<Vec<StructuredHit>> {
-    let sql = format!(
-        "WITH ranked_leaves AS (
-             SELECT r.claim_id, r.id,
-                    ROW_NUMBER() OVER (PARTITION BY r.claim_id ORDER BY r.at DESC, r.id DESC) AS rank
+    // Every revision no other names as its parent, of the live claims that have a revision
+    // matching the lookup: the current revision of a claim is the newest of its leaves by decoded
+    // time (the text of a time orders by date only while the year has four digits), so it is
+    // picked here and tested against the lookup afterwards.
+    let leaves = db.query_map(
+        &format!(
+            "SELECT r.claim_id, r.id, r.at, s.subject_key, s.property_key
              FROM claim_revision r
-             WHERE NOT EXISTS (
-                 SELECT 1 FROM claim_revision child WHERE child.parent_revision_id = r.id)
-         )
-         SELECT r.claim_id, r.id
-         FROM ranked_leaves r
-         JOIN structured_value s ON s.claim_revision_id = r.id
-         JOIN claim c ON c.id = r.claim_id
-         WHERE r.rank = 1 AND s.subject_key = ?1 AND (?2 IS NULL OR s.property_key = ?2)
-           AND c.status IN {LIVE}
-         ORDER BY r.claim_id, r.id"
-    );
-    let rows = db.query_map(
-        &sql,
+             JOIN claim c ON c.id = r.claim_id
+             LEFT JOIN structured_value s ON s.claim_revision_id = r.id
+             WHERE c.status IN {LIVE}
+               AND NOT EXISTS (
+                   SELECT 1 FROM claim_revision child WHERE child.parent_revision_id = r.id)
+               AND r.claim_id IN (
+                   SELECT m.claim_id FROM claim_revision m
+                   JOIN structured_value ms ON ms.claim_revision_id = m.id
+                   WHERE ms.subject_key = ?1 AND (?2 IS NULL OR ms.property_key = ?2))"
+        ),
         params![lookup_key(subject), property.map(lookup_key)],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+            ))
+        },
     )?;
-    rows.into_iter()
-        .map(|(claim, revision)| {
-            Ok(StructuredHit {
-                claim_id: ClaimId::from_uuid(uuid("claim id", &claim)?),
-                revision_id: uuid("revision id", &revision)?,
-            })
+    let (subject_key, property_key) = (lookup_key(subject), property.map(lookup_key));
+    let mut newest: BTreeMap<Uuid, (Timestamp, Uuid, bool)> = BTreeMap::new();
+    for (claim, revision, at, subject, property) in leaves {
+        let (claim, revision) = (uuid("claim id", &claim)?, uuid("revision id", &revision)?);
+        let at = timestamp("revision time", &at)?;
+        let matches = subject.as_deref() == Some(subject_key.as_str())
+            && property_key
+                .as_deref()
+                .is_none_or(|key| property.as_deref() == Some(key));
+        let entry = newest.entry(claim).or_insert((at, revision, matches));
+        if (at, revision) > (entry.0, entry.1) {
+            *entry = (at, revision, matches);
+        }
+    }
+    Ok(newest
+        .into_iter()
+        .filter(|(_, (_, _, matches))| *matches)
+        .map(|(claim, (_, revision, _))| StructuredHit {
+            claim_id: ClaimId::from_uuid(claim),
+            revision_id: revision,
         })
-        .collect()
+        .collect())
 }
