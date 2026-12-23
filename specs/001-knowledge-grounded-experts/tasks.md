@@ -374,9 +374,9 @@ Added 2026-12-22 (spec Story 10, FR-101 to FR-111, SC-041 to SC-045; [plan.md](p
 
 ### Measurement and records
 
-- [ ] T173 [P] [US10] Measure a page edited a few hundred times and a text of 256 KiB: size of the version rows and the sync cost between two devices; record the result and whether the bound of FR-108 stays, in `docs/integration.md` (research "Open items" 10); thinning of old versions is decided only from this result and would change FR-101 and SC-042
+- [x] T173 [P] [US10] Measure a page edited a few hundred times and a text of 256 KiB: size of the version rows and the sync cost between two devices; record the result and whether the bound of FR-108 stays, in `docs/integration.md` (research "Open items" 10); thinning of old versions is decided only from this result and would change FR-101 and SC-042
 - [ ] T174 [US10] Record in `specs/001-knowledge-grounded-experts/research.md` open item 9 as closed (outcome of T144), and update `specs/001-knowledge-grounded-experts/checklists/requirements.md` and `docs/integration.md` with what Story 10 built and what stays for later (templates, nested folders, and the goals of Session 2026-12-23: database views with a schema of page types, attached files, block references, whiteboards, journal pages, namespaces, tag pages, queries in the text, PDF marking)
-- [ ] T175 [P] [US10] Tests for FR-112 and SC-046, added to `crates/brain-core/src/page_text/frontmatter_tests.rs` and `crates/brain-store/tests/page_text_tests.rs`: scalar and list property values are stored as plain text with no type information, a property named `type` is saved and filtered like any other key, and a nested value is still refused with the key named; no code is added if the existing implementation already passes (FR-112, SC-046)
+- [x] T175 [P] [US10] Tests for FR-112 and SC-046, added to `crates/brain-core/src/page_text/frontmatter_tests.rs` and `crates/brain-store/tests/page_text_tests.rs`: scalar and list property values are stored as plain text with no type information, a property named `type` is saved and filtered like any other key, and a nested value is still refused with the key named; no code is added if the existing implementation already passes (FR-112, SC-046)
 
 ---
 

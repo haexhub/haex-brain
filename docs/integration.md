@@ -78,4 +78,31 @@ No tool removes content permanently: that is the owner action of T068a.
 
 ## Knowledge rights group
 
+## Size of whole-text page versions (T173)
+
+Measured with `crates/brain-store/tests/page_text_measure_tests.rs` (`cargo test -p brain-store
+--test page_text_measure_tests -- --ignored --nocapture`) on two haex-crdt databases. Every
+version carries a metadata block of three properties, two links and a tag, so each write adds
+8 derived rows. "To a second device" is every column change of the synchronised tables as haex-crdt
+scans it, in its JSON form, before signature, framing and compression of the transport.
+
+| Page | Versions | Version texts | To a second device | One more edit |
+|---|---|---|---|---|
+| 10 KiB | 300 | 3.1 MiB | 11,111 column changes, 6.8 MiB (2.2 times the texts) | 37 changes, 23 KiB |
+| 255 KiB (the bound of FR-108) | 20 | 5.0 MiB | 751 column changes, 5.3 MiB (1.1 times the texts) | 37 changes, 272 KiB |
+| 1 KiB (first run, same derived rows) | 300 | 0.35 MiB | 11,111 column changes, 4.1 MiB (11.7 times the texts) | 37 changes, 13 KiB |
+
+- A version costs its text plus about 12 KiB of rows and change bookkeeping for the 8 derived rows
+  of these pages (37 column changes at about 340 bytes). The rows matter for small pages and vanish
+  for large ones; they grow with the number of links, tags and properties in a version.
+- The bound of 256 KiB stays: one edit of a page at the bound costs 272 KiB to synchronise, and the
+  cost is linear in the number of versions, not in the size of the page.
+- What grows a wiki is the number of versions, so the editor makes one version per editing session
+  (spec, Session 2026-12-23). A wiki of 1,000 pages with 20 versions of 10 KiB each is about
+  450 MiB to send once as JSON (23 KiB times 20,000); this is an extrapolation of the table.
+- Not measured: compression on the transport, the signature per change, the size of the SQLite
+  file with its CRDT columns, and the time to apply the changes on the receiving device.
+- Thinning of old versions is not decided. It would change FR-101 and SC-042 and waits for the
+  transport figures; nothing here makes it necessary now.
+
 ## Open items

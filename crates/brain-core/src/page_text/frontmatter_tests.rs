@@ -106,6 +106,31 @@ fn a_key_without_a_value_has_an_empty_value() {
 }
 
 #[test]
+fn values_that_look_like_numbers_dates_or_booleans_stay_the_text_that_was_written() {
+    assert_eq!(
+        parse("rating: 007\nread: 2026-11-03\ndone: true\nratio: 1e3\nchoice: yes\n").unwrap(),
+        [
+            property("rating", "007", 0),
+            property("read", "2026-11-03", 0),
+            property("done", "true", 0),
+            property("ratio", "1e3", 0),
+            property("choice", "yes", 0),
+        ]
+    );
+}
+
+#[test]
+fn a_property_named_type_is_a_key_like_any_other() {
+    assert_eq!(
+        parse("type: Buch\nstatus: gelesen\n").unwrap(),
+        [
+            property("type", "Buch", 0),
+            property("status", "gelesen", 0)
+        ]
+    );
+}
+
+#[test]
 fn a_nested_mapping_is_refused_with_the_key_named() {
     let error = parse("outer:\n  inner: 1\n").unwrap_err();
     assert_eq!(
