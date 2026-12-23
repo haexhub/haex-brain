@@ -4,12 +4,14 @@
 #
 #   scripts/check-vault-versions.sh [VAULT_CARGO_LOCK]
 #
-# Without an argument the lock on haex-vault's main branch is fetched; a local path works offline.
+# Without an argument the lock on haex-vault's branch VAULT_REF (default main) is fetched; a local
+# path works offline. While both repositories move a shared crate together, CI sets VAULT_REF to the
+# vault's branch of that move through the repository variable VAULT_LOCK_REF, until the vault merges it.
 
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-url="https://raw.githubusercontent.com/haex-space/haex-vault/main/src-tauri/Cargo.lock"
+url="https://raw.githubusercontent.com/haex-space/haex-vault/${VAULT_REF:-main}/src-tauri/Cargo.lock"
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 
