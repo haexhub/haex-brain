@@ -90,4 +90,5 @@ pub fn failure(conn: &Connection, sql: &str, params: &[&dyn ToSql]) -> String {
 pub mod crdt;
 pub mod crdt_db;
 pub mod fixtures;
+pub mod page_versions;
 pub mod synced_rows;
