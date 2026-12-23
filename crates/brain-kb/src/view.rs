@@ -8,7 +8,9 @@ use brain_core::freshness::{Basis, Freshness};
 use brain_core::ids::{BlobId, ClaimId, SourceId};
 use brain_core::intake::{Content, FrameLink};
 use brain_core::ports::Timestamp;
-use brain_core::recheck::{recheck_state, CheckResult, QuoteRecord, RecheckState, RecordedCheck};
+use brain_core::recheck::{
+    recheck_state, CheckResult, QuoteRecord, RecheckState, RecordedCheck, StoredCheck,
+};
 use brain_store::archive_report::{location_of, ArchiveLocation};
 use brain_store::db::Query;
 use brain_store::history_removal::{removal_marker, Reference, RemovedKind, RemovedMarker};
@@ -231,14 +233,20 @@ pub(crate) fn quote_record(quote: &StoredQuote, version: &StoredSourceVersion) -
 pub(crate) fn recorded_checks(
     db: &mut impl Query,
     quote: &StoredQuote,
-) -> KbResult<Vec<RecordedCheck>> {
+) -> KbResult<Vec<StoredCheck>> {
     wiki_repo::quote_checks(db, quote.id)?
         .into_iter()
-        .map(|check| recorded(db, check))
+        .map(|check| {
+            let recorded = check.recorded;
+            Ok(StoredCheck {
+                check: recorded_check(db, check)?,
+                recorded,
+            })
+        })
         .collect()
 }
 
-fn recorded(db: &mut impl Query, check: StoredQuoteCheck) -> KbResult<RecordedCheck> {
+fn recorded_check(db: &mut impl Query, check: StoredQuoteCheck) -> KbResult<RecordedCheck> {
     use brain_core::recheck::CheckOutcome::*;
     let corrupt = || brain_store::StoreError::Corrupt {
         field: "quote_check",

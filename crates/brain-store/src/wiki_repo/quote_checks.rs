@@ -4,7 +4,9 @@
 
 use brain_core::ids::{QuoteId, SourceExtractionId, SourceVersionId};
 use brain_core::ports::Timestamp;
-use brain_core::recheck::{CheckOutcome, CheckResult, RecordedCheck};
+use brain_core::recheck::{CheckOutcome, CheckResult, RecordedCheck, RecordingOrder};
+use haex_crdt::crdt::columns::HLC_TIMESTAMP_COLUMN;
+use haex_crdt::uhlc;
 use haex_crdt::CrdtTransaction;
 use rusqlite::params;
 use uuid::Uuid;
@@ -37,6 +39,9 @@ pub struct StoredQuoteCheck {
     pub observed_version: Option<SourceVersionId>,
     pub observed_extraction: Option<SourceExtractionId>,
     pub verifier_version: String,
+    /// The place of the row in the order of recording, from the hybrid logical clock haex-crdt
+    /// stamped it with; equal on every device, and shared by checks of one transaction.
+    pub recorded: RecordingOrder,
 }
 
 /// Appends a check of a stored quote. A verification or a missing quote names an extraction of
@@ -107,12 +112,15 @@ pub fn add_quote_check(tx: &mut CrdtTransaction<'_>, new: &NewQuoteCheck<'_>) ->
     Ok(())
 }
 
-/// Every check of a quote, oldest first.
+/// Every check of a quote, oldest first: by decoded time, then in the order of recording, then
+/// by id.
 pub fn quote_checks(db: &mut impl Query, quote: QuoteId) -> StoreResult<Vec<StoredQuoteCheck>> {
     let rows = db.query_map(
-        "SELECT id, checked_at, checked_on_device, outcome, observed_source_version_id,
-                observed_source_extraction_id, verifier_version
-         FROM quote_check WHERE quote_id = ?1 ORDER BY checked_at, id",
+        &format!(
+            "SELECT id, checked_at, checked_on_device, outcome, observed_source_version_id,
+                    observed_source_extraction_id, verifier_version, {HLC_TIMESTAMP_COLUMN}
+             FROM quote_check WHERE quote_id = ?1 ORDER BY id"
+        ),
         &[&quote.to_string()],
         |row| {
             Ok((
@@ -123,12 +131,14 @@ pub fn quote_checks(db: &mut impl Query, quote: QuoteId) -> StoreResult<Vec<Stor
                 row.get::<_, Option<String>>(4)?,
                 row.get::<_, Option<String>>(5)?,
                 row.get::<_, String>(6)?,
+                row.get::<_, Option<String>>(7)?,
             ))
         },
     )?;
-    rows.into_iter()
+    let mut checks = rows
+        .into_iter()
         .map(
-            |(id, checked_at, device, outcome, version, extraction, verifier)| {
+            |(id, checked_at, device, outcome, version, extraction, verifier, hlc)| {
                 Ok(StoredQuoteCheck {
                     id: uuid("quote check id", &id)?,
                     quote,
@@ -144,10 +154,32 @@ pub fn quote_checks(db: &mut impl Query, quote: QuoteId) -> StoreResult<Vec<Stor
                         })
                         .transpose()?,
                     verifier_version: verifier,
+                    recorded: recording_order(hlc.as_deref())?,
                 })
             },
         )
-        .collect()
+        .collect::<StoreResult<Vec<_>>>()?;
+    checks.sort_by(|left, right| {
+        (left.checked_at, left.recorded, left.id).cmp(&(right.checked_at, right.recorded, right.id))
+    });
+    Ok(checks)
+}
+
+/// The order of recording of a row: its hybrid logical clock, `<time>/<node>` with the time in
+/// decimal and the node in hex, compared as numbers.
+fn recording_order(hlc: Option<&str>) -> StoreResult<RecordingOrder> {
+    let corrupt = |reason: String| StoreError::Corrupt {
+        field: "quote_check.haex_hlc_no_sync",
+        reason,
+    };
+    let hlc = hlc.ok_or_else(|| corrupt("the row was never stamped".into()))?;
+    let stamp: uhlc::Timestamp = hlc
+        .parse()
+        .map_err(|error| corrupt(format!("{hlc:?}: {error:?}")))?;
+    Ok(RecordingOrder::new(
+        stamp.get_time().as_u64(),
+        u128::from_le_bytes(stamp.get_id().to_le_bytes()),
+    ))
 }
 
 fn parse_outcome(text: &str) -> StoreResult<CheckOutcome> {
