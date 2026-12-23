@@ -27,7 +27,8 @@ use gix::progress::{Count, Id, MessageLevel, NestedProgress, Progress, Step, Ste
 
 use crate::archive::{Archiver, Reading, SourceFetch, SourceRef, SourcesError, SourcesResult};
 use crate::web::PLAIN_TEXT_EXTRACTOR_VERSION;
-use stall::{stall_limited, timed_out};
+use stall::stall_limited;
+pub(crate) use stall::timed_out;
 
 #[path = "git_stall.rs"]
 mod stall;
@@ -36,7 +37,8 @@ mod stall;
 mod tests;
 
 const MAX_REMOTE_PACK_BYTES: u64 = 64 * 1024 * 1024;
-const REMOTE_STALL_LIMIT: Duration = Duration::from_secs(60);
+/// The stall limit of a remote transfer, a repository fetch or a web fetch.
+pub(crate) const REMOTE_STALL_LIMIT: Duration = Duration::from_secs(60);
 
 /// Reads `path` of the repository at `revision`, an exact commit id, through the archiver's
 /// ports. The text of the file is its bytes decoded as UTF-8.
