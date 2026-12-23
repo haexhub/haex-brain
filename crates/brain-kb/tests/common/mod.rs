@@ -29,6 +29,8 @@ use uuid::Uuid;
 #[path = "../../../brain-store/tests/common/crdt_db.rs"]
 mod crdt_db;
 
+pub mod page_wiki;
+
 pub use crdt_db::TestDb;
 
 pub const DEVICE: &str = "0b6c1a52-3f1e-4d34-9d3a-6c1b7e3c9a10";
