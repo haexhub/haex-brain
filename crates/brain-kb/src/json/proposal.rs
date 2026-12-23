@@ -1,11 +1,12 @@
 //! The JSON view of a proposal's outcome: its stage, the state of each intake check, what was
-//! recorded, the accepted quotes and the claim it became or supports.
+//! recorded, the accepted quotes and the claim it became or supports; and the list of recorded
+//! proposals that `brain_proposals` returns.
 
 use brain_core::intake::{Check, Checks};
-use brain_store::wiki_repo::Recorded;
+use brain_store::wiki_repo::{Recorded, StoredProposal};
 use serde_json::{json, Value};
 
-use super::claim_json;
+use super::{claim_json, time};
 use crate::propose::ProposalOutcome;
 use crate::view::ClaimView;
 
@@ -59,4 +60,23 @@ pub fn proposal_json(outcome: &ProposalOutcome, claim: Option<&ClaimView>) -> Va
         "quotes": outcome.quotes.iter().map(ToString::to_string).collect::<Vec<_>>(),
         "claim": claim.map(claim_json),
     })
+}
+
+/// A recorded proposal: who made it, its stage, its stored check results, why it was rejected and
+/// the claim it became or supports.
+pub fn stored_proposal_json(proposal: &StoredProposal) -> Value {
+    json!({
+        "proposal": proposal.id.to_string(),
+        "stage": proposal.stage.as_str(),
+        "actor": proposal.actor,
+        "checks": proposal.check_results,
+        "rejection": proposal.rejection_reason,
+        "claim": proposal.claim_id.map(|id| id.to_string()),
+        "proposed_at": time(proposal.proposed_at),
+    })
+}
+
+/// The list of recorded proposals, in the order given.
+pub fn proposals_json(proposals: &[StoredProposal]) -> Value {
+    json!({ "proposals": proposals.iter().map(stored_proposal_json).collect::<Vec<_>>() })
 }

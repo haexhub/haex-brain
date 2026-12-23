@@ -1,8 +1,8 @@
 //! The JSON views of the knowledge base: a claim, a quote's origin with its freshness, removal
 //! and full-copy location, a fetched source, a rating, a re-check and a full copy; a page, the
-//! claims of an answer or search, and a proposal's outcome in the submodules. The vault's chat
-//! tools return them (contracts/chat-tools.md). The reading of a proposal given as JSON, the
-//! input of `brain_propose`, is here too.
+//! claims of an answer or search, a proposal's outcome and the list of proposals in the
+//! submodules. The vault's chat tools return them (contracts/chat-tools.md). The reading of a
+//! proposal given as JSON, the input of `brain_propose`, is here too.
 
 use brain_core::credibility::{RatedBy, Rating};
 use brain_core::freshness::Freshness;
@@ -25,7 +25,9 @@ mod proposal;
 mod proposal_input;
 mod wiki;
 
-pub use proposal::{checks_json, proposal_json, recorded_json};
+pub use proposal::{
+    checks_json, proposal_json, proposals_json, recorded_json, stored_proposal_json,
+};
 pub use proposal_input::proposal_input;
 pub use wiki::{claims_json, page_json, page_view_json};
 

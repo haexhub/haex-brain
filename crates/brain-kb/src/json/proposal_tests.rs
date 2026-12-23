@@ -1,5 +1,6 @@
-use brain_core::actor::Actor;
+use brain_core::actor::{AccessLevel, Actor};
 use brain_core::ids::ClaimId;
+use brain_core::intake::Stage;
 use brain_store::db::Transactions;
 use uuid::Uuid;
 
@@ -79,4 +80,51 @@ fn a_proposal_carries_its_stage_checks_quotes_and_claim() {
         })
     );
     assert_eq!(proposal_json(&outcome, None)["claim"], Value::Null);
+}
+
+#[test]
+fn a_rejected_proposal_lists_each_field() {
+    let rejected = StoredProposal {
+        id: Uuid::nil(),
+        actor: Actor::agent("helper", AccessLevel::ReadPropose).unwrap(),
+        stage: Stage::Rejected,
+        check_results: json!({ "source": "failed" }),
+        rejection_reason: Some("source not permitted".into()),
+        claim_id: None,
+        proposed_at: at(START),
+    };
+    assert_eq!(
+        proposals_json(std::slice::from_ref(&rejected)),
+        json!({ "proposals": [{
+            "proposal": Uuid::nil().to_string(),
+            "stage": "rejected",
+            "actor": { "kind": "agent", "name": "helper", "level": "read_propose" },
+            "checks": { "source": "failed" },
+            "rejection": "source not permitted",
+            "claim": null,
+            "proposed_at": START_TEXT,
+        }] })
+    );
+}
+
+#[test]
+fn an_integrated_proposal_lists_the_claim_it_became() {
+    let (test, world) = (test_db(), World::new());
+    let outcome = world.propose(&test);
+    let Recorded::NewClaim(id) = outcome.recorded else {
+        panic!("no new claim: {:?}", outcome.rejection);
+    };
+    let stored = test
+        .read(|db| crate::proposals::proposals(db, &Actor::User, None))
+        .unwrap();
+    let listed = proposals_json(&stored);
+    let entry = &listed["proposals"][0];
+    assert_eq!(listed["proposals"].as_array().map(Vec::len), Some(1));
+    assert_eq!(entry["proposal"], json!(outcome.proposal_id.to_string()));
+    assert_eq!(entry["stage"], json!("integrated"));
+    assert_eq!(entry["actor"], json!({ "kind": "user" }));
+    assert_eq!(entry["rejection"], Value::Null);
+    assert_eq!(entry["claim"], json!(id.to_string()));
+    assert_eq!(entry["checks"], stored[0].check_results);
+    assert_eq!(entry["proposed_at"], json!(time(stored[0].proposed_at)));
 }
