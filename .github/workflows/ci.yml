@@ -26,6 +26,8 @@ jobs:
       - name: Structure rules
         run: scripts/check-structure.sh
       - name: Crate versions follow haex-vault (FR-100)
+        env:
+          VAULT_REF: ${{ vars.VAULT_LOCK_REF }}
         run: scripts/check-vault-versions.sh
       - name: Crate version checker tests
         run: scripts/check-vault-versions_tests.sh
