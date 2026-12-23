@@ -9,9 +9,10 @@ use brain_core::actor::Actor;
 use brain_core::claim::{Atom, ClaimType, FactRelease, Measure, StructuredValue, Value};
 use brain_core::credibility::Rules;
 use brain_core::freshness::FreshnessPolicy;
-use brain_core::ids::{ClaimId, PageId};
+use brain_core::ids::{ClaimId, PageId, PageVersionId};
 use brain_core::intake::Content;
 use brain_core::lang::Vocabulary;
+use brain_core::page_text::parse;
 use brain_core::ports::{ClockPort, FetchMetadata, Fetched, Timestamp};
 use brain_core::ports_fakes::{FakePdfText, FakePermit, FixedClock, MemoryBlobs, ScriptedFetch};
 use brain_core::settings::Settings;
@@ -21,7 +22,8 @@ use brain_kb::sources::SourceRequest;
 use brain_kb::Env;
 use brain_store::db::Transactions;
 use brain_store::source_repo::SourceType;
-use brain_store::wiki_repo::{self, PageKind, Recorded};
+use brain_store::wiki_repo::{self, Author, NewPageVersion, PageKind, Recorded};
+use uuid::Uuid;
 
 /// The haex-crdt test database of the brain-store tests, from its one file.
 #[path = "../../../brain-store/tests/common/crdt_db.rs"]
@@ -219,4 +221,37 @@ pub fn only_origin(view: &brain_kb::view::ClaimView) -> &brain_kb::view::QuoteOr
     let origins: Vec<&brain_kb::view::QuoteOrigin> = view.origins().collect();
     assert_eq!(origins.len(), 1);
     origins[0]
+}
+
+/// Appends a version of `page` with `text`, a child of `parent`.
+pub fn page_version(
+    test: &TestDb,
+    page: PageId,
+    n: u128,
+    parent: Option<u128>,
+    text: &str,
+) -> Uuid {
+    let rules = &vocabulary().language("de").unwrap().sentences;
+    let parsed = parse(text, rules).unwrap();
+    let parents: Vec<PageVersionId> = parent
+        .iter()
+        .map(|p| PageVersionId::from_uuid(Uuid::from_u128(*p)))
+        .collect();
+    test.write(|tx| {
+        wiki_repo::append_page_version(
+            tx,
+            &NewPageVersion {
+                id: PageVersionId::from_uuid(Uuid::from_u128(n)),
+                page_id: page,
+                parents: &parents,
+                text,
+                parsed: &parsed,
+                author: Author::User,
+                reason: "edit",
+                at: Timestamp::from_unix_seconds(1_000_000 + n as i64),
+            },
+        )
+    })
+    .unwrap();
+    Uuid::from_u128(n)
 }
