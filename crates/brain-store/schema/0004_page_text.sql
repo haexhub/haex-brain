@@ -53,9 +53,10 @@ END;
 CREATE TABLE page_version_parent (
     id                TEXT PRIMARY KEY NOT NULL,
     version_id        TEXT NOT NULL REFERENCES page_version (id),
-    parent_version_id TEXT NOT NULL,
-    UNIQUE (version_id, parent_version_id)
+    parent_version_id TEXT NOT NULL
 );
+--> statement-breakpoint
+CREATE UNIQUE INDEX page_version_parent_merge ON page_version_parent (version_id, parent_version_id);
 --> statement-breakpoint
 CREATE INDEX page_version_parent_parent ON page_version_parent (parent_version_id);
 --> statement-breakpoint
@@ -79,9 +80,10 @@ CREATE TABLE page_version_link (
     to_page_id TEXT NOT NULL,
     heading    TEXT NOT NULL,
     alias      TEXT NOT NULL,
-    embed      INTEGER NOT NULL CHECK (embed IN (0, 1)),
-    UNIQUE (version_id, to_page_id, heading, alias, embed)
+    embed      INTEGER NOT NULL CHECK (embed IN (0, 1))
 );
+--> statement-breakpoint
+CREATE UNIQUE INDEX page_version_link_merge ON page_version_link (version_id, to_page_id, heading, alias, embed);
 --> statement-breakpoint
 CREATE INDEX page_version_link_target ON page_version_link (to_page_id);
 --> statement-breakpoint
@@ -106,9 +108,10 @@ CREATE TABLE page_version_claim_ref (
     id         TEXT PRIMARY KEY NOT NULL,
     version_id TEXT NOT NULL REFERENCES page_version (id),
     claim_id   TEXT NOT NULL,
-    embed      INTEGER NOT NULL CHECK (embed IN (0, 1)),
-    UNIQUE (version_id, claim_id, embed)
+    embed      INTEGER NOT NULL CHECK (embed IN (0, 1))
 );
+--> statement-breakpoint
+CREATE UNIQUE INDEX page_version_claim_ref_merge ON page_version_claim_ref (version_id, claim_id, embed);
 --> statement-breakpoint
 CREATE INDEX page_version_claim_ref_claim ON page_version_claim_ref (claim_id);
 --> statement-breakpoint
@@ -131,9 +134,10 @@ END;
 CREATE TABLE page_version_tag (
     id         TEXT PRIMARY KEY NOT NULL,
     version_id TEXT NOT NULL REFERENCES page_version (id),
-    tag        TEXT NOT NULL CHECK (length(tag) > 0),
-    UNIQUE (version_id, tag)
+    tag        TEXT NOT NULL CHECK (length(tag) > 0)
 );
+--> statement-breakpoint
+CREATE UNIQUE INDEX page_version_tag_merge ON page_version_tag (version_id, tag);
 --> statement-breakpoint
 CREATE INDEX page_version_tag_tag ON page_version_tag (tag);
 --> statement-breakpoint
@@ -158,9 +162,10 @@ CREATE TABLE page_version_property (
     version_id TEXT NOT NULL REFERENCES page_version (id),
     key        TEXT NOT NULL CHECK (length(key) > 0),
     value      TEXT NOT NULL,
-    position   INTEGER NOT NULL CHECK (position >= 0),
-    UNIQUE (version_id, key, position)
+    position   INTEGER NOT NULL CHECK (position >= 0)
 );
+--> statement-breakpoint
+CREATE UNIQUE INDEX page_version_property_merge ON page_version_property (version_id, key, position);
 --> statement-breakpoint
 CREATE INDEX page_version_property_key ON page_version_property (key, value);
 --> statement-breakpoint

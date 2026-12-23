@@ -109,9 +109,10 @@ CREATE TABLE source_version (
     retrieved_from     TEXT NOT NULL,
     acquired_on_device TEXT NOT NULL CHECK (length(trim(acquired_on_device)) > 0),
     revision           TEXT,
-    page_count         INTEGER CHECK (page_count >= 1),
-    UNIQUE (source_id, archive_hash)
+    page_count         INTEGER CHECK (page_count >= 1)
 );
+--> statement-breakpoint
+CREATE UNIQUE INDEX source_version_merge ON source_version (source_id, archive_hash);
 --> statement-breakpoint
 CREATE TRIGGER source_version_not_removed BEFORE INSERT ON source_version
 WHEN EXISTS (
@@ -211,11 +212,13 @@ END;
 -- that had the bytes. A repository version has none; its commit can be fetched again.
 CREATE TABLE full_copy (
     id                TEXT PRIMARY KEY NOT NULL,
-    source_version_id TEXT NOT NULL UNIQUE REFERENCES source_version (id),
+    source_version_id TEXT NOT NULL REFERENCES source_version (id),
     original_blob     TEXT NOT NULL REFERENCES blob (sha256),
     requested_at      TEXT NOT NULL,
     made_on_device    TEXT NOT NULL CHECK (length(trim(made_on_device)) > 0)
 );
+--> statement-breakpoint
+CREATE UNIQUE INDEX full_copy_version_merge ON full_copy (source_version_id);
 --> statement-breakpoint
 CREATE TRIGGER full_copy_holds_the_original BEFORE INSERT ON full_copy
 WHEN NOT EXISTS (
@@ -239,9 +242,10 @@ CREATE TABLE full_copy_extraction (
     id                   TEXT PRIMARY KEY NOT NULL,
     source_version_id    TEXT NOT NULL REFERENCES full_copy (source_version_id),
     source_extraction_id TEXT NOT NULL REFERENCES source_extraction (id),
-    text_blob            TEXT NOT NULL REFERENCES blob (sha256),
-    UNIQUE (source_version_id, source_extraction_id)
+    text_blob            TEXT NOT NULL REFERENCES blob (sha256)
 );
+--> statement-breakpoint
+CREATE UNIQUE INDEX full_copy_extraction_merge ON full_copy_extraction (source_version_id, source_extraction_id);
 --> statement-breakpoint
 CREATE TRIGGER full_copy_extraction_of_its_version BEFORE INSERT ON full_copy_extraction
 WHEN NOT EXISTS (
@@ -346,9 +350,10 @@ CREATE TABLE relies_on (
     id                TEXT PRIMARY KEY NOT NULL,
     source_id         TEXT NOT NULL REFERENCES source (id),
     primary_source_id TEXT NOT NULL REFERENCES source (id),
-    UNIQUE (source_id, primary_source_id),
     CHECK (source_id <> primary_source_id)
 );
+--> statement-breakpoint
+CREATE UNIQUE INDEX relies_on_merge ON relies_on (source_id, primary_source_id);
 --> statement-breakpoint
 CREATE TRIGGER relies_on_append_only BEFORE UPDATE ON relies_on
 WHEN NEW.id IS NOT OLD.id OR NEW.source_id IS NOT OLD.source_id
@@ -387,6 +392,7 @@ CREATE TABLE archive_location_report (
     vault_device_uuid TEXT NOT NULL
         REFERENCES known_devices (vault_device_uuid) ON DELETE CASCADE,
     present           INTEGER NOT NULL CHECK (present IN (0, 1)),
-    checked_at        TEXT NOT NULL,
-    UNIQUE (sha256, vault_device_uuid)
+    checked_at        TEXT NOT NULL
 );
+--> statement-breakpoint
+CREATE UNIQUE INDEX archive_location_report_merge ON archive_location_report (sha256, vault_device_uuid);

@@ -20,5 +20,5 @@ serde_json.workspace = true
 # The haex-crdt test database of the brain-store tests (research R17): the test signer and the
 # raw connection, for tests only.
 [dev-dependencies]
-haex-crdt = { git = "https://github.com/haexmas/haex-crdt", tag = "v0.6.8", features = ["raw-connection", "test-support"] }
+haex-crdt = { git = "https://github.com/haexmas/haex-crdt", tag = "v0.9.0", features = ["raw-connection", "test-support"] }
 rusqlite.workspace = true
