@@ -14,11 +14,18 @@ pub const OTHER_DEVICE: &str = "5f0e0c8a-9a52-4a0e-8c2f-0a5d9d5f7b11";
 /// A device that is not registered.
 pub const UNKNOWN_DEVICE: &str = "9d9d9d9d-0000-4000-8000-000000000000";
 
-/// Runs every shipped migration on `conn`, in number order and without a ledger.
+/// Runs every shipped migration on `conn`, in number order and without a ledger. Foreign keys are
+/// off meanwhile, as haex-crdt keeps them: a table rebuild drops tables others refer to.
 pub fn apply_shared_migrations(conn: &Connection) {
+    let foreign_keys: bool = conn
+        .pragma_query_value(None, "foreign_keys", |row| row.get(0))
+        .unwrap();
+    conn.pragma_update(None, "foreign_keys", false).unwrap();
     for migration in migrate::shared_migrations().unwrap() {
         conn.execute_batch(migration.sql).unwrap();
     }
+    conn.pragma_update(None, "foreign_keys", foreign_keys)
+        .unwrap();
 }
 
 /// A plain in-memory connection with `known_devices`, every shipped migration, and two registered
