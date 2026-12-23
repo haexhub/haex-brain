@@ -62,7 +62,7 @@ impl Author {
         }
     }
 
-    fn columns(&self) -> (&'static str, &str) {
+    pub(super) fn columns(&self) -> (&'static str, &str) {
         match self {
             Self::User => ("user", "user"),
             Self::Code { rule } => ("code", rule),
@@ -70,7 +70,7 @@ impl Author {
         }
     }
 
-    fn from_columns(kind: &str, reference: String) -> StoreResult<Self> {
+    pub(super) fn from_columns(kind: &str, reference: String) -> StoreResult<Self> {
         match kind {
             "user" => Ok(Self::User),
             "code" => Ok(Self::Code { rule: reference }),
