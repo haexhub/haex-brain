@@ -75,7 +75,7 @@ Added 2026-12-22 (R18). All tables are synchronised, append-only, and keyed by o
 | **PageVersionLink** | `version_id`, `to_page_id`, `heading`, `alias`, `embed` | Derived on save from `[[...]]` and `![[...]]`. `to_page_id` derives from wiki and title and has no foreign key, so a link may point at a page that does not exist yet. |
 | **PageVersionClaimRef** | `version_id`, `claim_id`, `embed` | Derived from `{{claim:id}}` and `![[claim:id]]`. No foreign key; reading resolves it to a claim, a "missing" or a "removed" marker. |
 | **PageVersionTag** | `version_id`, `tag` | Derived from `#tag` outside code. |
-| **PageVersionProperty** | `version_id`, `key`, `value`, `position` | Derived from the metadata block: flat keys, scalar values or lists (one row per value, `position` keeps the order). Nested values are refused on save. |
+| **PageVersionProperty** | `version_id`, `key`, `value`, `position` | Derived from the metadata block: flat keys, scalar values or lists (one row per value, `position` keeps the order). Nested values are refused on save. The value is plain text and carries no type; the key `type` is stored and filtered like any other and has no meaning of its own yet (FR-112). |
 | **PageFts** (`page_fts_no_sync`) | `page_id`, `vault_device_uuid`, `text` | Device-local FTS5 table of the head texts, rebuildable; written after the `known_devices` check, like `claim_fts_no_sync`. |
 
 Computed, not stored:
