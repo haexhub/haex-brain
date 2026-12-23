@@ -351,7 +351,7 @@ fn revision_from(row: RevisionRow) -> StoreResult<StoredRevision> {
     })
 }
 
-/// Every revision of a claim, oldest first (by time, then id).
+/// Every revision of a claim, oldest first (by decoded time, then id).
 pub fn revisions(db: &mut impl Query, claim: ClaimId) -> StoreResult<Vec<StoredRevision>> {
     let rows = db.query_map(
         &format!(
@@ -364,16 +364,42 @@ pub fn revisions(db: &mut impl Query, claim: ClaimId) -> StoreResult<Vec<StoredR
              WHERE claim_id = ?1
                AND NOT EXISTS (SELECT 1 FROM removed_content WHERE id = claim_revision.id
                                AND kind = 'claim_revision')
-             ORDER BY claim_revision.at, claim_revision.id"
+             ORDER BY claim_revision.id"
         ),
         &[&claim.to_string()],
         revision_row,
     )?;
-    rows.into_iter().map(revision_from).collect()
+    let mut revisions = rows
+        .into_iter()
+        .map(revision_from)
+        .collect::<StoreResult<Vec<_>>>()?;
+    // The time is compared as a time, not as its text, which stops ordering by date once a year
+    // has more than four digits.
+    revisions.sort_by(|left, right| left.at.cmp(&right.at).then_with(|| left.id.cmp(&right.id)));
+    Ok(revisions)
 }
 
-const CURRENT_FILTER: &str = "claim_id = ?1 AND NOT EXISTS (
+const LEAVES: &str = "claim_id = ?1 AND NOT EXISTS (
     SELECT 1 FROM claim_revision child WHERE child.parent_revision_id = claim_revision.id)";
+
+/// The id of the revision no other revision names as its parent. When concurrent edits left
+/// several, the latest by decoded time and then id: the text of a time orders by date only while
+/// the year has four digits, so the times are compared as times.
+fn current_id(db: &mut impl Query, claim: ClaimId) -> StoreResult<Option<Uuid>> {
+    let leaves = db.query_map(
+        &format!("SELECT id, at FROM claim_revision WHERE {LEAVES}"),
+        &[&claim.to_string()],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )?;
+    let mut newest: Option<(Timestamp, Uuid)> = None;
+    for (id, at) in leaves {
+        let leaf = (timestamp("revision time", &at)?, uuid("revision id", &id)?);
+        if newest.is_none_or(|current| leaf > current) {
+            newest = Some(leaf);
+        }
+    }
+    Ok(newest.map(|(_, id)| id))
+}
 
 /// The revision no other revision names as its parent. When concurrent edits left several, the
 /// latest by time and then id is the current one.
@@ -381,6 +407,9 @@ pub fn current_revision(
     db: &mut impl Query,
     claim: ClaimId,
 ) -> StoreResult<Option<StoredRevision>> {
+    let Some(id) = current_id(db, claim)? else {
+        return Ok(None);
+    };
     db.query_row(
         &format!(
             "SELECT {REVISION_COLUMNS}, structured_value.subject, structured_value.property,
@@ -389,10 +418,9 @@ pub fn current_revision(
                     structured_value.bound_qualifiers, structured_value.position
              FROM claim_revision
              LEFT JOIN structured_value ON structured_value.claim_revision_id = claim_revision.id
-             WHERE {CURRENT_FILTER}
-             ORDER BY claim_revision.at DESC, claim_revision.id DESC LIMIT 1"
+             WHERE claim_revision.id = ?1"
         ),
-        &[&claim.to_string()],
+        &[&id.to_string()],
         revision_row,
     )?
     .map(revision_from)
@@ -401,81 +429,11 @@ pub fn current_revision(
 
 /// The duplicate key of the current revision of a claim.
 pub(crate) fn current_key(db: &mut impl Query, claim: ClaimId) -> StoreResult<String> {
+    let id = current_id(db, claim)?.ok_or_else(|| not_found("revision of claim", claim))?;
     db.query_row(
-        &format!(
-            "SELECT duplicate_key FROM claim_revision WHERE {CURRENT_FILTER}
-             ORDER BY at DESC, id DESC LIMIT 1"
-        ),
-        &[&claim.to_string()],
+        "SELECT duplicate_key FROM claim_revision WHERE id = ?1",
+        &[&id.to_string()],
         |row| row.get(0),
     )?
     .ok_or_else(|| not_found("revision of claim", claim))
-}
-
-#[derive(Debug, Clone)]
-pub struct NewRendering<'a> {
-    pub id: Uuid,
-    pub revision_id: Uuid,
-    pub text: &'a str,
-    pub language: &'a str,
-    /// The model record that produced it, once model records exist.
-    pub model_record_id: Option<&'a str>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StoredRendering {
-    pub id: Uuid,
-    pub revision_id: Uuid,
-    pub text: String,
-    pub language: String,
-    /// Always true: a rendering is never evidence (FR-038).
-    pub machine_made: bool,
-    pub model_record_id: Option<String>,
-}
-
-pub fn add_rendering(
-    tx: &mut CrdtTransaction<'_>,
-    rendering: &NewRendering<'_>,
-) -> StoreResult<()> {
-    tx.execute(
-        "INSERT INTO rendering (id, claim_revision_id, text, language, machine_made, model_record_id)
-         VALUES (?1, ?2, ?3, ?4, 1, ?5)",
-        params![
-            rendering.id.to_string(),
-            rendering.revision_id.to_string(),
-            rendering.text,
-            rendering.language,
-            rendering.model_record_id,
-        ],
-    )?;
-    Ok(())
-}
-
-pub fn renderings(db: &mut impl Query, revision: Uuid) -> StoreResult<Vec<StoredRendering>> {
-    let rows = db.query_map(
-        "SELECT id, text, language, machine_made, model_record_id FROM rendering
-         WHERE claim_revision_id = ?1 ORDER BY id",
-        &[&revision.to_string()],
-        |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, bool>(3)?,
-                row.get::<_, Option<String>>(4)?,
-            ))
-        },
-    )?;
-    rows.into_iter()
-        .map(|(id, text, language, machine_made, model_record_id)| {
-            Ok(StoredRendering {
-                id: uuid("rendering id", &id)?,
-                revision_id: revision,
-                text,
-                language,
-                machine_made,
-                model_record_id,
-            })
-        })
-        .collect()
 }

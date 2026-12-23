@@ -11,6 +11,7 @@ mod intake;
 mod page_text;
 mod quote_checks;
 mod quotes;
+mod renderings;
 mod revisions;
 
 use brain_core::claim::{
@@ -40,9 +41,9 @@ pub use quote_checks::{add_quote_check, quote_checks, NewQuoteCheck, StoredQuote
 pub use quotes::{
     quotes_of_claim, quotes_of_source, QuoteEvidence, QuoteRef, StoredExcerpt, StoredQuote,
 };
+pub use renderings::{add_rendering, renderings, NewRendering, StoredRendering};
 pub use revisions::{
-    add_rendering, append_revision, current_revision, lookup_key, renderings, revisions, Author,
-    NewRendering, NewRevision, StoredRendering, StoredRevision,
+    append_revision, current_revision, lookup_key, revisions, Author, NewRevision, StoredRevision,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
