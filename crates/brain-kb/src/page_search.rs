@@ -7,7 +7,6 @@
 //! is fixed, so the same wiki and the same input always give the same result (FR-042), and no
 //! model takes part (FR-088).
 
-use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use brain_core::actor::Actor;
@@ -104,7 +103,7 @@ pub fn find_pages(
 }
 
 /// [`read::ask`] with the pages whose prose holds words of the question. A page ranks by the
-/// number of words it holds, then by page id.
+/// number of words it holds, then by the sum of their bm25 ranks (research R18), then by page id.
 pub fn ask_with_prose(
     db: &impl Transactions,
     env: &Env<'_>,
@@ -115,14 +114,23 @@ pub fn ask_with_prose(
     let Answer { claims, mut gaps } = read::ask(db, env, actor, question, expert)?;
     let prose = db.read(|r| -> KbResult<_> {
         let wiki = expert_wiki(r, expert)?;
-        let mut words_held: BTreeMap<PageId, u32> = BTreeMap::new();
+        let mut words_held: BTreeMap<PageId, (u32, f64)> = BTreeMap::new();
         for word in words(question) {
             for hit in page_fts::search(r, env.device, &word, PROSE_LIMIT)? {
-                *words_held.entry(hit.page_id).or_default() += 1;
+                let (held, rank) = words_held.entry(hit.page_id).or_default();
+                *held += 1;
+                *rank += hit.rank;
             }
         }
-        let mut ranked: Vec<(PageId, u32)> = words_held.into_iter().collect();
-        ranked.sort_by_key(|(id, held)| (Reverse(*held), *id));
+        let mut ranked: Vec<(PageId, (u32, f64))> = words_held.into_iter().collect();
+        ranked.sort_by(
+            |(left, (left_held, left_rank)), (right, (right_held, right_rank))| {
+                right_held
+                    .cmp(left_held)
+                    .then(left_rank.total_cmp(right_rank))
+                    .then(left.cmp(right))
+            },
+        );
         pages_in_wiki(r, wiki, ranked.into_iter().map(|(id, _)| id))
     })?;
     note_only_prose(&claims, &prose, &mut gaps);
@@ -173,12 +181,16 @@ fn narrowed(allowed: Option<Vec<PageId>>, ids: Vec<PageId>) -> Vec<PageId> {
     }
 }
 
-/// The words of a text, in lower case for titles: parts without a letter or digit are no words.
+/// The words of a text, each once, in lower case and without the punctuation around it, as the
+/// prose index reads them: parts without a letter or digit are no words.
 fn words(text: &str) -> Vec<String> {
     let mut words: Vec<String> = text
         .split_whitespace()
         .filter(|word| word.chars().any(char::is_alphanumeric))
-        .map(str::to_owned)
+        .map(|word| {
+            word.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+        })
         .collect();
     words.sort_unstable();
     words.dedup();
@@ -197,12 +209,11 @@ fn pages_of_terms(
     if words.is_empty() {
         return Ok(Vec::new());
     }
-    let lower: Vec<String> = words.iter().map(|word| word.to_lowercase()).collect();
     let mut pages: Vec<StoredPage> = pages_in_scope(db, wiki)?
         .into_iter()
         .filter(|page| {
             let title = page.title.to_lowercase();
-            lower.iter().all(|word| title.contains(word))
+            words.iter().all(|word| title.contains(word.as_str()))
         })
         .collect();
     pages.sort_by(|a, b| (&a.title, a.id).cmp(&(&b.title, b.id)));
