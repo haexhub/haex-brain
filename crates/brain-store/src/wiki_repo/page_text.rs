@@ -275,12 +275,17 @@ pub fn page_versions(db: &mut impl Query, page: PageId) -> StoreResult<Vec<Store
     let rows = db.query_map(
         &format!(
             "SELECT {VERSION_COLUMNS} FROM page_version WHERE page_id = ?1 AND {NOT_REMOVED}
-             ORDER BY at, id"
+             ORDER BY id"
         ),
         &[&page.to_string()],
         version_row,
     )?;
-    rows.into_iter().map(|row| version_from(db, row)).collect()
+    let mut versions = rows
+        .into_iter()
+        .map(|row| version_from(db, row))
+        .collect::<StoreResult<Vec<_>>>()?;
+    versions.sort_by(|left, right| left.at.cmp(&right.at).then_with(|| left.id.cmp(&right.id)));
+    Ok(versions)
 }
 
 /// The versions of a page that no other version names as a parent, newest first (by time, then
@@ -292,12 +297,17 @@ pub fn heads(db: &mut impl Query, page: PageId) -> StoreResult<Vec<StoredPageVer
              WHERE page_id = ?1 AND {NOT_REMOVED}
                AND NOT EXISTS (SELECT 1 FROM page_version_parent
                                WHERE parent_version_id = page_version.id)
-             ORDER BY at DESC, id DESC"
+             ORDER BY id"
         ),
         &[&page.to_string()],
         version_row,
     )?;
-    rows.into_iter().map(|row| version_from(db, row)).collect()
+    let mut versions = rows
+        .into_iter()
+        .map(|row| version_from(db, row))
+        .collect::<StoreResult<Vec<_>>>()?;
+    versions.sort_by(|left, right| right.at.cmp(&left.at).then_with(|| right.id.cmp(&left.id)));
+    Ok(versions)
 }
 
 /// The newest head of a page, `None` for a page without prose. After a fork the newest of the

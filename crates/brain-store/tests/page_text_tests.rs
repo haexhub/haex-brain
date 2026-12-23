@@ -10,7 +10,7 @@ use brain_store::db::Transactions;
 use brain_store::wiki_repo::{self, Author, NewPage, NewPageVersion, PageKind};
 use brain_store::StoreError;
 use common::fixtures::*;
-use common::page_versions::{heads, save, version_id, versions};
+use common::page_versions::{heads, save, save_at, version_id, versions};
 use common::TestDb;
 
 const CLAIM: &str = "0192f1d6-7c1a-7b3e-9d6e-5a1c2b3d4e5f";
@@ -70,6 +70,51 @@ fn heads_are_the_versions_no_other_version_names_as_a_parent() {
         .unwrap()
         .unwrap();
     assert_eq!(current.id, version_id(4));
+}
+
+#[test]
+fn history_and_heads_order_decoded_timestamps_past_year_9999() {
+    let test = wiki();
+    let page = page_id(PAGE);
+    save_at(
+        &test,
+        page,
+        1,
+        &[],
+        "Start.",
+        brain_core::ports::Timestamp::from_unix_seconds(253_370_764_800), // 9999-01-01
+    )
+    .unwrap();
+    save_at(
+        &test,
+        page,
+        2,
+        &[1],
+        "Later.",
+        brain_core::ports::Timestamp::from_unix_seconds(253_402_300_800), // 10000-01-01
+    )
+    .unwrap();
+    save_at(
+        &test,
+        page,
+        3,
+        &[1],
+        "Earlier fork.",
+        brain_core::ports::Timestamp::from_unix_seconds(253_402_300_799), // 9999-12-31
+    )
+    .unwrap();
+
+    let history = versions(&test, page);
+    assert_eq!(
+        history.iter().map(|version| version.id).collect::<Vec<_>>(),
+        vec![version_id(1), version_id(3), version_id(2)]
+    );
+    assert_eq!(heads(&test, page), vec![version_id(2), version_id(3)]);
+    let current = test
+        .read(|db| wiki_repo::current_text(db, page))
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.id, version_id(2));
 }
 
 #[test]
