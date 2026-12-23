@@ -1,13 +1,14 @@
 //! Permanent removal from the history (FR-061): an explicit owner action, the user's alone
-//! (FR-090), with a reason. The id names a source version or an earlier claim revision. The host
+//! (FR-090), with a reason. The id names a source version, an earlier version of a page's text or
+//! an earlier claim revision. The host
 //! asks for the confirmation, naming what [`removal_target`] found, before it calls
 //! [`remove_permanently`] (haex-vault T068a); brain asks nothing.
 
 use brain_core::actor::Actor;
-use brain_core::ids::SourceVersionId;
+use brain_core::ids::{PageVersionId, SourceVersionId};
 use brain_store::db::{Query, Transactions};
 use brain_store::history_removal::{self, OwnerRemoval, RemovalOutcome, RemovalTarget};
-use brain_store::{source_repo, StoreError};
+use brain_store::{source_repo, wiki_repo, StoreError};
 use uuid::Uuid;
 
 use crate::access::require_user;
@@ -17,7 +18,7 @@ use crate::json::time;
 
 const OPERATION: &str = "remove content permanently";
 
-/// What `id` names: a source version, otherwise an earlier claim revision. Content that was
+/// What `id` names: a source version, a page version, otherwise an earlier claim revision. Content that was
 /// already removed is refused with the date of its removal.
 pub fn removal_target(db: &mut impl Query, actor: &Actor, id: Uuid) -> KbResult<RemovalTarget> {
     require_user(actor, OPERATION)?;
@@ -30,7 +31,13 @@ pub fn removal_target(db: &mut impl Query, actor: &Actor, id: Uuid) -> KbResult<
     }
     let version = SourceVersionId::from_uuid(id);
     match source_repo::source_version(db, version) {
-        Ok(_) => Ok(RemovalTarget::SourceVersion(version)),
+        Ok(_) => return Ok(RemovalTarget::SourceVersion(version)),
+        Err(StoreError::NotFound { .. }) => {}
+        Err(error) => return Err(error.into()),
+    }
+    let page_version = PageVersionId::from_uuid(id);
+    match wiki_repo::page_version(db, page_version) {
+        Ok(_) => Ok(RemovalTarget::PageVersion(page_version)),
         Err(StoreError::NotFound { .. }) => Ok(RemovalTarget::ClaimRevision(id)),
         Err(error) => Err(error.into()),
     }

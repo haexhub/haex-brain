@@ -270,6 +270,18 @@ fn version_from(db: &mut impl Query, row: VersionRow) -> StoreResult<StoredPageV
 const NOT_REMOVED: &str = "NOT EXISTS (SELECT 1 FROM removed_content
      WHERE removed_content.id = page_version.id AND removed_content.kind = 'page_version')";
 
+/// One version by id. A version removed permanently is still there, without its text.
+pub fn page_version(db: &mut impl Query, id: PageVersionId) -> StoreResult<StoredPageVersion> {
+    let row = db
+        .query_row(
+            &format!("SELECT {VERSION_COLUMNS} FROM page_version WHERE id = ?1"),
+            &[&id.to_string()],
+            version_row,
+        )?
+        .ok_or_else(|| not_found("page version", id))?;
+    version_from(db, row)
+}
+
 /// Every version of a page that still has its text, oldest first (by time, then id).
 pub fn page_versions(db: &mut impl Query, page: PageId) -> StoreResult<Vec<StoredPageVersion>> {
     let rows = db.query_map(

@@ -35,7 +35,8 @@ pub use browse::{
 };
 pub use intake::{proposals, record_decision, IntakeRecord, MadeBy, Recorded, StoredProposal};
 pub use page_text::{
-    append_page_version, current_text, heads, page_versions, NewPageVersion, StoredPageVersion,
+    append_page_version, current_text, heads, page_version, page_versions, NewPageVersion,
+    StoredPageVersion,
 };
 pub use quote_checks::{add_quote_check, quote_checks, NewQuoteCheck, StoredQuoteCheck};
 pub use quotes::{

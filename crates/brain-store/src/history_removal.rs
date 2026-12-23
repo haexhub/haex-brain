@@ -12,9 +12,11 @@
 //! and resolve to "removed" through the marker.
 
 mod apply;
+mod page_version;
 
 use brain_core::ids::{
-    derive_proposal_payload_removal_id, derive_removed_content_blob_id, SourceVersionId,
+    derive_proposal_payload_removal_id, derive_removed_content_blob_id, PageVersionId,
+    SourceVersionId,
 };
 use brain_core::ports::{BlobPort, Timestamp};
 use haex_crdt::CrdtTransaction;
@@ -33,7 +35,7 @@ pub use apply::{apply_pending_removals, ApplyReport};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemovedMarker {
     pub id: String,
-    /// What was removed: `source_version`, `source_extraction`, `quote` or `claim_revision`.
+    /// What was removed: `source_version`, `source_extraction`, `quote`, `claim_revision` or `page_version`.
     pub kind: String,
     pub removed_at: Timestamp,
     pub reason: String,
@@ -70,6 +72,7 @@ pub enum RemovedKind {
     SourceExtraction,
     Quote,
     ClaimRevision,
+    PageVersion,
 }
 
 impl RemovedKind {
@@ -79,6 +82,7 @@ impl RemovedKind {
             Self::SourceExtraction => "source_extraction",
             Self::Quote => "quote",
             Self::ClaimRevision => "claim_revision",
+            Self::PageVersion => "page_version",
         }
     }
 
@@ -119,7 +123,7 @@ pub struct DanglingReference {
     pub id: String,
 }
 
-const REFERENCES: [(&str, &str, &str); 6] = [
+const REFERENCES: [(&str, &str, &str); 7] = [
     ("quote", "source_extraction_id", "source_extraction"),
     ("claim_quote", "quote_id", "quote"),
     ("quote_check", "quote_id", "quote"),
@@ -134,6 +138,7 @@ const REFERENCES: [(&str, &str, &str); 6] = [
         "source_extraction",
     ),
     ("claim_revision", "parent_revision_id", "claim_revision"),
+    ("page_version_parent", "parent_version_id", "page_version"),
 ];
 
 /// Every logical reference (the ones the schema leaves without a foreign key) that points at
@@ -167,6 +172,8 @@ pub enum RemovalTarget {
     SourceVersion(SourceVersionId),
     /// An earlier revision of a claim. The current revision cannot be removed.
     ClaimRevision(Uuid),
+    /// An earlier version of a page's text. A head cannot be removed.
+    PageVersion(PageVersionId),
 }
 
 /// The explicit owner action. Only the user may remove content permanently (FR-061).
@@ -267,6 +274,10 @@ pub fn remove_permanently(
         match target {
             RemovalTarget::SourceVersion(id) => remove_source_version(tx, request, id),
             RemovalTarget::ClaimRevision(id) => Ok((remove_revision(tx, request, id)?, Vec::new())),
+            RemovalTarget::PageVersion(id) => Ok((
+                page_version::remove_page_version(tx, request, id)?,
+                Vec::new(),
+            )),
         }
     })?;
     let files = apply::apply_hashes(db, blobs, device, request.at, &hashes)?;

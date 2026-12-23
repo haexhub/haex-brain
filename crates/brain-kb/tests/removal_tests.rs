@@ -5,13 +5,16 @@
 mod common;
 
 use brain_core::actor::{AccessLevel, Actor};
-use brain_core::ids::{ClaimId, ModelIdentityId};
+use brain_core::ids::{ClaimId, ModelIdentityId, PageId, PageVersionId};
+use brain_core::page_text::parse;
+use brain_core::ports::Timestamp;
 use brain_kb::json::claim_json;
 use brain_kb::read::where_from;
 use brain_kb::removal::{removal_target, remove_permanently};
 use brain_kb::KbError;
 use brain_store::db::Transactions;
 use brain_store::history_removal::RemovalTarget;
+use brain_store::wiki_repo::{self, Author, NewPageVersion};
 use common::*;
 use uuid::Uuid;
 
@@ -89,4 +92,67 @@ fn a_removal_without_a_reason_is_refused_and_nothing_is_written() {
     }
     assert_eq!(count(&test, "SELECT count(*) FROM removed_content"), 0);
     assert_eq!(quote_json(&test, &world, claim)["text"], QUOTE);
+}
+
+/// Appends a version of `page` with `text`, a child of `parent`.
+fn page_version(test: &TestDb, page: PageId, n: u128, parent: Option<u128>, text: &str) -> Uuid {
+    let rules = &vocabulary().language("de").unwrap().sentences;
+    let parsed = parse(text, rules).unwrap();
+    let parents: Vec<PageVersionId> = parent
+        .iter()
+        .map(|p| PageVersionId::from_uuid(Uuid::from_u128(*p)))
+        .collect();
+    test.write(|tx| {
+        wiki_repo::append_page_version(
+            tx,
+            &NewPageVersion {
+                id: PageVersionId::from_uuid(Uuid::from_u128(n)),
+                page_id: page,
+                parents: &parents,
+                text,
+                parsed: &parsed,
+                author: Author::User,
+                reason: "edit",
+                at: Timestamp::from_unix_seconds(1_000_000 + n as i64),
+            },
+        )
+    })
+    .unwrap();
+    Uuid::from_u128(n)
+}
+
+#[test]
+fn an_id_that_names_a_page_version_is_removed_as_one_and_a_head_is_refused() {
+    let (test, world) = (test_db(), World::new());
+    let page = seed(&test);
+    let first = page_version(&test, page, 5_001, None, "Alt #alt.");
+    let head = page_version(&test, page, 5_002, Some(5_001), "Neu.");
+
+    assert!(matches!(
+        test.read(|db| removal_target(db, &Actor::User, first)).unwrap(),
+        RemovalTarget::PageVersion(id) if id.as_uuid() == first
+    ));
+    let refused = remove_permanently(&test, &world.env(), &Actor::User, head, "Test");
+    assert!(
+        matches!(
+            refused,
+            Err(KbError::Store(brain_store::StoreError::Invalid {
+                field: "target",
+                ..
+            }))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(count(&test, "SELECT count(*) FROM removed_content"), 0);
+
+    let outcome = remove_permanently(&test, &world.env(), &Actor::User, first, "Test").unwrap();
+    assert_eq!(outcome.removed.len(), 1);
+    assert_eq!(outcome.removed[0].kind, "page_version");
+    assert_eq!(count(&test, "SELECT count(*) FROM page_version_tag"), 0);
+
+    let again = remove_permanently(&test, &world.env(), &Actor::User, first, "Test").unwrap_err();
+    assert!(
+        matches!(&again, KbError::Invalid(why) if why.contains("was removed on")),
+        "{again:?}"
+    );
 }
