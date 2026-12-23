@@ -101,20 +101,21 @@ pub fn pages_of_wiki(db: &mut impl Query, wiki_id: Uuid) -> StoreResult<Vec<Stor
     .collect()
 }
 
-/// How many links reach the page: from other pages, and from claims that name it as their frame.
+/// How many links reach the page: from other pages (structurally or in the text of one of their
+/// heads, a page counted once), and from claims that name it as their frame.
 pub fn inbound_links(db: &mut impl Query, page: PageId) -> StoreResult<usize> {
-    let count: i64 = db
+    let frames: i64 = db
         .query_row(
-            "SELECT (SELECT count(*) FROM page_link WHERE to_page = ?1 AND from_page <> ?1)
-                  + (SELECT count(*) FROM claim_frame WHERE frame_id = ?1)",
+            "SELECT count(*) FROM claim_frame WHERE frame_id = ?1",
             &[&page.to_string()],
             |row| row.get(0),
         )?
         .unwrap_or(0);
-    usize::try_from(count).map_err(|_| StoreError::Corrupt {
+    let frames = usize::try_from(frames).map_err(|_| StoreError::Corrupt {
         field: "inbound links",
         reason: "a count is negative".into(),
-    })
+    })?;
+    Ok(super::backlinks(db, page)?.len() + frames)
 }
 
 /// The claim headers of a page in every status, by id.

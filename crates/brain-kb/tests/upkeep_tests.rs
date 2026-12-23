@@ -126,6 +126,33 @@ fn an_unlinked_concept_page_is_flagged_and_an_overview_is_not() {
 }
 
 #[test]
+fn a_page_that_only_the_prose_of_another_page_links_to_is_not_flagged_unlinked() {
+    let (test, world) = (test_db(), World::new());
+    let concept = seed(&test);
+    let overview = test
+        .write(|tx| add_page(tx, &Actor::User, "Physik", "Übersicht", PageKind::Overview))
+        .unwrap()
+        .id;
+    let decisions = test.write(|tx| run(tx, &world.env())).unwrap();
+    assert_eq!(
+        findings_of(&decisions, Subject::Page(concept)),
+        vec![Finding::UnlinkedPage]
+    );
+
+    page_version(&test, overview, 7_001, None, "Mehr zum [[Pendel]].");
+    let decisions = test.write(|tx| run(tx, &world.env())).unwrap();
+    assert!(findings_of(&decisions, Subject::Page(concept)).is_empty());
+
+    page_version(&test, overview, 7_002, Some(7_001), "Das Pendel ist weg.");
+    let decisions = test.write(|tx| run(tx, &world.env())).unwrap();
+    assert_eq!(
+        findings_of(&decisions, Subject::Page(concept)),
+        vec![Finding::UnlinkedPage],
+        "the link left with the version that held it"
+    );
+}
+
+#[test]
 fn a_claim_whose_only_source_version_was_removed_is_without_support_and_stays() {
     let (test, world) = (test_db(), World::new());
     let page = seed(&test);

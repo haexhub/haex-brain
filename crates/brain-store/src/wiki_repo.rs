@@ -8,6 +8,7 @@
 
 mod browse;
 mod intake;
+mod page_graph;
 mod page_text;
 mod quote_checks;
 mod quotes;
@@ -34,6 +35,10 @@ pub use browse::{
     page, pages_of_wiki, quote, StoredExpert, StoredPage,
 };
 pub use intake::{proposals, record_decision, IntakeRecord, MadeBy, Recorded, StoredProposal};
+pub use page_graph::{
+    backlinks, graph_edges, links_of_version, pages_by_property, pages_by_tag, unlinked_mentions,
+    Backlink, ClaimEdge, PageEdge, PageGraph, StoredLink,
+};
 pub use page_text::{
     append_page_version, current_text, heads, page_version, page_versions, NewPageVersion,
     StoredPageVersion,
