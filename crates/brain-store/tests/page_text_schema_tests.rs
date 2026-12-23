@@ -12,7 +12,14 @@ use rusqlite::Connection;
 fn seeded() -> Connection {
     let conn = plain_db();
     conn.execute_batch(
-        "INSERT INTO expert (id, name, domain_description) VALUES ('e1', 'Physik', 'x');
+        "CREATE TABLE haex_crdt_configs_no_sync (
+            key TEXT PRIMARY KEY NOT NULL,
+            type TEXT NOT NULL,
+            value TEXT NOT NULL
+         );
+         INSERT INTO haex_crdt_configs_no_sync (key, type, value)
+         VALUES ('triggers_enabled', 'system', '1');
+         INSERT INTO expert (id, name, domain_description) VALUES ('e1', 'Physik', 'x');
          INSERT INTO wiki (id, expert_id) VALUES ('w1', 'e1');
          INSERT INTO page (id, origin_id, wiki_id, title, kind)
          VALUES ('p1', 'o1', 'w1', 'Pendel', 'concept');
@@ -241,6 +248,30 @@ fn a_derived_row_is_deleted_only_with_its_removed_version() {
             .unwrap();
         assert_eq!(rows(&conn, table), 0, "{table}");
     }
+}
+
+#[test]
+fn remote_delete_propagation_can_remove_derived_rows_before_the_marker_arrives() {
+    let conn = seeded();
+    conn.execute(
+        "UPDATE haex_crdt_configs_no_sync SET value = '0' WHERE key = 'triggers_enabled'",
+        [],
+    )
+    .unwrap();
+
+    for table in [
+        "page_version_link",
+        "page_version_claim_ref",
+        "page_version_tag",
+        "page_version_property",
+    ] {
+        conn.execute(&format!("DELETE FROM {table}"), []).unwrap();
+    }
+
+    assert_eq!(rows(&conn, "page_version_link"), 0);
+    assert_eq!(rows(&conn, "page_version_claim_ref"), 0);
+    assert_eq!(rows(&conn, "page_version_tag"), 0);
+    assert_eq!(rows(&conn, "page_version_property"), 0);
 }
 
 #[test]

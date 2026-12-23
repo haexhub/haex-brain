@@ -94,7 +94,8 @@ BEGIN
 END;
 --> statement-breakpoint
 CREATE TRIGGER page_version_link_removal_only BEFORE DELETE ON page_version_link
-WHEN NOT EXISTS (
+WHEN COALESCE((SELECT value FROM haex_crdt_configs_no_sync WHERE key = 'triggers_enabled'), '1') = '1'
+AND NOT EXISTS (
     SELECT 1 FROM removed_content WHERE id = OLD.version_id AND kind = 'page_version')
 BEGIN
     SELECT RAISE(ABORT, 'page_version_link: append-only, only permanent removal deletes');
@@ -119,7 +120,8 @@ BEGIN
 END;
 --> statement-breakpoint
 CREATE TRIGGER page_version_claim_ref_removal_only BEFORE DELETE ON page_version_claim_ref
-WHEN NOT EXISTS (
+WHEN COALESCE((SELECT value FROM haex_crdt_configs_no_sync WHERE key = 'triggers_enabled'), '1') = '1'
+AND NOT EXISTS (
     SELECT 1 FROM removed_content WHERE id = OLD.version_id AND kind = 'page_version')
 BEGIN
     SELECT RAISE(ABORT, 'page_version_claim_ref: append-only, only permanent removal deletes');
@@ -142,7 +144,8 @@ BEGIN
 END;
 --> statement-breakpoint
 CREATE TRIGGER page_version_tag_removal_only BEFORE DELETE ON page_version_tag
-WHEN NOT EXISTS (
+WHEN COALESCE((SELECT value FROM haex_crdt_configs_no_sync WHERE key = 'triggers_enabled'), '1') = '1'
+AND NOT EXISTS (
     SELECT 1 FROM removed_content WHERE id = OLD.version_id AND kind = 'page_version')
 BEGIN
     SELECT RAISE(ABORT, 'page_version_tag: append-only, only permanent removal deletes');
@@ -169,7 +172,8 @@ BEGIN
 END;
 --> statement-breakpoint
 CREATE TRIGGER page_version_property_removal_only BEFORE DELETE ON page_version_property
-WHEN NOT EXISTS (
+WHEN COALESCE((SELECT value FROM haex_crdt_configs_no_sync WHERE key = 'triggers_enabled'), '1') = '1'
+AND NOT EXISTS (
     SELECT 1 FROM removed_content WHERE id = OLD.version_id AND kind = 'page_version')
 BEGIN
     SELECT RAISE(ABORT, 'page_version_property: append-only, only permanent removal deletes');
