@@ -6,7 +6,7 @@
 
 mod common;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
@@ -41,6 +41,7 @@ struct WritingFetch<'a> {
     db: Database,
     meanwhile: fn(&Database),
     fetches: Cell<usize>,
+    writers: RefCell<Vec<thread::JoinHandle<()>>>,
 }
 
 impl WritingFetch<'_> {
@@ -48,14 +49,27 @@ impl WritingFetch<'_> {
         self.fetches.set(self.fetches.get() + 1);
         let (db, meanwhile) = (self.db.clone(), self.meanwhile);
         let (done, finished) = mpsc::channel();
-        thread::spawn(move || {
+        let writer = thread::spawn(move || {
             meanwhile(&db);
             let _ = done.send(());
         });
+        self.writers.borrow_mut().push(writer);
         match finished.recv_timeout(DEADLINE) {
             Ok(()) => {}
             Err(RecvTimeoutError::Timeout) => panic!("a transaction is held during the fetch"),
             Err(RecvTimeoutError::Disconnected) => panic!("the write during the fetch failed"),
+        }
+    }
+}
+
+/// Waits for every write it started, also one that a held transaction kept waiting until the test
+/// failed: that write runs once the transaction ends, and left running it could write and close the
+/// last connection of the database while the process exits and tears down SQLCipher's crypto
+/// provider, which crashes the test binary.
+impl Drop for WritingFetch<'_> {
+    fn drop(&mut self) {
+        for writer in self.writers.get_mut().drain(..) {
+            let _ = writer.join();
         }
     }
 }
@@ -89,6 +103,7 @@ fn writing<'a>(test: &TestDb, world: &'a World, meanwhile: fn(&Database)) -> Wri
         db: test.db.clone(),
         meanwhile,
         fetches: Cell::new(0),
+        writers: RefCell::new(Vec::new()),
     }
 }
 
