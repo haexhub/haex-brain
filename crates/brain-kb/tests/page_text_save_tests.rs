@@ -98,7 +98,7 @@ fn two_versions_with_the_same_parent_are_a_conflict_that_a_merge_clears() {
         .map(|h| h.version.id)
         .collect();
     // A merge must name every head, once.
-    for named in [&current[..1], &[current[0], current[0]][..]] {
+    for named in [&current[..1], &[current[0], current[1], current[0]][..]] {
         let refused = merge_page_text(
             &wiki.test,
             &wiki.world.env(),
