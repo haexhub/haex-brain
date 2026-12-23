@@ -59,6 +59,23 @@ Rules that bind every implementation:
 
 ## Chat tools
 
+The vault serves the facade of `brain-kb` as native actions of its action catalog (ADR 0011,
+`src/lib/actions/brainActions.ts`, executor in `src-tauri/src/brain/tools.rs`; task T068), to its
+built-in agent only until the rights group `knowledge` below exists:
+
+| Scope | Tools | Runs as |
+|---|---|---|
+| `knowledge.read` | `brain_ask`, `brain_search`, `brain_where_from`, `brain_verify` | the assistant |
+| `knowledge.propose` | `brain_propose`, `brain_proposals` | the assistant |
+| `knowledge.user` | `brain_add_page`, `brain_rate_source`, `brain_keep_full_copy` | the user, asked for every call in every permission mode (`NativeExecutor::always_asking_action_ids()`) |
+
+Every write goes through the vault's `Transactions`, so haex-crdt stamps and signs it. A fetch
+needs both the brain's `PermitPort` and the browser rights group of the built-in agent's profile
+(host-ports rule 3); a source refused by either is reported as not permitted, a local file needs
+no grant. Answers are the views of `brain_kb::json` (T063w); the list of `brain_proposals` is
+still built by the vault until T063y. Every answer counts as foreign content for the conversation.
+No tool removes content permanently: that is the owner action of T068a.
+
 ## Knowledge rights group
 
 ## Open items
