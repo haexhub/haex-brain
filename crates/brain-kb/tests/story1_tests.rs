@@ -252,7 +252,6 @@ fn steps_4_to_6_on_one_quote_each_refetch_shows_the_latest_check() {
     assert_eq!(verified["verified"], true);
     assert_eq!(verified["verified_here"], true);
 
-    next_second(&world);
     world.serve(LOCATOR, CHANGED);
     let changed = recheck_view(&test, &world, quote);
     let state = changed["recheck"].as_str().unwrap();
@@ -260,7 +259,6 @@ fn steps_4_to_6_on_one_quote_each_refetch_shows_the_latest_check() {
     assert!(state.contains("source changed to version "), "{state}");
     assert_eq!(changed["excerpt"]["text"], PARAGRAPH, "the excerpt stays");
 
-    next_second(&world);
     world.fetch.fail(
         LOCATOR,
         PortError::NotFound {

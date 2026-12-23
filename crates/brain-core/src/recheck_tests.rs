@@ -39,11 +39,20 @@ fn fetched(archive: &[u8], extraction: SourceExtractionId, quote_found: bool) ->
     }
 }
 
-fn check(day: i64, result: CheckResult) -> RecordedCheck {
-    RecordedCheck {
-        checked_at: at(day),
-        checked_on_device: "phone".into(),
-        result,
+/// A place in the order of recording; checks given the same one were written in one transaction.
+fn recorded(order: u64) -> RecordingOrder {
+    RecordingOrder::new(order, 1)
+}
+
+/// A check on `day`, recorded in that day's transaction.
+fn check(day: i64, result: CheckResult) -> StoredCheck {
+    StoredCheck {
+        check: RecordedCheck {
+            checked_at: at(day),
+            checked_on_device: "phone".into(),
+            result,
+        },
+        recorded: recorded(day as u64),
     }
 }
 
@@ -59,11 +68,14 @@ fn intake_success() -> LastVerification {
 }
 
 /// Decides, appends the resulting check and returns the decision with the state shown after it.
-fn run(checks: &[RecordedCheck], observation: &Observation) -> (RecheckDecision, RecheckState) {
+fn run(checks: &[StoredCheck], observation: &Observation) -> (RecheckDecision, RecheckState) {
     let quote = stored();
     let decision = decide(&quote, checks, observation);
     let mut all = checks.to_vec();
-    all.push(decision.check(at(30), "phone"));
+    all.push(StoredCheck {
+        check: decision.check(at(30), "phone"),
+        recorded: recorded(30),
+    });
     (decision, recheck_state(&quote, &all))
 }
 
@@ -150,21 +162,28 @@ fn changed_bytes_are_a_new_version_whatever_the_quote_and_the_excerpt_stays() {
 #[test]
 fn tied_successes_use_the_same_order_for_the_state_and_last_success() {
     let quote = stored();
+    // One second and one recording: only the kind and the device are left to order them.
+    let tied = |device: &str, result| StoredCheck {
+        check: RecordedCheck {
+            checked_at: at(5),
+            checked_on_device: device.into(),
+            result,
+        },
+        recorded: recorded(5),
+    };
     let checks = [
-        RecordedCheck {
-            checked_at: at(5),
-            checked_on_device: "A".into(),
-            result: CheckResult::Verified {
+        tied(
+            "A",
+            CheckResult::Verified {
                 extraction: quote.extraction,
             },
-        },
-        RecordedCheck {
-            checked_at: at(5),
-            checked_on_device: "B".into(),
-            result: CheckResult::VerifiedAgainstFullCopy {
+        ),
+        tied(
+            "B",
+            CheckResult::VerifiedAgainstFullCopy {
                 extraction: quote.extraction,
             },
-        },
+        ),
     ];
 
     let RecheckState::Verified(last) = recheck_state(&quote, &checks) else {
@@ -347,7 +366,8 @@ fn the_shown_state_does_not_depend_on_the_order_of_the_checks() {
             },
         ),
         check(6, CheckResult::Unreachable),
-        // Same second as the unreachable one: the failure is shown, not a verification.
+        // Same second and same recording as the unreachable one, as in one transaction: the
+        // failure is shown, not a verification.
         check(
             6,
             CheckResult::Verified {

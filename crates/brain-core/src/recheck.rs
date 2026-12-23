@@ -10,6 +10,10 @@ use crate::ports::Timestamp;
 #[path = "recheck_tests.rs"]
 mod recheck_tests;
 
+#[cfg(test)]
+#[path = "recheck_order_tests.rs"]
+mod recheck_order_tests;
+
 /// A quote as stored: the source version and extraction it was verified in at intake.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuoteRecord {
@@ -82,8 +86,9 @@ impl CheckResult {
         }
     }
 
-    /// A key that orders results recorded at the same time: a failure after a verification,
-    /// so that a tie is never shown as verified; the rest only makes the order total.
+    /// A key that orders results of one second and one recording, as checks written in one
+    /// transaction are: a failure after a verification, so that such a tie is never shown as
+    /// verified; the rest only makes the order total.
     fn tie_key(&self) -> (u8, String) {
         match self {
             CheckResult::Verified { extraction } => (0, extraction.to_string()),
@@ -105,6 +110,42 @@ pub struct RecordedCheck {
     pub checked_at: Timestamp,
     pub checked_on_device: String,
     pub result: CheckResult,
+}
+
+/// Where a stored check falls in the order of recording, the same on every device: the hybrid
+/// logical clock its row was stamped with, its time and then its node. Checks written in one
+/// transaction share it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RecordingOrder {
+    time: u64,
+    node: u128,
+}
+
+impl RecordingOrder {
+    pub fn new(time: u64, node: u128) -> Self {
+        Self { time, node }
+    }
+}
+
+/// A check as read back from the store, with its place in the order of recording.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredCheck {
+    pub check: RecordedCheck,
+    pub recorded: RecordingOrder,
+}
+
+/// The key the latest check is chosen by: the time to the second, then the order of recording,
+/// which tells apart checks made within one second. The intake has no recording and comes
+/// before every check, since a check needs the stored quote.
+type LatestKey<'a> = (Timestamp, Option<RecordingOrder>, (u8, String), &'a str);
+
+fn latest_key(stored: &StoredCheck) -> LatestKey<'_> {
+    (
+        stored.check.checked_at,
+        Some(stored.recorded),
+        stored.check.result.tie_key(),
+        stored.check.checked_on_device.as_str(),
+    )
 }
 
 /// A full copy whose bytes were read on this device. It can only be made from the bytes, so a
@@ -249,7 +290,7 @@ impl RecheckDecision {
 /// Decides what a re-check observation means for a quote with these earlier checks.
 pub fn decide(
     quote: &QuoteRecord,
-    checks: &[RecordedCheck],
+    checks: &[StoredCheck],
     observation: &Observation,
 ) -> RecheckDecision {
     match observation {
@@ -347,16 +388,14 @@ impl RecheckState {
     }
 }
 
-/// The state shown for a quote: decided by its latest check, with its latest success. The
-/// order of `checks` does not matter.
-pub fn recheck_state(quote: &QuoteRecord, checks: &[RecordedCheck]) -> RecheckState {
+/// The state shown for a quote: decided by its latest check, by time and then by the order of
+/// recording, with its latest success. The order of `checks` does not matter.
+pub fn recheck_state(quote: &QuoteRecord, checks: &[StoredCheck]) -> RecheckState {
     let last_success = last_success(quote, checks);
-    let latest = checks.iter().max_by(|a, b| {
-        a.checked_at
-            .cmp(&b.checked_at)
-            .then_with(|| a.result.tie_key().cmp(&b.result.tie_key()))
-            .then_with(|| a.checked_on_device.cmp(&b.checked_on_device))
-    });
+    let latest = checks
+        .iter()
+        .max_by(|a, b| latest_key(a).cmp(&latest_key(b)))
+        .map(|stored| &stored.check);
     let Some(latest) = latest else {
         return RecheckState::Verified(last_success);
     };
@@ -383,31 +422,29 @@ pub fn recheck_state(quote: &QuoteRecord, checks: &[RecordedCheck]) -> RecheckSt
     }
 }
 
-/// The latest successful verification: the intake or a check that verified the quote, against
-/// a re-fetch or a matching full copy. Every success is of the quote's own version.
-fn last_success(quote: &QuoteRecord, checks: &[RecordedCheck]) -> LastVerification {
+/// The latest successful verification, by the key of the latest check: the intake or a check
+/// that verified the quote, against a re-fetch or a matching full copy. Every success is of the
+/// quote's own version.
+fn last_success(quote: &QuoteRecord, checks: &[StoredCheck]) -> LastVerification {
     let intake = (
-        quote.verified_at,
-        (0, quote.extraction.to_string()),
-        quote.verified_on_device.as_str(),
+        (
+            quote.verified_at,
+            None,
+            (0, quote.extraction.to_string()),
+            quote.verified_on_device.as_str(),
+        ),
         VerifiedBy::Intake,
     );
-    let successes = checks.iter().filter_map(|check| match check.result {
-        CheckResult::Verified { extraction } => Some((
-            check.checked_at,
-            CheckResult::Verified { extraction }.tie_key(),
-            check.checked_on_device.as_str(),
-            VerifiedBy::Refetch,
-        )),
-        CheckResult::VerifiedAgainstFullCopy { extraction } => Some((
-            check.checked_at,
-            CheckResult::VerifiedAgainstFullCopy { extraction }.tie_key(),
-            check.checked_on_device.as_str(),
-            VerifiedBy::FullCopy,
-        )),
-        _ => None,
-    });
-    let (at, _, device, by) = successes
+    let successes = checks
+        .iter()
+        .filter_map(|stored| match stored.check.result {
+            CheckResult::Verified { .. } => Some((latest_key(stored), VerifiedBy::Refetch)),
+            CheckResult::VerifiedAgainstFullCopy { .. } => {
+                Some((latest_key(stored), VerifiedBy::FullCopy))
+            }
+            _ => None,
+        });
+    let ((at, _, _, device), by) = successes
         .chain([intake])
         .max()
         .expect("the intake verification is always a success");
