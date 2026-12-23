@@ -156,8 +156,9 @@ pub fn open_page_by_title(
     open_page(db, env, actor, page)
 }
 
-/// Every version of a page that was not removed, oldest first, with its text, author, time,
-/// reason and parents (FR-101, FR-107).
+/// Every version of a page, oldest first, with its text, author, time, reason and parents
+/// (FR-101, FR-107). A version removed permanently stays in its place without its text, so every
+/// parent a version names is in the list and shows as removed (FR-061).
 pub fn page_history(
     db: &mut impl Query,
     actor: &Actor,
@@ -165,7 +166,22 @@ pub fn page_history(
 ) -> KbResult<Vec<StoredPageVersion>> {
     require_read(actor, "read the history of a page")?;
     wiki_repo::page(db, page)?;
-    Ok(wiki_repo::page_versions(db, page)?)
+    let mut versions = wiki_repo::page_versions(db, page)?;
+    let mut known: BTreeSet<PageVersionId> = versions.iter().map(|version| version.id).collect();
+    // A removed version is never a head, so each one is a parent of a later version.
+    let mut removed: Vec<PageVersionId> = versions
+        .iter()
+        .flat_map(|version| version.parents.iter().copied())
+        .collect();
+    while let Some(id) = removed.pop() {
+        if known.insert(id) {
+            let version = wiki_repo::page_version(db, id)?;
+            removed.extend(version.parents.iter().copied());
+            versions.push(version);
+        }
+    }
+    versions.sort_by(|left, right| left.at.cmp(&right.at).then_with(|| left.id.cmp(&right.id)));
+    Ok(versions)
 }
 
 fn version_view(

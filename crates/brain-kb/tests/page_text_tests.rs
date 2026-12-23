@@ -125,6 +125,32 @@ fn an_earlier_version_still_reads_with_its_link_after_the_link_is_removed() {
 }
 
 #[test]
+fn a_removed_version_stays_in_the_history_without_its_text() {
+    let wiki = wiki();
+    let first = wiki.save("Erste Fassung.", None);
+    let second = wiki.save("Zweite Fassung.", Some(first));
+    let third = wiki.save("Dritte Fassung.", Some(second));
+    remove_permanently(
+        &wiki.test,
+        &wiki.world.env(),
+        &Actor::User,
+        second.as_uuid(),
+        "Test",
+    )
+    .unwrap();
+
+    let history = wiki
+        .test
+        .read(|db| page_history(db, &Actor::User, wiki.page))
+        .unwrap();
+    let ids: Vec<PageVersionId> = history.iter().map(|v| v.id).collect();
+    assert_eq!(ids, [first, second, third]);
+    assert_eq!(history[1].text, None);
+    assert_eq!(history[1].parents, [first]);
+    assert_eq!(history[2].parents, [second]);
+}
+
+#[test]
 fn a_retired_claim_and_a_removed_source_are_shown_with_that_state_and_saving_is_not_blocked() {
     let wiki = wiki();
     let first = wiki.save(&wiki.first_text(), None);
