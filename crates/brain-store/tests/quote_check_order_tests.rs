@@ -95,3 +95,29 @@ fn checks_of_one_transaction_share_their_place_in_the_order() {
         "then by id"
     );
 }
+
+/// haex-crdt writes the HLC of the transaction into every INSERT it rewrites, so a check is
+/// stamped before its transaction commits: an unstamped row would read back as corrupt.
+#[test]
+fn a_check_read_back_in_its_own_transaction_is_stamped_and_comes_last() {
+    let (test, quote) = quoted();
+    test.write(|tx| add(tx, &quote, 9, CheckResult::Unreachable))
+        .unwrap();
+    let in_write = test
+        .write(|tx| {
+            add(tx, &quote, 1, verified(&quote))?;
+            wiki_repo::quote_checks(tx, quote.id)
+        })
+        .unwrap();
+    assert_eq!(
+        in_write.iter().map(|c| c.outcome).collect::<Vec<_>>(),
+        [CheckOutcome::Unreachable, CheckOutcome::Verified]
+    );
+    assert!(in_write[0].recorded < in_write[1].recorded);
+
+    let committed = read_both!(test, |db| wiki_repo::quote_checks(db, quote.id)).unwrap();
+    assert_eq!(
+        committed, in_write,
+        "the stamp of the open write is the stamp kept"
+    );
+}
