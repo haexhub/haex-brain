@@ -339,6 +339,41 @@ fn the_derived_rows_are_written_with_the_version() {
 }
 
 #[test]
+fn property_values_are_stored_as_plain_text_and_the_key_type_is_an_ordinary_key() {
+    let test = wiki();
+    save(
+        &test,
+        page_id(PAGE),
+        1,
+        &[],
+        "---\ntype: Buch\nrating: 007\nread: 2026-11-03\ndone: true\nstatus: [a, b]\n---\nText.\n",
+    )
+    .unwrap();
+
+    let not_text: i64 = test.row(
+        "SELECT count(*) FROM page_version_property WHERE typeof(value) != 'text'",
+        &[],
+        |row| row.get(0),
+    );
+    assert_eq!(not_text, 0);
+    for (key, value) in [("rating", "007"), ("read", "2026-11-03"), ("done", "true")] {
+        let stored: String = test.row(
+            "SELECT value FROM page_version_property WHERE key = ?1",
+            &[&key],
+            |row| row.get(0),
+        );
+        assert_eq!(stored, value, "{key}");
+    }
+    let typed: i64 = test.row(
+        "SELECT count(*) FROM page_version_property WHERE key = 'type' AND value = 'Buch'",
+        &[],
+        |row| row.get(0),
+    );
+    assert_eq!(typed, 1);
+    assert_eq!(test.rows("page_version_property"), 6);
+}
+
+#[test]
 fn a_link_without_heading_or_alias_is_stored_with_empty_text_and_not_twice() {
     let test = wiki();
     save(

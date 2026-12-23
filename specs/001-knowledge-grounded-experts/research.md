@@ -181,4 +181,4 @@ Design record: [docs/plans/2026-12-22-wiki-pages-prose-design.md](../../docs/pla
 7. Closed: a web page's text is extracted from its HTML with block elements as paragraph boundaries (FR-099, task T063l), on the `html5ever` 0.39 tokenizer, the version haex-vault builds, with German and English fixture pages (R6, R16).
 8. Whether the vault's PDF extractor can report page boundaries; where it cannot, page and page count stay unknown (R7, R16).
 9. Story 10: closed by T144 (R18): the embed and heading-link events of `pulldown-cmark` 0.13.6 are usable as they are. Still open: the vault's pull request adds the crate to its tree.
-10. Story 10: the limit of 256 KiB per version and the sync cost of whole-text versions are measured with a page edited a few hundred times (R18).
+10. Story 10: the limit of 256 KiB per version and the sync cost of whole-text versions are measured with a page edited a few hundred times (R18). Measured by T173, recorded in `docs/integration.md`: the bound stays; transport compression is still unmeasured.
