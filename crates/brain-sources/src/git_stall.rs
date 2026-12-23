@@ -32,8 +32,9 @@ pub(super) fn stall_limited(
     Ok(options)
 }
 
-/// Whether a reqwest timeout after connecting is among the causes of `error`.
-pub(super) fn timed_out(error: &(dyn std::error::Error + 'static)) -> bool {
+/// Whether a reqwest timeout after connecting is among the causes of `error`; the web fetch of
+/// `crate::fetch` uses it too.
+pub(crate) fn timed_out(error: &(dyn std::error::Error + 'static)) -> bool {
     let mut cause = Some(error);
     while let Some(error) = cause {
         let inner = error

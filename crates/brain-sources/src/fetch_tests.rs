@@ -138,7 +138,7 @@ fn extreme_timestamps_neither_overflow_nor_admit_early() {
 }
 
 /// Serves the given raw responses, one per connection, and counts the requests it read.
-fn serve(responses: Vec<Vec<u8>>) -> (String, Arc<AtomicUsize>) {
+pub(super) fn serve(responses: Vec<Vec<u8>>) -> (String, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let count = Arc::new(AtomicUsize::new(0));
@@ -163,7 +163,7 @@ fn serve(responses: Vec<Vec<u8>>) -> (String, Arc<AtomicUsize>) {
     (base, count)
 }
 
-fn response(status: &str, headers: &[&str], body: &[u8]) -> Vec<u8> {
+pub(super) fn response(status: &str, headers: &[&str], body: &[u8]) -> Vec<u8> {
     let mut text = format!("HTTP/1.1 {status}\r\nConnection: close\r\n");
     for header in headers {
         text.push_str(header);

@@ -9,6 +9,10 @@
 //! `ClockPort` time. Redirects are not followed: the target is another source, which needs its
 //! own permission, so a redirect is a failed fetch that names its target. Bodies above a size
 //! limit are refused instead of being held in memory.
+//!
+//! Time limits: a connect timeout, and a stall limit on the wait for the response headers and on
+//! each read of the body. Nothing bounds the whole transfer, so a large body on a slow but
+//! steady line completes, while a server that goes silent fails with an error naming the limit.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -25,16 +29,21 @@ use reqwest::header::{HeaderName, CONTENT_TYPE, LOCATION};
 use reqwest::redirect::Policy;
 use reqwest::Url;
 
-use crate::git;
+use crate::git::{self, timed_out, REMOTE_STALL_LIMIT};
 use crate::web::is_web_address;
 
 #[cfg(test)]
 #[path = "fetch_tests.rs"]
 mod fetch_tests;
+#[cfg(test)]
+#[path = "fetch_timeout_tests.rs"]
+mod fetch_timeout_tests;
 
-/// Largest body or file a fetch holds in memory: 64 MiB.
-pub const DEFAULT_MAX_BYTES: u64 = 64 * 1024 * 1024;
-const TIMEOUT: Duration = Duration::from_secs(60);
+/// Largest body or file a fetch holds in memory: 128 MiB, the brain PDF input limit of the vault,
+/// so that a PDF of about 100 MB (SC-039) is not refused at fetch time.
+pub const DEFAULT_MAX_BYTES: u64 = 128 * 1024 * 1024;
+/// Longest wait for the connection to a web host.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The published access rules the fetch follows: the minimum time between two requests to one
 /// host, per host where a source publishes one, otherwise a default.
@@ -128,6 +137,8 @@ pub struct NativeFetch<C> {
     limiter: RateLimiter,
     clock: C,
     max_bytes: u64,
+    /// Longest wait for the response headers and for each read of the body.
+    stall_limit: Duration,
 }
 
 fn failed(detail: impl std::fmt::Display) -> PortError {
@@ -139,9 +150,22 @@ fn failed(detail: impl std::fmt::Display) -> PortError {
 
 impl<C: ClockPort> NativeFetch<C> {
     pub fn new(rules: AccessRules, clock: C) -> PortResult<Self> {
+        Self::with_timeouts(rules, clock, CONNECT_TIMEOUT, REMOTE_STALL_LIMIT)
+    }
+
+    /// The blocking reqwest client applies its timeout to the wait for the response headers and
+    /// to every read of the body separately, never to the whole transfer, so that one timeout
+    /// is both the response-header timeout and the stall limit.
+    fn with_timeouts(
+        rules: AccessRules,
+        clock: C,
+        connect_timeout: Duration,
+        stall_limit: Duration,
+    ) -> PortResult<Self> {
         let client = Client::builder()
             .redirect(Policy::none())
-            .timeout(TIMEOUT)
+            .connect_timeout(connect_timeout)
+            .timeout(stall_limit)
             .user_agent(concat!("haex-brain/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|error| failed(format!("cannot build the HTTP client: {error}")))?;
@@ -150,6 +174,7 @@ impl<C: ClockPort> NativeFetch<C> {
             limiter: RateLimiter::new(rules),
             clock,
             max_bytes: DEFAULT_MAX_BYTES,
+            stall_limit,
         })
     }
 
@@ -164,11 +189,16 @@ impl<C: ClockPort> NativeFetch<C> {
                 "rate limit of {host}: next request allowed in {seconds} s"
             )));
         }
-        let response = self
-            .client
-            .get(url)
-            .send()
-            .map_err(|error| failed(format!("{locator}: {error}")))?;
+        let response = self.client.get(url).send().map_err(|error| {
+            if timed_out(&error) {
+                failed(format!(
+                    "{locator}: no response headers within the limit of {:?}",
+                    self.stall_limit
+                ))
+            } else {
+                failed(format!("{locator}: {error}"))
+            }
+        })?;
         let status = response.status();
         if status.is_redirection() {
             let target =
@@ -211,7 +241,16 @@ impl<C: ClockPort> NativeFetch<C> {
         reader
             .take(self.max_bytes.saturating_add(1))
             .read_to_end(&mut bytes)
-            .map_err(|error| failed(format!("{locator}: {error}")))?;
+            .map_err(|error| {
+                if timed_out(&error) {
+                    failed(format!(
+                        "{locator}: transfer stalled for longer than the limit of {:?}",
+                        self.stall_limit
+                    ))
+                } else {
+                    failed(format!("{locator}: {error}"))
+                }
+            })?;
         if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > self.max_bytes {
             return Err(failed(format!(
                 "{locator} is larger than the limit of {} bytes",
