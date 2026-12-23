@@ -28,10 +28,8 @@ CREATE TABLE expert (
 -- expert and its wiki in one transaction.
 CREATE TABLE wiki (
     id        TEXT PRIMARY KEY NOT NULL,
-    expert_id TEXT NOT NULL REFERENCES expert (id)
+    expert_id TEXT NOT NULL UNIQUE REFERENCES expert (id)
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX wiki_expert_merge ON wiki (expert_id);
 --> statement-breakpoint
 -- A frame is a page of kind `frame`. `current_revision_id` is the pointer data-model.md names;
 -- no page-revision table is specified yet, so it carries no foreign key.
@@ -41,18 +39,16 @@ CREATE TABLE page (
     wiki_id             TEXT NOT NULL REFERENCES wiki (id),
     title               TEXT NOT NULL CHECK (length(trim(title)) > 0),
     kind                TEXT NOT NULL CHECK (kind IN ('concept', 'frame', 'definition', 'overview')),
-    current_revision_id TEXT
+    current_revision_id TEXT,
+    UNIQUE (wiki_id, title)
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX page_wiki_title_merge ON page (wiki_id, title);
 --> statement-breakpoint
 CREATE TABLE page_link (
     id        TEXT PRIMARY KEY NOT NULL,
     from_page TEXT NOT NULL REFERENCES page (id),
-    to_page   TEXT NOT NULL REFERENCES page (id)
+    to_page   TEXT NOT NULL REFERENCES page (id),
+    UNIQUE (from_page, to_page)
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX page_link_from_to_merge ON page_link (from_page, to_page);
 --> statement-breakpoint
 CREATE TRIGGER page_link_append_only BEFORE UPDATE ON page_link
 WHEN NEW.id IS NOT OLD.id OR NEW.from_page IS NOT OLD.from_page
@@ -149,7 +145,7 @@ END;
 -- structured lookup of research R10.
 CREATE TABLE structured_value (
     id                TEXT PRIMARY KEY NOT NULL,
-    claim_revision_id TEXT NOT NULL REFERENCES claim_revision (id),
+    claim_revision_id TEXT NOT NULL UNIQUE REFERENCES claim_revision (id),
     subject           TEXT NOT NULL,
     property          TEXT,
     value             TEXT NOT NULL,
@@ -162,8 +158,6 @@ CREATE TABLE structured_value (
     subject_key       TEXT NOT NULL,
     property_key      TEXT
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX structured_value_revision_merge ON structured_value (claim_revision_id);
 --> statement-breakpoint
 CREATE INDEX structured_value_lookup ON structured_value (subject_key, property_key);
 --> statement-breakpoint
@@ -330,10 +324,9 @@ END;
 CREATE TABLE claim_quote (
     id       TEXT PRIMARY KEY NOT NULL,
     claim_id TEXT NOT NULL REFERENCES claim (id),
-    quote_id TEXT NOT NULL
+    quote_id TEXT NOT NULL,
+    UNIQUE (claim_id, quote_id)
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX claim_quote_merge ON claim_quote (claim_id, quote_id);
 --> statement-breakpoint
 CREATE INDEX claim_quote_quote ON claim_quote (quote_id);
 --> statement-breakpoint
@@ -352,10 +345,9 @@ CREATE TABLE claim_frame (
     id       TEXT PRIMARY KEY NOT NULL,
     claim_id TEXT NOT NULL REFERENCES claim (id),
     frame_id TEXT NOT NULL REFERENCES page (id),
-    basis    TEXT NOT NULL CHECK (basis IN ('stated_by_source', 'inferred'))
+    basis    TEXT NOT NULL CHECK (basis IN ('stated_by_source', 'inferred')),
+    UNIQUE (claim_id, frame_id)
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX claim_frame_merge ON claim_frame (claim_id, frame_id);
 --> statement-breakpoint
 CREATE TRIGGER claim_frame_targets_frame BEFORE INSERT ON claim_frame
 WHEN NOT EXISTS (SELECT 1 FROM page WHERE id = NEW.frame_id AND kind = 'frame')
@@ -379,10 +371,9 @@ CREATE TABLE claim_derivation (
     id            TEXT PRIMARY KEY NOT NULL,
     claim_id      TEXT NOT NULL REFERENCES claim (id),
     from_claim_id TEXT NOT NULL REFERENCES claim (id),
+    UNIQUE (claim_id, from_claim_id),
     CHECK (claim_id <> from_claim_id)
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX claim_derivation_merge ON claim_derivation (claim_id, from_claim_id);
 --> statement-breakpoint
 CREATE TRIGGER claim_derivation_append_only BEFORE UPDATE ON claim_derivation
 WHEN NEW.id IS NOT OLD.id OR NEW.claim_id IS NOT OLD.claim_id
@@ -422,10 +413,9 @@ CREATE TABLE proposal (
 CREATE TABLE proposal_payload_removal (
     id                 TEXT PRIMARY KEY NOT NULL,
     proposal_id        TEXT NOT NULL REFERENCES proposal (id),
-    removed_content_id TEXT NOT NULL REFERENCES removed_content (id)
+    removed_content_id TEXT NOT NULL REFERENCES removed_content (id),
+    UNIQUE (proposal_id, removed_content_id)
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX proposal_payload_removal_merge ON proposal_payload_removal (proposal_id, removed_content_id);
 --> statement-breakpoint
 CREATE TRIGGER proposal_payload_removal_append_only BEFORE UPDATE ON proposal_payload_removal
 WHEN NEW.id IS NOT OLD.id OR NEW.proposal_id IS NOT OLD.proposal_id

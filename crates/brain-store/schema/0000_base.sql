@@ -35,7 +35,6 @@ CREATE TABLE removed_content_blob (
     id                 TEXT PRIMARY KEY NOT NULL,
     removed_content_id TEXT NOT NULL REFERENCES removed_content (id),
     sha256             TEXT NOT NULL
-        CHECK (length(sha256) = 64 AND glob('*[^0-9a-f]*', sha256) = 0)
+        CHECK (length(sha256) = 64 AND glob('*[^0-9a-f]*', sha256) = 0),
+    UNIQUE (removed_content_id, sha256)
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX removed_content_blob_merge ON removed_content_blob (removed_content_id, sha256);

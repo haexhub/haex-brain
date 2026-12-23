@@ -65,14 +65,17 @@ fn shipped_migrations_are_the_numbered_files() {
         .all(|pair| pair[0].version < pair[1].version));
 }
 
-/// A connection with the tests' `known_devices` table and every shipped migration.
+/// A connection with the tests' `known_devices` table and every shipped migration, applied with
+/// foreign keys off as haex-crdt does.
 fn migrated_connection() -> Connection {
     let conn = connection();
     conn.execute_batch(include_str!("../tests/common/known_devices.sql"))
         .unwrap();
+    conn.pragma_update(None, "foreign_keys", false).unwrap();
     for migration in shared_migrations().unwrap() {
         conn.execute_batch(migration.sql).unwrap();
     }
+    conn.pragma_update(None, "foreign_keys", true).unwrap();
     conn
 }
 
