@@ -111,7 +111,7 @@ fn a_device_that_is_not_registered_cannot_hold_an_index() {
 }
 
 #[test]
-fn reindexing_one_page_replaces_its_entry_and_drops_a_page_without_prose() {
+fn reindexing_one_page_replaces_its_entry_and_ignores_a_page_without_versions() {
     let test = wiki();
     save(&test, page_id(PAGE), 1, &[], "Das Pendel schwingt.").unwrap();
     rebuild(&test, DEVICE);
