@@ -267,9 +267,9 @@ fn verify_in(archive: &str, quote: &str, language: &str) -> Result<VerifiedQuote
 
 #[test]
 fn quote_identity_is_one_coordinate_system_whatever_the_hyphen_reading() {
-    let archive = "a-\nbX";
+    let archive = "a-\nb X";
     let compound = verify_in(archive, "a-b", "de").unwrap();
-    let joined = verify_in(archive, "abX", "de").unwrap();
+    let joined = verify_in(archive, "ab X", "de").unwrap();
     assert_ne!(
         compound.archived_span(),
         joined.archived_span(),
@@ -367,4 +367,47 @@ fn the_normalized_text_is_the_slice_of_the_whole_normalized_text_at_the_normaliz
         ExtractedText::new(found.exact_text()).normalized().as_str(),
         found.normalized_text()
     );
+}
+
+#[test]
+fn a_quote_that_starts_or_ends_inside_a_word_or_number_is_not_found() {
+    for (archive, quote) in [
+        ("Der Artikel fehlt.", "Art"),
+        ("Der Artikel fehlt.", "ikel fehlt"),
+        ("Masse 1.5 kg", "5 kg"),
+        ("Masse 1,5 kg", "Masse 1"),
+        ("Masse 15 kg", "5 kg"),
+        ("im Jahr 1998 gebaut", "im Jahr 199"),
+        // The line-end hyphen takes the other way through the search.
+        ("Ener-\ngie, 1.5 kg", "5 kg"),
+    ] {
+        assert_eq!(
+            verify_in(archive, quote, "de").unwrap_err(),
+            QuoteError::NotFound,
+            "{quote:?} in {archive:?}"
+        );
+    }
+}
+
+#[test]
+fn a_later_whole_occurrence_is_found_behind_one_inside_a_word() {
+    let archive = "1.5 kg und 5 kg";
+    let found = verify_in(archive, "5 kg", "de").unwrap();
+    assert_eq!(found.archived_span().start, 11);
+    let overlapping = verify_in("xan an an", "an an", "de").unwrap();
+    assert_eq!(overlapping.archived_span(), 4..9);
+}
+
+#[test]
+fn marks_that_belong_to_no_word_do_not_hide_a_quote() {
+    for (archive, quote) in [
+        ("Die Erde\u{b9} ist rund.", "Die Erde"),
+        ("(5 kg), genau.", "5 kg"),
+        ("Es sind 5. Danach", "Es sind 5"),
+        ("closed-form", "form"),
+        ("\u{7269}\u{7406}\u{5b66}", "\u{7269}\u{7406}"),
+    ] {
+        let found = verify_in(archive, quote, "de");
+        assert!(found.is_ok(), "{quote:?} in {archive:?}: {found:?}");
+    }
 }

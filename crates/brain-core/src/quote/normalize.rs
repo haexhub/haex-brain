@@ -17,7 +17,7 @@ mod normalize_tests;
 
 /// Changes whenever the normal form changes, so that an extraction fingerprint says under which
 /// rules its text hash and its quotes' offsets were made.
-pub const NORMALIZER_VERSION: &str = "quote-normalize/1";
+pub const NORMALIZER_VERSION: &str = "quote-normalize/2";
 
 /// The fingerprint of an extracted text (FR-006): the sha256 of its normal form (the text that
 /// quote spans and excerpt offsets refer to), the extractor's version and [`NORMALIZER_VERSION`].
@@ -200,7 +200,7 @@ pub fn normalize_for_reading_with_choices(
     normalize_with(original, HyphenMode::Drop, true, keep_hyphens)
 }
 
-fn is_script(c: char) -> bool {
+pub(super) fn is_script(c: char) -> bool {
     matches!(c, '\u{b2}' | '\u{b3}' | '\u{b9}' | '\u{2070}'..='\u{209f}')
 }
 
@@ -221,18 +221,21 @@ fn normalize_with(
     while i < chars.len() {
         let (offset, c) = chars[i];
         if is_invisible(c) {
-            i += 1;
+            // A soft hyphen shown at the end of a line breaks a word that has no hyphen.
+            i = broken_by_soft_hyphen(&chars, i).unwrap_or(i + 1);
             continue;
         }
         if is_hyphen(c) {
             if let Some(next) = line_end_hyphen(&chars, i) {
                 let after = chars[next].1;
-                let after_letter = out
-                    .text
-                    .chars()
-                    .next_back()
-                    .is_some_and(char::is_alphabetic);
-                if after_letter && after.is_alphanumeric() {
+                let before = out.text.chars().next_back();
+                if before.is_some_and(char::is_numeric) && after.is_alphabetic() {
+                    // No word is broken after a digit: `2-` / `methyl` is a compound.
+                    out.push('-', offset..end_of(next));
+                    i = next;
+                    continue;
+                }
+                if before.is_some_and(char::is_alphabetic) && after.is_alphanumeric() {
                     let optional = after.is_lowercase();
                     let keep = if optional {
                         keep_hyphens.contains(&offset) || mode == HyphenMode::Keep
@@ -263,6 +266,9 @@ fn normalize_with(
         }
         let mut j = i + 1;
         while let Some((_, next)) = chars.get(j) {
+            if broken_by_soft_hyphen(&chars, j).is_some() {
+                break;
+            }
             if is_invisible(*next) || canonical_combining_class(*next) != 0 {
                 j += 1;
             } else {
@@ -285,6 +291,13 @@ fn normalize_with(
         i = j;
     }
     out
+}
+
+/// Where the word goes on when `chars[i]` is a soft hyphen that ends a line.
+fn broken_by_soft_hyphen(chars: &[(usize, char)], i: usize) -> Option<usize> {
+    (chars[i].1 == '\u{ad}')
+        .then(|| line_end_hyphen(chars, i))
+        .flatten()
 }
 
 /// When the hyphen at `chars[i]` ends a line (optional blanks, a line break, optional

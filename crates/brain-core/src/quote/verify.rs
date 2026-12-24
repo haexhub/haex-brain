@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use super::normalize::{normalize, ExtractedText, HyphenMode, NormalizedText};
+use super::normalize::{is_script, normalize, ExtractedText, HyphenMode, NormalizedText};
 use crate::error::QuoteError;
 use crate::ids::NormalizedSpan;
 use crate::lang::primary_subtag;
@@ -15,7 +15,7 @@ mod verify_tests;
 
 /// Changes whenever the normal form or the search changes, so a recorded verification says
 /// which rules it was made under.
-pub const VERIFIER_VERSION: &str = "quote-verify/1";
+pub const VERIFIER_VERSION: &str = "quote-verify/2";
 
 type HyphenDecision = (usize, bool);
 type QuoteMatch = (usize, usize, Vec<HyphenDecision>);
@@ -104,7 +104,8 @@ impl VerifiedQuote {
 }
 
 /// Finds the quote in the extracted text, which is in `source_language`. The quote must be in
-/// that language, non-empty, and occur after normalisation; the leftmost occurrence is reported.
+/// that language, non-empty, and occur after normalisation as whole words and numbers; the
+/// leftmost occurrence is reported.
 /// Each line-end hyphen before a lowercase letter can independently be read as a word break or a
 /// compound hyphen.
 pub fn verify_quote(
@@ -131,6 +132,9 @@ pub fn verify_quote(
             return Err(QuoteError::Empty);
         }
         for (start, end, decisions) in flexible_matches(haystack, needle) {
+            if cuts_a_word_or_number(extracted, start..end) {
+                continue;
+            }
             let Some(archived) = haystack.original_range(start..end) else {
                 continue;
             };
@@ -193,13 +197,45 @@ pub fn verify_quote(
     })
 }
 
+/// Whether an edge of `found`, a range of the normalised text, lies inside a word or a number:
+/// "5 kg" does not occur in "1.5 kg", nor "Art" in "Artikel". Letters without case are left out,
+/// because the scripts that have none may write no space between words. A raised or lowered
+/// character is a note at the word, not a part of it.
+fn cuts_a_word_or_number(extracted: &ExtractedText, found: Range<usize>) -> bool {
+    let normalized = extracted.normalized();
+    let text = normalized.as_str();
+    let is_word = |at: usize, c: char| {
+        (c.is_numeric() || c.is_lowercase() || c.is_uppercase())
+            && normalized
+                .original_range(at..at + c.len_utf8())
+                .and_then(|from| extracted.original()[from].chars().next())
+                .is_none_or(|original| !is_script(original))
+    };
+    let is_cut = |edge: usize| {
+        let mut before = text[..edge].char_indices().rev();
+        let mut after = text[edge..].char_indices().map(|(at, c)| (edge + at, c));
+        let (Some(left), Some(right)) = (before.next(), after.next()) else {
+            return false;
+        };
+        let is_digit =
+            |c: Option<(usize, char)>| c.is_some_and(|(at, c)| c.is_numeric() && is_word(at, c));
+        let is_point = |(_, c): (usize, char)| matches!(c, '.' | ',');
+        is_word(left.0, left.1) && is_word(right.0, right.1)
+            || is_point(left) && is_digit(before.next()) && is_digit(Some(right))
+            || is_point(right) && is_digit(Some(left)) && is_digit(after.next())
+    };
+    is_cut(found.start) || is_cut(found.end)
+}
+
 /// Finds all occurrences while treating each optional line-end hyphen independently.
 fn flexible_matches(haystack: &NormalizedText, needle: &str) -> Vec<QuoteMatch> {
     if haystack.optional_hyphens().is_empty() {
-        return haystack
-            .as_str()
-            .match_indices(needle)
-            .map(|(start, hit)| (start, start + hit.len(), Vec::new()))
+        let text = haystack.as_str();
+        let step = needle.chars().next().map_or(1, char::len_utf8);
+        // Overlapping occurrences count too: the first may cut a word where the second does not.
+        let next = |from: usize| Some(from + text.get(from..)?.find(needle)?);
+        return std::iter::successors(next(0), |start| next(start + step))
+            .map(|start| (start, start + needle.len(), Vec::new()))
             .collect();
     }
     let source: Vec<(usize, char)> = haystack.as_str().char_indices().collect();
