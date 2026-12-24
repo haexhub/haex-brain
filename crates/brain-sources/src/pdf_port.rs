@@ -18,7 +18,7 @@ use pdf_extract::{
 };
 
 use crate::archive::{Archiver, Reading, SourceFetch, SourceRef, SourcesError, SourcesResult};
-use crate::pdf_forms;
+use crate::{pdf_forms, pdf_limits};
 
 #[cfg(test)]
 #[path = "pdf_port_tests.rs"]
@@ -133,11 +133,13 @@ const PAGE_SEPARATOR: &str = "\n\n";
 
 /// The text of each page, page 1 first.
 fn pages(bytes: &[u8]) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    pdf_limits::check_file(bytes)?;
     let mut doc = Document::load_mem(bytes)?;
     if doc.is_encrypted() {
         doc.decrypt("")?;
     }
     let page_ids: Vec<_> = doc.get_pages().into_values().collect();
+    pdf_limits::check_streams(&mut doc, &page_ids)?;
     for page_id in &page_ids {
         let content = Content::decode(&doc.get_page_content(*page_id)?)?;
         if content

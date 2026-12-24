@@ -62,6 +62,8 @@ gix-packetline = ">=0.24.1, <0.24.2"
 gix-parallel = ">=0.50.1, <0.50.2"
 pdf-extract = "0.12"
 lopdf = "0.42"
+# Only measures what lopdf would unpack; lopdf brings the same version.
+flate2 = "1.1"
 html5ever = "0.39"
 
 # Headless JavaScript sandbox for checks

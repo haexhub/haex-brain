@@ -19,6 +19,7 @@ gix-packetline.workspace = true
 gix-parallel.workspace = true
 pdf-extract.workspace = true
 lopdf.workspace = true
+flate2.workspace = true
 html5ever.workspace = true
 regex.workspace = true
 thiserror.workspace = true

@@ -333,3 +333,21 @@ fn a_form_that_draws_itself_fails_as_an_extraction_and_not_the_process() {
         "{error:?}"
     );
 }
+
+#[test]
+fn a_page_that_unpacks_to_more_than_the_limit_fails_as_an_extraction() {
+    let mut doc = document("F1", &[&["Text"]]);
+    let page = doc.get_pages()[&1];
+    let mut content = Stream::new(dictionary! {}, vec![b' '; 65 * 1024 * 1024]);
+    content.compress().unwrap();
+    let content = doc.add_object(content);
+    let page = doc.get_object_mut(page).unwrap().as_dict_mut().unwrap();
+    page.set("Contents", content);
+    let bytes = save(doc);
+    assert!(bytes.len() < 1024 * 1024, "{}", bytes.len());
+    let error = NativePdfText.extract(&bytes).unwrap_err();
+    assert!(
+        matches!(&error, PortError::Failed { detail, .. } if detail.contains("the limit")),
+        "{error:?}"
+    );
+}
