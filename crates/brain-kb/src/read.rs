@@ -6,6 +6,7 @@
 //! when they are permitted, otherwise it is delivered with a visible warning (FR-049). `search`
 //! and `where_from` only read and show an expired claim with its warning.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use brain_core::actor::Actor;
@@ -23,6 +24,7 @@ use uuid::Uuid;
 use crate::access::require_read;
 use crate::env::Env;
 use crate::error::{KbError, KbResult};
+use crate::page_search::words;
 use crate::recheck::{revalidate_claim, Revalidation};
 use crate::view::{claim_view, origin, ClaimView, QuoteView, Warning};
 
@@ -178,11 +180,7 @@ pub fn quote_origin(
 /// The words of a question, and the id of every controlled term it names in any language: a
 /// structured claim is indexed by its language-neutral term ids, not by the surface forms.
 fn question_words(env: &Env<'_>, question: &str) -> KbResult<Vec<String>> {
-    let mut words: Vec<String> = question
-        .split_whitespace()
-        .filter(|word| word.chars().any(char::is_alphanumeric))
-        .map(str::to_owned)
-        .collect();
+    let mut words = words(question);
     for code in env.vocabulary.language_codes() {
         let language = env.vocabulary.language(code)?;
         let terms = language.terms.find_in(question, &language.sentences);
@@ -193,20 +191,27 @@ fn question_words(env: &Env<'_>, question: &str) -> KbResult<Vec<String>> {
     Ok(words)
 }
 
-/// The words of `terms`, each surface form of a controlled term replaced by the term's id.
+/// `terms` with each surface form of a controlled term, in any language and of any number of
+/// words, replaced by the term's id. Where forms of two languages overlap, the first and then the
+/// longer one counts.
 fn with_term_ids(env: &Env<'_>, terms: &str) -> KbResult<String> {
-    let mut words = Vec::new();
-    for word in terms.split_whitespace() {
-        let mut id = None;
-        for code in env.vocabulary.language_codes() {
-            let language = env.vocabulary.language(code)?;
-            if let [term] = &language.terms.find_in(word, &language.sentences)[..] {
-                id.get_or_insert(term.id.clone());
-            }
-        }
-        words.push(id.unwrap_or_else(|| word.to_owned()));
+    let mut found = Vec::new();
+    for code in env.vocabulary.language_codes() {
+        let language = env.vocabulary.language(code)?;
+        found.extend(language.terms.find_in(terms, &language.sentences));
     }
-    Ok(words.join(" "))
+    found.sort_by_key(|term| (term.start, Reverse(term.end)));
+    let mut replaced = String::new();
+    let mut end = 0;
+    for term in found {
+        if term.start >= end {
+            replaced.push_str(&terms[end..term.start]);
+            replaced.push_str(&term.id);
+            end = term.end;
+        }
+    }
+    replaced.push_str(&terms[end..]);
+    Ok(replaced)
 }
 
 fn relevance(points: usize) -> u32 {
