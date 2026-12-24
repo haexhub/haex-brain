@@ -63,7 +63,7 @@ Integration test: `crates/brain-run/tests/story6_tests.rs`. In the vault: `brain
 
 1. Switch the assistant's own model off (in the tests, no `ModelPort` exists in `brain-kb` at all). In the integration test, ask, search, re-check a quote and read an earlier wiki state (the last arrives with T118 in Story 5). In the vault chat, ask, search and re-check; manual validation of earlier wiki-state reads is deferred until a vault interface is planned. Expect each available operation to work.
 2. Propose a structured claim without a model. Expect the same pass or fail as with the model.
-3. Connect a second agent through the vault's MCP server with the `knowledge` group set to read: it gets answers with provenance, disagreements and the "quoted data" marking; with the group off it gets nothing and the attempt is logged; with read and propose its proposal appears unrated, attributed to it, and is not integrated before the checks.
+3. Connect a second agent through the vault's MCP server with the `knowledge` group set to read: it gets answers with provenance, disagreements and the "quoted data" marking; with the group off it gets nothing; with read and propose its proposal appears unrated, attributed to it, and is not integrated before the checks.
 
 ## Story 10: browse and edit the wiki
 
