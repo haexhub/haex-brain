@@ -13,6 +13,7 @@ use brain_core::claim::Atom;
 use brain_core::freshness::Freshness;
 use brain_core::ids::{ClaimId, QuoteId};
 use brain_core::intake::Content;
+use brain_core::recheck::RecheckDecision;
 use brain_core::search_rank::{rank, Candidate};
 use brain_store::db::Transactions;
 use brain_store::wiki_repo::{self, QuoteRef};
@@ -21,7 +22,7 @@ use uuid::Uuid;
 
 use crate::access::require_read;
 use crate::env::Env;
-use crate::error::KbResult;
+use crate::error::{KbError, KbResult};
 use crate::recheck::{revalidate_claim, Revalidation};
 use crate::view::{claim_view, origin, ClaimView, QuoteView, Warning};
 
@@ -70,6 +71,7 @@ pub fn ask(
         Ok((wiki, relevance))
     })?;
     let mut found = Vec::new();
+    let mut checked = BTreeMap::new();
     for (id, relevance) in relevance {
         // Read claim by claim: a revalidation of an earlier claim may have checked this one's
         // quotes too.
@@ -78,7 +80,7 @@ pub fn ask(
             continue;
         }
         let view = if view.freshness.is_expired() {
-            use_expired(db, env, view)?
+            use_expired(db, env, &mut checked, view)?
         } else {
             view
         };
@@ -219,13 +221,27 @@ fn with_expiry_warning(mut view: ClaimView) -> ClaimView {
 }
 
 /// An expired claim used for a task: revalidated when its sources may be fetched, and read
-/// again afterwards; still expired, or not permitted, it carries the warning.
-fn use_expired(db: &impl Transactions, env: &Env<'_>, view: ClaimView) -> KbResult<ClaimView> {
-    match revalidate_claim(db, env, view.claim.id)? {
-        Revalidation::NotPermitted { .. } => Ok(with_expiry_warning(view)),
-        Revalidation::Checked(_) => Ok(with_expiry_warning(
+/// again afterwards; still expired, not permitted or not possible to revalidate, it carries the
+/// warning. A source that cannot be checked costs its own claims their freshness and not the
+/// question its answer; a failure of the store is still an error. `checked` holds the decisions
+/// the same question already caused.
+fn use_expired(
+    db: &impl Transactions,
+    env: &Env<'_>,
+    checked: &mut BTreeMap<QuoteId, RecheckDecision>,
+    view: ClaimView,
+) -> KbResult<ClaimView> {
+    match revalidate_claim(db, env, checked, view.claim.id) {
+        Ok(Revalidation::NotPermitted { .. }) => Ok(with_expiry_warning(view)),
+        Ok(Revalidation::Checked(_))
+        | Err(
+            KbError::Sources(_)
+            | KbError::ChangedWhileFetching { .. }
+            | KbError::Store(StoreError::Removed { .. }),
+        ) => Ok(with_expiry_warning(
             db.read(|r| claim_view(r, env, view.claim.id))?,
         )),
+        Err(error) => Err(error),
     }
 }
 

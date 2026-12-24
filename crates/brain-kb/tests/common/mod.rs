@@ -174,6 +174,21 @@ pub fn pendulum(page: PageId) -> ProposalInput {
     }
 }
 
+/// The pendulum's length, from the same source as its mass.
+pub fn length(page: PageId) -> ProposalInput {
+    let mut input = pendulum(page);
+    input.content = Content::Structured(StructuredValue::new(
+        Atom::Surface("Pendel".into()),
+        Some(Atom::Surface("Länge".into())),
+        Value::Measure(Measure {
+            value: 1.0,
+            unit: "m".into(),
+            uncertainty: None,
+        }),
+    ));
+    input
+}
+
 pub const CART: &str = "notes/wagen.txt";
 pub const CART_QUOTE: &str = "Der Wagen hat die Masse m = 2,00 kg.";
 

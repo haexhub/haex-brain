@@ -7,6 +7,8 @@
 //! if this device can read its bytes and they have the version's hash; a synchronised full-copy
 //! row without such bytes leaves the source unreachable (FR-098).
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use brain_core::actor::Actor;
 use brain_core::error::PortError;
 use brain_core::ids::{new_id, ArchiveHash, BlobId, ClaimId, QuoteId, SourceVersionId};
@@ -14,7 +16,7 @@ use brain_core::quote::{
     extraction_fingerprint, verify_quote, ExtractedText, QuoteSubmission, VerificationContext,
     VERIFIER_VERSION,
 };
-use brain_core::recheck::{decide, LocalFullCopy, Observation, RecheckDecision};
+use brain_core::recheck::{decide, recheck_state, LocalFullCopy, Observation, RecheckDecision};
 use brain_sources::archive::{Archived, SourceFetch, SourceRef, SourcesError};
 use brain_sources::pdf_port;
 use brain_store::db::{CrdtTransaction, Query, Transactions};
@@ -65,15 +67,25 @@ pub fn recheck_quote(
             locator: source.locator,
         });
     }
-    let decision = refetch(db, env, &quote, &source, &version)?;
+    let decision = refetch(db, env, &quote, &source, &version)?
+        .remove(&quote.id)
+        .ok_or_else(|| StoreError::Removed {
+            what: "quote",
+            id: quote.id.to_string(),
+        })?;
     Ok(Revalidation::Checked(vec![decision]))
 }
 
 /// Checks every present quote of a claim against its source fetched again. Permission is asked
 /// for all sources before the first fetch, so a claim with one forbidden source fetches nothing.
+///
+/// `checked` holds the decisions of one operation. A fetch checks every quote of its document,
+/// so a quote found there is not fetched for again: a question that finds many expired claims
+/// of one source fetches the source once.
 pub(crate) fn revalidate_claim(
     db: &impl Transactions,
     env: &Env<'_>,
+    checked: &mut BTreeMap<QuoteId, RecheckDecision>,
     claim: ClaimId,
 ) -> KbResult<Revalidation> {
     let present = db.read(|r| -> KbResult<_> {
@@ -97,18 +109,11 @@ pub(crate) fn revalidate_claim(
     }
     let mut decisions = Vec::new();
     for (quote, source, version) in &quotes {
-        decisions.push(refetch(db, env, quote, source, version)?);
-    }
-    // Every quote verified again: the claim is confirmed now, so a mark set for its age is lifted.
-    let confirmed = !decisions.is_empty()
-        && decisions.iter().all(|decision| {
-            matches!(
-                decision,
-                RecheckDecision::Verified { .. } | RecheckDecision::VerifiedAgainstFullCopy { .. }
-            )
-        });
-    if confirmed {
-        db.write(|tx| -> KbResult<_> { Ok(wiki_repo::set_recheck(tx, claim, false)?) })?;
+        if !checked.contains_key(&quote.id) {
+            checked.extend(refetch(db, env, quote, source, version)?);
+        }
+        // A quote removed while its source was fetched has no decision.
+        decisions.extend(checked.get(&quote.id).cloned());
     }
     Ok(Revalidation::Checked(decisions))
 }
@@ -122,6 +127,7 @@ pub(crate) fn recheck_against(
     fetched: &FetchedSource,
 ) -> KbResult<()> {
     let path = fetched.extraction.path.as_ref();
+    let mut checked = Vec::new();
     for quote in wiki_repo::quotes_of_source(tx, fetched.source.id)? {
         let quote_path = quote.location.as_ref().map(|(path, _)| path);
         if path.is_some() && (quote_path != path || quote.source_version != fetched.version.id) {
@@ -135,8 +141,39 @@ pub(crate) fn recheck_against(
         };
         // The proposal recorded the version and extraction of this fetch already.
         apply(tx, env, &quote, &version, &observation, None)?;
+        checked.push(quote);
+    }
+    lift_marks(tx, &checked)
+}
+
+/// Lifts the `recheck` mark of the claims citing one of the quotes just checked, once the latest
+/// check of every present quote of the claim verified it. The mark says that a check is due or
+/// failed, so it must not outlast a successful one, whoever asked for it.
+fn lift_marks(tx: &mut CrdtTransaction<'_>, checked: &[StoredQuote]) -> KbResult<()> {
+    let mut claims = BTreeSet::new();
+    for quote in checked {
+        claims.extend(wiki_repo::claims_citing_quote(tx, quote.id)?);
+    }
+    for claim in claims {
+        if wiki_repo::claim(tx, claim)?.recheck && all_verified(tx, claim)? {
+            wiki_repo::set_recheck(tx, claim, false)?;
+        }
     }
     Ok(())
+}
+
+fn all_verified(db: &mut impl Query, claim: ClaimId) -> KbResult<bool> {
+    for quote in wiki_repo::quotes_of_claim(db, claim)? {
+        let QuoteRef::Present(quote) = quote else {
+            continue;
+        };
+        let version = source_repo::source_version(db, quote.source_version)?;
+        let checks = recorded_checks(db, &quote)?;
+        if !recheck_state(&quote_record(&quote, &version), &checks).is_verified() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn source_of(
@@ -156,14 +193,14 @@ fn permitted(env: &Env<'_>, source: &StoredSource) -> KbResult<bool> {
 }
 
 /// Fetches the quote's source with no transaction open, then records, in one write, a check of
-/// every quote of the same document against that fetch.
+/// every quote of the same document against that fetch. Returns the decision for each of them.
 fn refetch(
     db: &impl Transactions,
     env: &Env<'_>,
     quote: &StoredQuote,
     source: &StoredSource,
     version: &StoredSourceVersion,
-) -> KbResult<RecheckDecision> {
+) -> KbResult<BTreeMap<QuoteId, RecheckDecision>> {
     let file = match (&source.ty, &quote.location, &version.revision) {
         (SourceType::Repository, Some((path, _)), Some(revision)) => Some(RepositoryFile {
             revision: revision.clone(),
@@ -200,7 +237,7 @@ fn refetch(
         }
         Err(error) => return Err(error),
     };
-    let same_document = |candidate: &&StoredQuote| {
+    let same_document = |candidate: &StoredQuote| {
         candidate.source_version == version.id
             && match (&source.ty, &candidate.location, &quote.location) {
                 (SourceType::Repository, Some((candidate_path, _)), Some((quote_path, _))) => {
@@ -210,10 +247,11 @@ fn refetch(
                 _ => candidate.location.is_none() && quote.location.is_none(),
             }
     };
-    let target_decision = db.write(|tx| -> KbResult<_> {
-        let quotes = wiki_repo::quotes_of_source(tx, source.id)?;
-        let mut target_decision = None;
-        for candidate in quotes.iter().filter(same_document) {
+    db.write(|tx| -> KbResult<_> {
+        let mut quotes = wiki_repo::quotes_of_source(tx, source.id)?;
+        quotes.retain(same_document);
+        let mut decisions = BTreeMap::new();
+        for candidate in &quotes {
             let observation = match &fetched {
                 Some(fetched) => Observation::Fetched {
                     archive_hash: archive_hash(tx, fetched)?,
@@ -225,17 +263,10 @@ fn refetch(
                 },
             };
             let decision = apply(tx, env, candidate, version, &observation, fetched.as_ref())?;
-            if candidate.id == quote.id {
-                target_decision = Some(decision);
-            }
+            decisions.insert(candidate.id, decision);
         }
-        Ok(target_decision)
-    })?;
-    target_decision.ok_or_else(|| {
-        KbError::Invalid(format!(
-            "quote {} was not found among source quotes",
-            quote.id
-        ))
+        lift_marks(tx, &quotes)?;
+        Ok(decisions)
     })
 }
 
