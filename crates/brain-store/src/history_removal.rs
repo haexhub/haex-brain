@@ -337,25 +337,18 @@ fn remove_source_version(
     .iter()
     .map(|hash| crate::source_repo::blob_id(hash))
     .collect::<StoreResult<Vec<_>>>()?;
+    // Also for a file another full copy still holds: applying a removal keeps such a file, and
+    // only this row lets a device find the file once that other copy is gone too.
     for hash in &hashes {
-        let held_elsewhere = exists(
-            tx,
-            "SELECT 1 FROM full_copy WHERE source_version_id <> ?1 AND original_blob = ?2
-             UNION ALL
-             SELECT 1 FROM full_copy_extraction WHERE source_version_id <> ?1 AND text_blob = ?2",
-            &[&id_text, &hash.as_str()],
+        tx.execute(
+            "INSERT INTO removed_content_blob (id, removed_content_id, sha256)
+             VALUES (?1, ?2, ?3)",
+            params![
+                derive_removed_content_blob_id(&id_text, hash).to_string(),
+                id_text,
+                hash.as_str()
+            ],
         )?;
-        if !held_elsewhere {
-            tx.execute(
-                "INSERT INTO removed_content_blob (id, removed_content_id, sha256)
-                 VALUES (?1, ?2, ?3)",
-                params![
-                    derive_removed_content_blob_id(&id_text, hash).to_string(),
-                    id_text,
-                    hash.as_str()
-                ],
-            )?;
-        }
     }
     for quote in &quotes {
         tx.execute("DELETE FROM quote_check WHERE quote_id = ?1", &[quote])?;

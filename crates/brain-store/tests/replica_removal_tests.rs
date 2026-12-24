@@ -4,14 +4,15 @@
 mod common;
 
 use brain_core::actor::Actor;
-use brain_core::ids::{BlobId, RepositoryPath};
+use brain_core::ids::{BlobId, RepositoryPath, SourceVersionId};
 use brain_core::intake::Content;
 use brain_core::package::license::LicenseStatus;
-use brain_core::ports_fakes::MemoryBlobs;
+use brain_core::ports::BlobPort;
+use brain_core::ports_fakes::{FixedClock, MemoryBlobs};
 use brain_core::quote::{extraction_fingerprint, ExtractedText};
 use brain_store::db::Transactions;
 use brain_store::history_removal::{
-    dangling_references, remove_permanently, OwnerRemoval, RemovalTarget,
+    apply_pending_removals, dangling_references, remove_permanently, OwnerRemoval, RemovalTarget,
 };
 use brain_store::source_repo::{self, NewExtraction, NewSource, NewSourceVersion};
 use brain_store::source_repo::{NewFullCopy, SourceKind, SourceType, StoredBlob};
@@ -20,7 +21,7 @@ use brain_store::StoreError;
 use common::fixtures::*;
 use common::page_versions::{save, version_id, versions};
 use common::replicas::{replica, sync};
-use common::{TestDb, DEVICE};
+use common::{TestDb, DEVICE, OTHER_DEVICE};
 
 fn remove(test: &TestDb, target: RemovalTarget) {
     let request = OwnerRemoval {
@@ -234,3 +235,30 @@ fn a_quote_that_arrives_after_its_version_was_removed_reads_removed() {
     assert_eq!(a.read(|db| dangling_references(db)).unwrap(), Vec::new());
 }
 
+/// Two versions share their bytes. Each removal is recorded with the hash, so a device that only
+/// ever sees the rows can still find the file.
+#[test]
+fn removing_both_versions_that_share_a_file_removes_the_file_on_the_other_device() {
+    let (a, version) = seeded();
+    a.write(|tx| source_repo::set_keep_full_copy(tx, source_id(10), true))
+        .unwrap();
+    let hash = add_full_copy(&a, version, SOURCE_TEXT.as_bytes());
+    let other: SourceVersionId = {
+        let source = add_kept_source(&a, 11, "file:copy.txt");
+        add_version(&a, source, SOURCE_TEXT.as_bytes())
+    };
+    add_full_copy(&a, other, SOURCE_TEXT.as_bytes());
+    let b = replica("shared-b");
+    sync(&a, &b);
+    let blobs = MemoryBlobs::new();
+    blobs.put(SOURCE_TEXT.as_bytes()).unwrap();
+
+    remove(&a, RemovalTarget::SourceVersion(version));
+    remove(&a, RemovalTarget::SourceVersion(other));
+    assert_eq!(a.rows("removed_content_blob"), 2, "one per version");
+    sync(&a, &b);
+    let clock = FixedClock::new(at(4_000_000));
+    apply_pending_removals(&b, &blobs, OTHER_DEVICE, &clock).unwrap();
+
+    assert!(!blobs.exists(&hash).unwrap());
+}
