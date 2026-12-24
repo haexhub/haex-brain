@@ -6,11 +6,11 @@
 //! (rule 0 of contracts/knowledge-access.md).
 
 use brain_core::page_text::Property;
-use brain_store::wiki_repo::{Author, StoredPage, StoredPageVersion};
+use brain_store::wiki_repo::{Author, StoredPageVersion};
 use serde_json::{json, Value};
 
 use super::{claim_json, page_json, time};
-use crate::page_search::ProseAnswer;
+use crate::page_search::{FoundPage, PageMatch, ProseAnswer};
 use crate::page_text::{
     ClaimReference, LinkView, Mark, PageBacklink, PageText, PageVersionView, ReferenceState,
     StatementView,
@@ -39,14 +39,24 @@ pub fn page_version_json(version: &StoredPageVersion) -> Value {
     })
 }
 
-/// The earlier versions of a page, oldest first, each with its text.
+/// The earlier versions of a page, oldest first, each with its text; `own_text` is `null` for a
+/// version that was removed permanently.
 pub fn page_history_json(versions: &[StoredPageVersion]) -> Value {
     json!({ "versions": versions.iter().map(page_version_json).collect::<Vec<_>>() })
 }
 
-/// The pages `brain_page_find` found.
-pub fn pages_json(pages: &[StoredPage]) -> Value {
-    json!({ "pages": pages.iter().map(page_json).collect::<Vec<_>>() })
+/// The pages `brain_page_find` found, each with how it matched: by the filters alone, by its
+/// title, or by its prose, which is marked `own_text` as in [`prose_answer_json`] (FR-105).
+pub fn pages_json(pages: &[FoundPage]) -> Value {
+    let found = |found: &FoundPage| {
+        let kind = match found.matched {
+            PageMatch::Filter => "filter",
+            PageMatch::Title => "title",
+            PageMatch::OwnText => "own_text",
+        };
+        json!({ "page": page_json(&found.page), "kind": kind })
+    };
+    json!({ "pages": pages.iter().map(found).collect::<Vec<_>>() })
 }
 
 /// An answer or a search with the claim hits first and the pages whose own text matched apart

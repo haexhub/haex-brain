@@ -42,6 +42,24 @@ pub struct PageFilter<'a> {
     pub expert: Option<&'a str>,
 }
 
+/// How `find_pages` found a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageMatch {
+    /// No terms were given: the page holds the tag, the property or is of the expert.
+    Filter,
+    /// Its title holds every word of the terms.
+    Title,
+    /// Its prose holds the terms: the owner's own text, never evidence for a claim.
+    OwnText,
+}
+
+/// A page `find_pages` found, with how it matched.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FoundPage {
+    pub page: StoredPage,
+    pub matched: PageMatch,
+}
+
 /// The answer of `ask_with_prose` and `search_with_prose`: the claim hits as `read` gives them,
 /// and the pages whose prose matched, apart from them.
 #[derive(Debug, Clone)]
@@ -55,13 +73,14 @@ pub struct ProseAnswer {
 /// Pages whose current text carries the tag and the property and whose title or prose holds the
 /// terms, in the wiki of the expert when one is named. With terms, pages whose title holds every
 /// word come first, by title, then the other pages of the prose index in its order; without
-/// terms the pages come by title.
+/// terms the pages come by title. Each page says how it matched, so a prose match is marked as
+/// the owner's own text (FR-105).
 pub fn find_pages(
     db: &mut impl DbQuery,
     env: &Env<'_>,
     actor: &Actor,
     filter: PageFilter<'_>,
-) -> KbResult<Vec<StoredPage>> {
+) -> KbResult<Vec<FoundPage>> {
     require_read(actor, "find pages")?;
     if filter.tag.is_none()
         && filter.property.is_none()
@@ -85,21 +104,29 @@ pub fn find_pages(
     }
     let mut pages = match filter.terms {
         Some(terms) => pages_of_terms(db, env, wiki, terms)?,
-        None => match &allowed {
-            Some(ids) => ids
-                .iter()
-                .map(|id| wiki_repo::page(db, *id))
-                .collect::<Result<_, _>>()?,
-            None => pages_in_scope(db, wiki)?,
-        },
+        None => {
+            let mut pages: Vec<StoredPage> = match &allowed {
+                Some(ids) => ids
+                    .iter()
+                    .map(|id| wiki_repo::page(db, *id))
+                    .collect::<Result<_, _>>()?,
+                None => pages_in_scope(db, wiki)?,
+            };
+            pages.sort_by(|a, b| (&a.title, a.id).cmp(&(&b.title, b.id)));
+            found(pages, PageMatch::Filter)
+        }
     };
     if let Some(ids) = &allowed {
-        pages.retain(|page| ids.contains(&page.id));
-    }
-    if filter.terms.is_none() {
-        pages.sort_by(|a, b| (&a.title, a.id).cmp(&(&b.title, b.id)));
+        pages.retain(|found| ids.contains(&found.page.id));
     }
     Ok(pages)
+}
+
+fn found(pages: Vec<StoredPage>, matched: PageMatch) -> Vec<FoundPage> {
+    pages
+        .into_iter()
+        .map(|page| FoundPage { page, matched })
+        .collect()
 }
 
 /// [`read::ask`] with the pages whose prose holds words of the question. A page ranks by the
@@ -204,22 +231,26 @@ fn pages_of_terms(
     env: &Env<'_>,
     wiki: Option<Uuid>,
     terms: &str,
-) -> KbResult<Vec<StoredPage>> {
+) -> KbResult<Vec<FoundPage>> {
     let words = words(terms);
     if words.is_empty() {
         return Ok(Vec::new());
     }
-    let mut pages: Vec<StoredPage> = pages_in_scope(db, wiki)?
+    let mut titled: Vec<StoredPage> = pages_in_scope(db, wiki)?
         .into_iter()
         .filter(|page| {
             let title = page.title.to_lowercase();
             words.iter().all(|word| title.contains(word.as_str()))
         })
         .collect();
-    pages.sort_by(|a, b| (&a.title, a.id).cmp(&(&b.title, b.id)));
+    titled.sort_by(|a, b| (&a.title, a.id).cmp(&(&b.title, b.id)));
+    let mut pages = found(titled, PageMatch::Title);
     for page in prose_pages(db, env, wiki, &words.join(" "))? {
-        if pages.iter().all(|listed| listed.id != page.id) {
-            pages.push(page);
+        if pages.iter().all(|listed| listed.page.id != page.id) {
+            pages.push(FoundPage {
+                page,
+                matched: PageMatch::OwnText,
+            });
         }
     }
     Ok(pages)
