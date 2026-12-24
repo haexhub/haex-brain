@@ -82,7 +82,6 @@ fn options() -> Options {
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
         | Options::ENABLE_WIKILINKS
 }
 
@@ -117,8 +116,6 @@ struct Walk {
     link_depth: usize,
     /// Whether the text is that of a code block, which holds no marker.
     in_code_block: bool,
-    metadata: Option<String>,
-    in_metadata: bool,
     /// The character before the next text of the same block.
     before: Option<char>,
     /// A tag name may continue across Markdown emphasis events such as `#fo**ob**ar`.
@@ -132,23 +129,41 @@ pub fn parse(text: &str, rules: &SentenceRules) -> Result<ParsedText, PageTextEr
         return Err(PageTextError::TooLong { bytes: text.len() });
     }
     let mut walk = Walk::default();
-    for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
-        walk.event(text, event, range)?;
+    let mut body = 0;
+    if let Some((block, end)) = metadata_block(text)? {
+        walk.parsed.properties = frontmatter::parse(&block)?;
+        body = end;
+    }
+    for (event, range) in Parser::new_ext(&text[body..], options()).into_offset_iter() {
+        walk.event(text, event, range.start + body..range.end + body)?;
     }
     walk.flush_pending_tag();
-    match walk.metadata.take() {
-        Some(block) => walk.parsed.properties = frontmatter::parse(&block)?,
-        None if text
-            .lines()
-            .next()
-            .is_some_and(|line| line.trim_end() == "---") =>
-        {
-            return Err(MetadataError::Unterminated.into());
-        }
-        None => {}
-    }
     walk.parsed.statements = statements::cut(text, &walk.leaves, &walk.claim_places, rules);
     Ok(walk.parsed)
+}
+
+/// The metadata block at the top of `text` and where it ends. The parser would take a block
+/// between two `---` lines for metadata anywhere, so only this function asks it for one; below
+/// the top such lines are ordinary Markdown.
+fn metadata_block(text: &str) -> Result<Option<(String, usize)>, MetadataError> {
+    if text
+        .lines()
+        .next()
+        .is_none_or(|line| line.trim_end() != "---")
+    {
+        return Ok(None);
+    }
+    let with_metadata = options() | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
+    let mut events = Parser::new_ext(text, with_metadata).into_offset_iter();
+    let Some((Event::Start(Tag::MetadataBlock(_)), Range { start: 0, end })) = events.next() else {
+        return Err(MetadataError::Unterminated);
+    };
+    let mut block = String::new();
+    for (event, _) in events {
+        let Event::Text(part) = event else { break };
+        block.push_str(&part);
+    }
+    Ok(Some((block, end)))
 }
 
 impl Walk {
@@ -165,16 +180,6 @@ impl Walk {
             _ => self.flush_pending_tag(),
         }
         match event {
-            Event::Start(Tag::MetadataBlock(_)) => {
-                self.in_metadata = true;
-                self.metadata = Some(String::new());
-            }
-            Event::End(TagEnd::MetadataBlock(_)) => self.in_metadata = false,
-            Event::Text(part) if self.in_metadata => {
-                self.metadata
-                    .get_or_insert_with(String::new)
-                    .push_str(&part);
-            }
             Event::Html(_) | Event::InlineHtml(_) => {
                 let before = &text[..range.start];
                 return Err(PageTextError::RawHtml {
@@ -341,15 +346,18 @@ impl Walk {
         // A text that differs from its source was unescaped (`\#`, `&amp;`), so its offsets do
         // not lie on the page text and it is no marker text.
         let plain = self.link_depth == 0 && !self.in_code_block && part.len() == range.len();
+        if !plain {
+            self.flush_pending_tag();
+        }
         if plain {
             // The backslash of an escaped `\#` is dropped from the text but is not a space.
             let escaped = source[..range.start].ends_with('\\');
-            let before = if escaped { Some('\\') } else { self.before };
+            let mut before = if escaped { Some('\\') } else { self.before };
             let mut start = 0;
             if let Some(mut pending) = self.pending_tag.take() {
                 let prefix_end = part
                     .char_indices()
-                    .find(|(_, c)| !is_tag_char(*c))
+                    .find(|(_, c)| !markers::is_tag_char(*c))
                     .map_or(part.len(), |(index, _)| index);
                 pending.push_str(&part[..prefix_end]);
                 if prefix_end == part.len() {
@@ -359,16 +367,14 @@ impl Walk {
                 }
                 self.add_tag(pending);
                 start = prefix_end;
+                before = part[..start].chars().last().or(before);
             }
             let found = markers::scan(&part[start..], range.start + start, before);
-            let defer_last = found.last().and_then(|marker| match marker {
-                Marker::Tag(tag) if part.ends_with(tag) => Some(tag.clone()),
-                _ => None,
-            });
-            let count = found.len() - usize::from(defer_last.is_some());
-            for marker in found.into_iter().take(count) {
+            for marker in found {
                 match marker {
-                    Marker::Tag(tag) => self.add_tag(tag),
+                    // The next part may go on with a name that ends this one.
+                    Marker::Tag { name, end } if end == range.end => self.pending_tag = Some(name),
+                    Marker::Tag { name, .. } => self.add_tag(name),
                     Marker::Claim { id, range } => {
                         if let Some(block) = self.blocks.last_mut() {
                             block.protected.push(range.clone());
@@ -377,14 +383,13 @@ impl Walk {
                     }
                 }
             }
-            if let Some(tag) = defer_last {
-                self.pending_tag = Some(tag);
-            }
         }
         self.before = part.chars().last().filter(|_| plain).or(Some('\u{1}'));
     }
 
-    fn add_tag(&mut self, tag: String) {
+    /// Tags are lowercased, and a number alone is none.
+    fn add_tag(&mut self, name: String) {
+        let tag = name.to_lowercase();
         if tag.chars().any(|c| !c.is_ascii_digit()) && self.seen_tags.insert(tag.clone()) {
             self.parsed.tags.push(tag);
         }
@@ -395,8 +400,4 @@ impl Walk {
             self.add_tag(tag);
         }
     }
-}
-
-fn is_tag_char(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '_' | '-' | '/')
 }

@@ -213,3 +213,32 @@ fn an_unterminated_quote_in_an_inline_list_is_malformed() {
 fn an_empty_block_has_no_properties() {
     assert!(parse("").unwrap().is_empty());
 }
+
+fn list(line: &str) -> Vec<String> {
+    let properties = parse(line).unwrap();
+    properties.into_iter().map(|p| p.value).collect()
+}
+
+#[test]
+fn a_doubled_single_quote_is_one_quote() {
+    assert_eq!(list("a: ['it''s', b]\n"), ["it's", "b"]);
+    assert_eq!(list("a: 'it''s'\n"), ["it's"]);
+}
+
+#[test]
+fn text_after_a_closing_quote_is_malformed() {
+    for line in ["a: ['x' y, z]\n", "a: [\"x\"y]\n"] {
+        assert_eq!(
+            parse(line).unwrap_err(),
+            MetadataError::MalformedList { key: "a".into() },
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn a_comma_after_the_last_item_adds_no_item() {
+    assert_eq!(list("a: [b, c, ]\n"), ["b", "c"]);
+    assert_eq!(list("a: ['b',]\n"), ["b"]);
+    assert_eq!(list("a: [b, '']\n"), ["b", ""]);
+}

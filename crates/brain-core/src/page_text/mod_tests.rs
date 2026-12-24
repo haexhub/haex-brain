@@ -287,3 +287,40 @@ fn odd_input_is_read_or_refused_and_never_panics() {
         let _ = parse(text, &rules());
     }
 }
+
+#[test]
+fn a_block_between_rules_further_down_is_text_and_no_metadata() {
+    let text = "Vorher.\n\n---\nstatus: draft #tag\n---\n\nNachher.";
+    let read = parsed(text);
+    assert_eq!(read.properties, []);
+    assert_eq!(read.tags, ["tag"]);
+}
+
+#[test]
+fn only_the_first_block_is_metadata_and_offsets_stay_on_the_whole_text() {
+    let text = "---\na: b\n---\nEin Satz.\n\n---\nc: d\n---\n";
+    let read = parsed(text);
+    assert_eq!(read.properties.len(), 1);
+    assert_eq!(&text[read.statements[0].range.clone()], "Ein Satz.");
+    let html = "---\na: b\n---\n<b>x</b>";
+    assert_eq!(
+        parse(html, &rules()).unwrap_err(),
+        PageTextError::RawHtml {
+            line: 4,
+            offset: 13
+        }
+    );
+}
+
+#[test]
+fn a_tag_continued_across_formatting_is_read_whole() {
+    assert_eq!(parsed("#fo**OB**ar").tags, ["foobar"]);
+    assert_eq!(parsed("#20**er**").tags, ["20er"]);
+    assert_eq!(
+        parsed("#ab, ab").tags,
+        ["ab"],
+        "the tag ends before the comma"
+    );
+    assert_eq!(parsed("#ab x ab**c**").tags, ["ab"]);
+    assert_eq!(parsed("#ab&amp;cd").tags, ["ab"]);
+}

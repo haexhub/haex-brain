@@ -15,8 +15,8 @@ const BEFORE_TAG: &[char] = &['(', '[', '{', '"', '\''];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Marker {
-    /// A tag, lowercased.
-    Tag(String),
+    /// A tag name as written, digits only included, and where it ends in the page text.
+    Tag { name: String, end: usize },
     /// A claim reference and where its `{{...}}` lies in the page text.
     Claim { id: ClaimId, range: Range<usize> },
 }
@@ -64,8 +64,9 @@ pub(super) fn scan(text: &str, offset: usize, before: Option<char>) -> Vec<Marke
                 .chars()
                 .take_while(|c| is_tag_char(*c))
                 .collect();
-            if name.chars().any(|c| !c.is_ascii_digit()) {
-                found.push(Marker::Tag(name.to_lowercase()));
+            if !name.is_empty() {
+                let end = offset + i + 1 + name.len();
+                found.push(Marker::Tag { name, end });
             }
         }
         prev = Some(c);
@@ -73,6 +74,6 @@ pub(super) fn scan(text: &str, offset: usize, before: Option<char>) -> Vec<Marke
     found
 }
 
-fn is_tag_char(c: char) -> bool {
+pub(super) fn is_tag_char(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '-' | '/')
 }
