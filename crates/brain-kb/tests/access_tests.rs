@@ -33,7 +33,11 @@ fn agent(level: AccessLevel) -> Actor {
 }
 
 fn refused<T>(result: KbResult<T>) -> bool {
-    matches!(result, Err(KbError::NotAllowed { .. }))
+    match result {
+        Ok(_) => false,
+        Err(KbError::NotAllowed { .. }) => true,
+        Err(error) => panic!("unexpected error from a permission check: {error}"),
+    }
 }
 
 struct Fixture {
@@ -43,6 +47,7 @@ struct Fixture {
     claim: ClaimId,
     quote: QuoteId,
     source: SourceId,
+    version: Uuid,
 }
 
 fn fixture() -> Fixture {
@@ -54,6 +59,12 @@ fn fixture() -> Fixture {
         .unwrap();
     let origin = only_origin(&view);
     let (quote, source) = (origin.quote.id, origin.source.id);
+    // A second source, so that removing its version leaves the other operations their target.
+    let other = integrate(&test, &world, cart(&world, page));
+    let version = test
+        .read(|db| where_from(db, &world.env(), &Actor::User, other))
+        .map(|view| only_origin(&view).version.id.as_uuid())
+        .unwrap();
     Fixture {
         test,
         world,
@@ -61,6 +72,7 @@ fn fixture() -> Fixture {
         claim,
         quote,
         source,
+        version,
     }
 }
 
@@ -72,7 +84,6 @@ fn refusals(f: &Fixture, actor: &Actor) -> Vec<(&'static str, bool)> {
         tag: Some("physik"),
         ..PageFilter::default()
     };
-    let unknown = Uuid::from_u128(99);
     vec![
         ("ask", refused(ask(test, &env, actor, "Masse", None))),
         (
@@ -131,7 +142,7 @@ fn refusals(f: &Fixture, actor: &Actor) -> Vec<(&'static str, bool)> {
         ),
         (
             "remove_permanently",
-            refused(remove_permanently(test, &env, actor, unknown, "x")),
+            refused(remove_permanently(test, &env, actor, f.version, "x")),
         ),
         (
             "keep_full_copy",
