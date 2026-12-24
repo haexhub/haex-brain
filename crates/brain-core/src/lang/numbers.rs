@@ -2,6 +2,8 @@
 
 use serde::Deserialize;
 
+use crate::quote::is_fraction;
+
 #[cfg(test)]
 #[path = "numbers_tests.rs"]
 mod numbers_tests;
@@ -14,6 +16,15 @@ pub struct NumberFormat {
     pub minus_signs: Vec<char>,
     pub exponent_markers: Vec<char>,
     pub times_signs: Vec<char>,
+    /// Unit symbols that are also words of the language, such as `in`.
+    #[serde(default)]
+    pub unit_homographs: Vec<String>,
+    /// Endings of an ordinal number, such as `rd` in "March 3rd".
+    #[serde(default)]
+    pub ordinal_suffixes: Vec<String>,
+    /// The word between a day and its month, such as `of` in "the 3rd of March".
+    #[serde(default)]
+    pub day_month_link: Option<String>,
 }
 
 impl NumberFormat {
@@ -100,9 +111,18 @@ impl<'a> Cursor<'a> {
     }
 }
 
+/// Whether what follows the digits read changes their value: an exponent or a fraction.
+fn goes_on(rest: &str) -> bool {
+    let glued = rest.chars().next();
+    let next = rest.trim_start().chars().next();
+    glued.is_some_and(|c| superscript(c).is_some() || c == '\u{2044}')
+        || next.is_some_and(is_fraction)
+}
+
 impl NumberFormat {
     /// Every number in `text`, in order. A group separator counts only before exactly three
-    /// digits and after one to three digits; any other separator ends the number.
+    /// digits and after one to three digits; any other separator ends the number. A number with an
+    /// exponent or a fraction this reader does not know is no number, never the part before it.
     pub fn scan(&self, text: &str) -> Vec<NumberToken> {
         let mut tokens = Vec::new();
         let mut pos = 0;
@@ -125,7 +145,8 @@ impl NumberFormat {
         (token.end == trimmed.len()).then_some(token.value)
     }
 
-    fn read_at(&self, text: &str, start: usize) -> Option<NumberToken> {
+    /// The number that starts at `start`.
+    pub(super) fn read_at(&self, text: &str, start: usize) -> Option<NumberToken> {
         let mut cursor = Cursor { text, pos: start };
         let first = cursor.peek()?;
         let mut literal = String::new();
@@ -143,7 +164,7 @@ impl NumberFormat {
             cursor.bump();
         } else {
             let before = text[..start].chars().next_back();
-            let glued = before.is_some_and(char::is_alphanumeric);
+            let glued = before.is_some_and(|c| c.is_alphanumeric() || c == '\u{2044}');
             let fraction = first == self.decimal_separator
                 && before != Some(self.decimal_separator)
                 && cursor.peek_at(1).is_some_and(|c| c.is_ascii_digit());
@@ -180,6 +201,15 @@ impl NumberFormat {
         if let Some(exponent) = exponent {
             literal.push('e');
             literal.push_str(&exponent);
+        } else if literal.trim_start_matches('-') == "10" {
+            if let Some(exponent) = self.read_with(&mut cursor, Self::power) {
+                literal.pop();
+                literal.push('e');
+                literal.push_str(&exponent);
+            }
+        }
+        if goes_on(&text[cursor.pos..]) {
+            return None;
         }
         Some(NumberToken {
             value: literal
@@ -193,8 +223,17 @@ impl NumberFormat {
 
     /// `e3`, `E-3`, `x 10^3` or `x 10\u{b3}` directly after the mantissa.
     fn read_exponent(&self, cursor: &mut Cursor<'_>) -> Option<String> {
+        self.read_with(cursor, Self::try_exponent)
+    }
+
+    /// Runs `read`, and takes the cursor back when it finds nothing.
+    fn read_with(
+        &self,
+        cursor: &mut Cursor<'_>,
+        read: fn(&Self, &mut Cursor<'_>) -> Option<String>,
+    ) -> Option<String> {
         let mark = cursor.pos;
-        let result = self.try_exponent(cursor);
+        let result = read(self, cursor);
         if result.is_none() {
             cursor.pos = mark;
         }
@@ -232,6 +271,12 @@ impl NumberFormat {
         }
         cursor.bump();
         cursor.bump();
+        self.power(cursor)
+    }
+
+    /// The power after a base of 10: `^3` or `\u{b3}`.
+    fn power(&self, cursor: &mut Cursor<'_>) -> Option<String> {
+        let mut out = String::new();
         if cursor.peek() == Some('^') {
             cursor.bump();
             if let Some(sign) = cursor

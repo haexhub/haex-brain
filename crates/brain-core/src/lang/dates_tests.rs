@@ -145,3 +145,29 @@ fn a_day_that_the_month_does_not_have_is_no_date() {
     assert!(dated("de", "am 29. Februar 2024"));
     assert!(dated("en", "on 2026-01-31"));
 }
+
+#[test]
+fn english_ordinal_days_are_read() {
+    let day = date(2020, Some(3), Some(3));
+    for text in [
+        "March 3rd, 2020",
+        "3rd March 2020",
+        "3rd of March 2020",
+        "3 of March 2020",
+    ] {
+        let found = dates("en", &format!("on the {text} it shipped"));
+        assert_eq!(found, vec![(day, text.to_owned())]);
+    }
+    assert_eq!(
+        dates("en", "the end of March 2020"),
+        vec![(date(2020, Some(3), None), "March 2020".into())]
+    );
+}
+
+#[test]
+fn the_austrian_name_of_january_is_read() {
+    assert_eq!(
+        dates("de", "am 5. Jänner 2024"),
+        vec![(date(2024, Some(1), Some(5)), "5. Jänner 2024".into())]
+    );
+}

@@ -5,6 +5,7 @@ words = [
   "not", "no", "never", "none", "nobody", "nothing", "nowhere", "neither", "nor", "without",
   "cannot", "don't", "doesn't", "didn't", "isn't", "aren't", "wasn't", "weren't", "won't",
   "can't", "couldn't", "shouldn't", "wouldn't", "hasn't", "haven't", "hadn't",
+  "mustn't", "needn't", "shan't", "mightn't",
 ]
 phrases = [
   "no longer", "by no means", "in no way", "at no point", "not any",

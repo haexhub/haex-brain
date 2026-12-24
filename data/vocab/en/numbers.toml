@@ -3,8 +3,14 @@
 decimal_separator = "."
 # Thousands grouping: comma, space, no-break space, narrow no-break space.
 group_separators = [",", " ", "\u00a0", "\u202f"]
-# Hyphen-minus and the real minus sign.
-minus_signs = ["-", "−"]
+# Hyphen-minus, the real minus sign and the en dash set in its place.
+minus_signs = ["-", "−", "–"]
 # Marks of a power of ten: 1.5e3, 1.5E3 and 1.5 x 10^3.
 exponent_markers = ["e", "E"]
 times_signs = ["×", "·", "*", "x"]
+# Unit symbols that are also words of the language. Before further words they are the word:
+# "5 in 2019".
+unit_homographs = ["in"]
+# What a day may carry after its number, and the word before the month: "the 3rd of March".
+ordinal_suffixes = ["st", "nd", "rd", "th"]
+day_month_link = "of"

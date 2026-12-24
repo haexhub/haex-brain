@@ -182,8 +182,8 @@ pub fn normalize(original: &str, mode: HyphenMode) -> NormalizedText {
 }
 
 /// The text a validator reads: the same normal form as [`normalize`] (hyphenation joined),
-/// except that superscripts and subscripts stay what they are, because `m/s\u{b2}` must not
-/// become `m/s2`.
+/// except that superscripts, subscripts and fractions stay what they are, because `m/s\u{b2}`
+/// must not become `m/s2`, nor `2\u{bd}` start with 21.
 pub fn normalize_for_reading(original: &str) -> NormalizedText {
     normalize_for_reading_with_mode(original, HyphenMode::Drop)
 }
@@ -202,6 +202,11 @@ pub fn normalize_for_reading_with_choices(
 
 pub(super) fn is_script(c: char) -> bool {
     matches!(c, '\u{b2}' | '\u{b3}' | '\u{b9}' | '\u{2070}'..='\u{209f}')
+}
+
+/// Fractions of one character, such as `\u{bd}`.
+pub(crate) fn is_fraction(c: char) -> bool {
+    matches!(c, '\u{bc}'..='\u{be}' | '\u{2150}'..='\u{215f}' | '\u{2189}')
 }
 
 fn normalize_with(
@@ -275,7 +280,7 @@ fn normalize_with(
                 break;
             }
         }
-        if keep_scripts && is_script(c) {
+        if keep_scripts && (is_script(c) || is_fraction(c)) {
             out.push(c, offset..end_of(j));
             i = j;
             continue;

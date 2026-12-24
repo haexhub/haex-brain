@@ -144,3 +144,33 @@ fn a_deeply_nested_unit_in_a_quote_does_not_crash_the_scan() {
     let found = scan("en", &text);
     assert_eq!(found[0].unit_text, None);
 }
+
+#[test]
+fn a_word_that_is_also_a_unit_symbol_is_a_unit_only_at_the_end() {
+    let unit = |language, text: &str| scan(language, text)[0].unit_text.clone();
+    assert_eq!(unit("en", "It rose by 5 in 2019."), None);
+    assert_eq!(scan("en", "5 in 2019")[0].unknown_unit_text, None);
+    assert_eq!(unit("en", "It fell 5 m in 2 s.").as_deref(), Some("m"));
+    assert_eq!(unit("en", "The screw is 5 in.").as_deref(), Some("in"));
+    assert_eq!(unit("de", "Es begann mit 5 um Mitternacht."), None);
+    assert_eq!(unit("de", "Es waren 5 in der Reihe."), None);
+}
+
+#[test]
+fn an_uncertainty_after_the_unit_belongs_to_the_value_too() {
+    for text in ["m = 1.50 kg ± 0.02 kg", "m = 1.50 kg ± 0.02, measured"] {
+        let found = scan("en", text);
+        assert_eq!(found.len(), 1, "{text}");
+        assert_eq!(found[0].uncertainty, Some(0.02), "{text}");
+        assert_eq!(found[0].unit_text.as_deref(), Some("kg"), "{text}");
+    }
+    let found = scan("en", "m = 1.50 kg ± 20 g");
+    assert_eq!(found[0].uncertainty, None, "20 is not in kg");
+}
+
+#[test]
+fn a_long_text_without_punctuation_is_scanned_quickly() {
+    // Without a bound on the unit this takes a minute.
+    let text = "1 kg m ".repeat(5_000);
+    assert_eq!(scan("en", &text).len(), 5_000);
+}
