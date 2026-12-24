@@ -15,9 +15,7 @@ mod quotes;
 mod renderings;
 mod revisions;
 
-use brain_core::claim::{
-    Claim, ClaimClass, ClaimKind, ClaimStatus, ClaimType, EvidenceStatus, FactRelease,
-};
+use brain_core::claim::{Claim, ClaimKind, ClaimStatus, ClaimType, EvidenceStatus, FactRelease};
 use brain_core::ids::{derive_page_link_id, ClaimId, PageId};
 use brain_core::intake::ExistingClaim;
 use haex_crdt::CrdtTransaction;
@@ -355,12 +353,4 @@ pub fn existing_claims(db: &mut impl Query, wiki_id: Uuid) -> StoreResult<Vec<Ex
             })
         })
         .collect()
-}
-
-pub(crate) fn claim_class(
-    db: &mut impl Query,
-    id: ClaimId,
-) -> StoreResult<(ClaimClass, ClaimType)> {
-    let header = claim(db, id)?;
-    Ok((header.class, header.ty))
 }

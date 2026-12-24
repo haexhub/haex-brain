@@ -162,6 +162,7 @@ fn a_removed_claim_revision_is_scrubbed_on_the_other_device_too() {
                 claim_id: claim_id(100),
                 parent: Some(first),
                 content: &Content::Structured(pendulum(0.7)),
+                position: None,
                 author: Author::User,
                 reason: "corrected",
                 at: at(2_000_000),

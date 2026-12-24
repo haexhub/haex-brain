@@ -161,6 +161,7 @@ fn every_writer_stamps_the_rows_it_writes_to_a_synchronised_table() {
                         claim_id: first,
                         parent: Some(earlier),
                         content: &content,
+                        position: None,
                         author: Author::Code {
                             rule: "edit".into(),
                         },

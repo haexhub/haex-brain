@@ -53,7 +53,9 @@ fn rows(conn: &Connection, table: &str, skip: &[&str]) -> Vec<BTreeMap<String, S
     .collect()
 }
 
-fn contents(conn: &Connection, skip: &[&str]) -> BTreeMap<String, Vec<BTreeMap<String, String>>> {
+type Contents = BTreeMap<String, Vec<BTreeMap<String, String>>>;
+
+fn contents(conn: &Connection, skip: &[&str]) -> Contents {
     crdt::synced_tables()
         .into_iter()
         .map(|table| {
@@ -61,6 +63,14 @@ fn contents(conn: &Connection, skip: &[&str]) -> BTreeMap<String, Vec<BTreeMap<S
             (table, rows)
         })
         .collect()
+}
+
+/// `before` with the columns that later migrations add, which are NULL on every earlier row.
+fn with_added_columns(mut before: Contents) -> Contents {
+    for row in before.get_mut("claim_revision").unwrap() {
+        row.insert("position".to_owned(), format!("{:?}", Value::Null));
+    }
+    before
 }
 
 /// Per synchronised table, the columns of each unique index `keep` selects by name and origin.
@@ -148,7 +158,7 @@ fn an_upgrade_keeps_every_row_with_its_clocks_and_signatures() {
 
     run_migrations(&mut conn, &source_up_to(u32::MAX)).unwrap();
 
-    assert_eq!(contents(&conn, &[]), before);
+    assert_eq!(contents(&conn, &[]), with_added_columns(before));
     assert_eq!(tables_with_inline_unique(&conn), Vec::<String>::new());
     assert_eq!(
         merge_rules(&conn),
@@ -182,7 +192,7 @@ fn a_store_with_the_inline_rules_opens_after_the_upgrade() {
     drop(crdt_db::open(&scratch.0));
 
     let conn = open_raw();
-    assert_eq!(contents(&conn, &changed), before);
+    assert_eq!(contents(&conn, &changed), with_added_columns(before));
     for table in crdt::synced_tables() {
         let triggers: i64 = conn
             .query_row(
@@ -236,6 +246,10 @@ fn shipped_migrations_keep_their_content() {
         (
             "0008_triggers_allow_sync.sql",
             "b3cb9342c821067f167a3d3daa32a2b4944e4d432893d693aeb7f2bd497d8301",
+        ),
+        (
+            "0009_free_text_position.sql",
+            "2a2afb803a59c5ad0b1d3537c15d37ef5f96d09e2b1c28d838a33c085908e19d",
         ),
     ];
     let mut conn = Connection::open_in_memory().unwrap();

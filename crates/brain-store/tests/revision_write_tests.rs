@@ -28,6 +28,7 @@ fn append(test: &TestDb, claim: u128, id: Uuid, parent: Uuid, mass: f64) -> Resu
                 claim_id: claim_id(claim),
                 parent: Some(parent),
                 content: &content,
+                position: None,
                 author: Author::Code {
                     rule: "edit".into(),
                 },
@@ -114,6 +115,7 @@ fn a_failing_write_rolls_back_the_whole_host_transaction() {
                 claim_id: claim_id(100),
                 parent: Some(first.id),
                 content: &content,
+                position: None,
                 author: Author::Code {
                     rule: "edit".into(),
                 },

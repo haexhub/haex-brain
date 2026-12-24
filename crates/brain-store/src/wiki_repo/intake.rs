@@ -99,6 +99,7 @@ fn integrate(
                     claim_id: new.id,
                     parent: None,
                     content: &draft.content,
+                    position: draft.free_text_position(),
                     author: Author::of(&draft.actor),
                     reason: &format!("integrated through intake proposal {}", record.proposal_id),
                     at: record.at,
@@ -140,7 +141,9 @@ fn integrate(
             let draft = proposal.draft();
             let checked_key = match &draft.content {
                 Content::Structured(value) => duplicate_key(units, target.ty, value),
-                Content::FreeText(text) => free_text_key(target.ty, text),
+                Content::FreeText(text) => {
+                    free_text_key(target.ty, text, draft.free_text_position())
+                }
             };
             if current_key(tx, *to)? != checked_key {
                 return Err(invalid(

@@ -3,7 +3,7 @@
 
 use unicode_normalization::UnicodeNormalization;
 
-use super::{Atom, ClaimType, Measure, StructuredValue, Value};
+use super::{Atom, ClaimType, Measure, Position, StructuredValue, Value};
 use crate::lang::UnitTable;
 use crate::validate::canonical_expression;
 
@@ -87,6 +87,13 @@ fn value(units: &UnitTable, value: &Value) -> String {
     }
 }
 
+fn held_by(position: &Position) -> String {
+    packed(
+        "holder",
+        &format!("{}:{:?}", fold(&position.holder), position.given_on),
+    )
+}
+
 /// The key of a structured claim of the given type.
 pub fn duplicate_key(units: &UnitTable, ty: ClaimType, claim: &StructuredValue) -> String {
     let mut fields = vec![
@@ -116,17 +123,17 @@ pub fn duplicate_key(units: &UnitTable, ty: ClaimType, claim: &StructuredValue) 
             .join(","),
     ));
     if let Some(position) = &claim.position {
-        fields.push(packed(
-            "holder",
-            &format!("{}:{:?}", fold(&position.holder), position.given_on),
-        ));
+        fields.push(held_by(position));
     }
     packed_list(fields)
 }
 
-/// The key of a free-text claim.
-pub fn free_text_key(ty: ClaimType, text: &str) -> String {
-    packed_list([packed("type", ty.as_str()), packed("free", &fold(text))])
+/// The key of a free-text claim. The same words held by someone else, or on another date, are
+/// another position (FR-054, FR-060).
+pub fn free_text_key(ty: ClaimType, text: &str, position: Option<&Position>) -> String {
+    let mut fields = vec![packed("type", ty.as_str()), packed("free", &fold(text))];
+    fields.extend(position.map(held_by));
+    packed_list(fields)
 }
 
 #[cfg(test)]

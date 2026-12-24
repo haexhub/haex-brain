@@ -165,14 +165,37 @@ fn expressions_ignore_spacing_and_steps_keep_their_order() {
 
 #[test]
 fn free_text_is_compared_by_its_normal_form() {
-    let a = free_text_key(ClaimType::Opinion, "Wasser  kocht\nbei 100 °C.");
+    let a = free_text_key(ClaimType::Opinion, "Wasser  kocht\nbei 100 °C.", None);
     assert_eq!(
         a,
-        free_text_key(ClaimType::Opinion, "wasser kocht bei 100 °c.")
+        free_text_key(ClaimType::Opinion, "wasser kocht bei 100 °c.", None)
     );
     assert_ne!(
         a,
-        free_text_key(ClaimType::Assessment, "wasser kocht bei 100 °c.")
+        free_text_key(ClaimType::Assessment, "wasser kocht bei 100 °c.", None)
+    );
+}
+
+#[test]
+fn free_text_of_another_holder_or_date_is_another_claim() {
+    let key = |holder: &str, year: Option<i32>| {
+        let position = Position {
+            holder: holder.into(),
+            given_on: year.map(|year| PartialDate {
+                year,
+                month: None,
+                day: None,
+            }),
+        };
+        free_text_key(ClaimType::Opinion, "Das ist gut.", Some(&position))
+    };
+    let anna = key("Anna Beispiel", None);
+    assert_eq!(anna, key("anna  beispiel", None));
+    assert_ne!(anna, key("Ben Beispiel", None));
+    assert_ne!(anna, key("Anna Beispiel", Some(2026)));
+    assert_ne!(
+        anna,
+        free_text_key(ClaimType::Opinion, "Das ist gut.", None)
     );
 }
 

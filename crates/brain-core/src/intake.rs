@@ -12,7 +12,7 @@ mod types;
 use std::collections::BTreeSet;
 
 use crate::actor::Actor;
-use crate::claim::{Claim, ClaimKind, ClaimStatus, ClaimType, FactRelease};
+use crate::claim::{Claim, ClaimKind, ClaimStatus, ClaimType, FactRelease, Position};
 use crate::error::{IntakeError, QuoteError};
 use crate::ids::{ClaimId, QuoteId, SourceExtractionId, SourceVersionId};
 use crate::ports::Timestamp;
@@ -251,15 +251,7 @@ impl Proposal {
                 .as_ref()
                 .is_some_and(|checked| matches!(checked.disposition, Disposition::NewClaim(ref claim) if claim.kind == ClaimKind::Position))
         {
-            let position = self.draft.position.as_ref();
-            if position.is_none_or(|position| position.holder.trim().is_empty()) {
-                return Err(IntakeError::MissingPositionHolder);
-            }
-            if self.draft.ty == ClaimType::Assessment
-                && position.is_none_or(|position| position.given_on.is_none())
-            {
-                return Err(IntakeError::MissingPositionDate);
-            }
+            check_attribution(self.draft.ty, self.draft.free_text_position())?;
         }
         let checked = self
             .checked
@@ -272,6 +264,18 @@ impl Proposal {
         self.stage = Stage::Integrated;
         Ok(&*checked)
     }
+}
+
+/// What a free-text position of type `ty` must say about who holds it: the holder (FR-054) and
+/// for an assessment also the date it was given (FR-060).
+pub fn check_attribution(ty: ClaimType, position: Option<&Position>) -> Result<(), IntakeError> {
+    let position = position
+        .filter(|position| !position.holder.trim().is_empty())
+        .ok_or(IntakeError::MissingPositionHolder)?;
+    if ty == ClaimType::Assessment && position.given_on.is_none() {
+        return Err(IntakeError::MissingPositionDate);
+    }
+    Ok(())
 }
 
 /// A frame or an origin named twice counts once, as the store keeps one row for it. Where the

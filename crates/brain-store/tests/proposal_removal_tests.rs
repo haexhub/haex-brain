@@ -110,6 +110,7 @@ fn removing_the_first_revision_of_a_claim_removes_its_content_from_the_creating_
                 claim_id: claim,
                 parent: Some(first.id),
                 content: &content,
+                position: None,
                 author: Author::Code {
                     rule: "edit".into(),
                 },

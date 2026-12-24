@@ -161,6 +161,7 @@ fn the_index_follows_the_current_revision() {
                 claim_id: claim,
                 parent: Some(first.id),
                 content: &changed,
+                position: first.position.as_ref(),
                 author: Author::User,
                 reason: "corrected",
                 at: at(2_000_000),
@@ -318,6 +319,7 @@ fn the_lookup_sees_only_the_current_revision_of_a_live_claim() {
                 claim_id: claim,
                 parent: Some(first.id),
                 content: &content,
+                position: None,
                 author: Author::Code {
                     rule: "rename".into(),
                 },
@@ -394,6 +396,7 @@ fn the_lookup_picks_the_current_leaf_before_it_filters_by_subject() {
                     claim_id: claim,
                     parent: Some(first.id),
                     content: &content,
+                    position: None,
                     author: Author::Code {
                         rule: "edit".into(),
                     },
@@ -446,6 +449,7 @@ fn the_lookup_filters_the_current_leaf_by_property() {
                 claim_id: claim,
                 parent: Some(first.id),
                 content: &content,
+                position: None,
                 author: Author::Code {
                     rule: "edit".into(),
                 },

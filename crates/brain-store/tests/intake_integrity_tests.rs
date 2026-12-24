@@ -55,6 +55,7 @@ fn revise(test: &TestDb, text: &str) {
                 claim_id: claim_id(100),
                 parent: Some(first.id),
                 content: &content,
+                position: first.position.as_ref(),
                 author: Author::Code {
                     rule: "edit".into(),
                 },

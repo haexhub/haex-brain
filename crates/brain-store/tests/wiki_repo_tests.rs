@@ -121,6 +121,7 @@ fn revision<'a>(
         claim_id: claim_id(claim),
         parent: parent.map(uuid),
         content,
+        position: None,
         author: Author::Code {
             rule: "freshness".into(),
         },
