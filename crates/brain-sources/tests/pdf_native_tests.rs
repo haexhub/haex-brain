@@ -295,3 +295,41 @@ fn a_file_that_needs_a_user_password_fails_as_an_extraction() {
         "{error:?}"
     );
 }
+
+#[test]
+fn next_line_operators_are_read_when_the_contents_are_a_referenced_array() {
+    let mut doc = document("F1", &[&["First"], &["Second"]]);
+    let pages = doc.get_pages();
+    let streams = ["BT /F1 12 Tf 14 TL 72 700 Td (Eins) Tj", "(Zwei) ' ET"]
+        .map(|part| Object::from(doc.add_object(Stream::new(dictionary! {}, part.into()))));
+    let array = doc.add_object(Object::Array(streams.to_vec()));
+    // Both pages share the array, so rewriting one must not change the other.
+    for page in pages.values() {
+        let page = doc.get_object_mut(*page).unwrap().as_dict_mut().unwrap();
+        page.set("Contents", array);
+    }
+    let text = NativePdfText.extract(&save(doc)).unwrap();
+    for word in ["Eins", "Zwei"] {
+        assert_eq!(text.text.matches(word).count(), 2, "{:?}", text.text);
+    }
+}
+
+#[test]
+fn a_form_that_draws_itself_fails_as_an_extraction_and_not_the_process() {
+    let mut doc = document("F1", &[&["Text"]]);
+    let page = doc.get_pages()[&1];
+    let form = doc.new_object_id();
+    let resources = dictionary! { "XObject" => dictionary! { "X" => form } };
+    let dict = dictionary! { "Subtype" => "Form", "Resources" => resources.clone() };
+    let stream = Stream::new(dict, b"/X Do".to_vec());
+    doc.objects.insert(form, Object::Stream(stream));
+    let content = doc.add_object(Stream::new(dictionary! {}, b"/X Do".to_vec()));
+    let page = doc.get_object_mut(page).unwrap().as_dict_mut().unwrap();
+    page.set("Resources", resources);
+    page.set("Contents", content);
+    let error = NativePdfText.extract(&save(doc)).unwrap_err();
+    assert!(
+        matches!(&error, PortError::Failed { detail, .. } if detail.contains("nested too deep")),
+        "{error:?}"
+    );
+}

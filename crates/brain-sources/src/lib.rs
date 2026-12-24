@@ -5,6 +5,7 @@ pub mod fetch;
 pub mod git;
 pub mod html;
 pub mod license;
+mod pdf_forms;
 pub mod pdf_port;
 pub mod permit;
 pub mod web;
