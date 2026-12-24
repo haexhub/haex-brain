@@ -4,8 +4,8 @@
 #   1. brain-core depends on no I/O crate (tokio, reqwest, rusqlite, gix, rquickjs).
 #   2. brain-kb depends neither on brain-run nor on a model crate.
 #   3. No hand-written source file exceeds 500 lines.
-#   4. No production file holds an inline `#[cfg(test)] mod x { ... }` body; a
-#      registration line `mod x_tests;` is allowed.
+#   4. No production file holds an inline `#[cfg(test)] mod x { ... }` body, nor one
+#      under `cfg(all(test, ...))`; a registration line `mod x_tests;` is allowed.
 #
 # Rules 1 and 2 read `cargo metadata` and follow the whole dependency graph,
 # not only direct dependencies.
@@ -112,7 +112,7 @@ def is_test_file(path):
 
 # Rule 4: no inline test module body in a production file.
 inline_test_mod = re.compile(
-    r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{"
+    r"#\[cfg\((?:test\b|(?:all|any)\([^\]]*(?<!not\()\btest\b)[^\]]*\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{"
 )
 
 
