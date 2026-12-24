@@ -221,6 +221,7 @@ pub fn claim_json(view: &ClaimView) -> Value {
         "status": name(&claim.status),
         "recheck": claim.recheck,
         "content": content_json(view.content.as_ref()),
+        "content_withheld": view.content_withheld.as_ref().map(Withheld::content_statement),
         "frames": view.frames.iter().map(|f| f.frame.to_string()).collect::<Vec<_>>(),
         "credibility": {
             "level": view.credibility.level.label(),

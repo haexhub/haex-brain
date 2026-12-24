@@ -3,13 +3,14 @@
 //! warnings a reader must see (FR-011, FR-049, FR-093).
 
 use brain_core::actor::Actor;
-use brain_core::claim::Claim;
+use brain_core::claim::{Claim, Value};
 use brain_core::credibility::{claim_credibility, ClaimCredibility, RatedBy, Rating, SourceNode};
 use brain_core::freshness::{Basis, Freshness};
 use brain_core::ids::{BlobId, ClaimId, SourceId};
 use brain_core::intake::{Content, FrameLink};
 use brain_core::package::license::may_share_excerpt;
 use brain_core::ports::Timestamp;
+use brain_core::quote::normalize_for_reading;
 use brain_core::recheck::{
     recheck_state, CheckResult, QuoteRecord, RecheckState, RecordedCheck, StoredCheck,
 };
@@ -64,7 +65,16 @@ pub struct Withheld {
 }
 
 impl Withheld {
-    /// The statement a response makes about what it left out.
+    /// The statement a response makes about content it left out.
+    pub fn content_statement(&self) -> String {
+        format!(
+            "claim content withheld: it repeats words of a source whose license {} forbids \
+             quotation",
+            self.license
+        )
+    }
+
+    /// The statement a response makes about a quote it left out.
     pub fn statement(&self) -> String {
         format!(
             "quote and evidence excerpt withheld: the license {} of the source forbids quotation",
@@ -79,7 +89,7 @@ impl QuoteOrigin {
     /// unknown license blocks nothing. The user and the assistant see everything.
     #[must_use]
     pub fn for_actor(mut self, actor: &Actor) -> Self {
-        if matches!(actor, Actor::Agent { .. }) && !may_share_excerpt(&self.source.license) {
+        if self.withholds_from(actor) {
             self.quote.text.clear();
             self.quote.excerpt.text.clear();
             self.withheld = Some(Withheld {
@@ -88,6 +98,45 @@ impl QuoteOrigin {
         }
         self
     }
+
+    fn withholds_from(&self, actor: &Actor) -> bool {
+        matches!(actor, Actor::Agent { .. }) && !may_share_excerpt(&self.source.license)
+    }
+}
+
+/// The parts of a claim's content that are written out in words and so can repeat a source.
+fn content_texts(content: &Content) -> Vec<&str> {
+    match content {
+        Content::FreeText(text) => vec![text],
+        Content::Structured(value) => match &value.value {
+            Value::Text(text) | Value::Expression(text) => vec![text],
+            Value::Steps(steps) => steps.iter().map(String::as_str).collect(),
+            Value::Measure(_) | Value::Term(_) | Value::Date(_) | Value::Order { .. } => Vec::new(),
+        },
+    }
+}
+
+/// The fewest and the most words in a row that count as repeating a source.
+const REPEATED_WORDS: std::ops::RangeInclusive<usize> = 3..=5;
+
+/// Whether `text` holds words of `source` verbatim: five in a row, or all words of the shorter
+/// of the two when it has three or four. Case, punctuation and line breaks do not count.
+fn repeats(text: &str, source: &str) -> bool {
+    let (text, source) = (words(text), words(source));
+    let run = text.len().min(source.len()).min(*REPEATED_WORDS.end());
+    REPEATED_WORDS.contains(&run)
+        && text
+            .windows(run)
+            .any(|part| source.windows(run).any(|other| part == other))
+}
+
+fn words(text: &str) -> Vec<String> {
+    normalize_for_reading(text)
+        .as_str()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
 }
 
 #[derive(Debug, Clone)]
@@ -112,6 +161,9 @@ pub struct ClaimView {
     pub page: StoredPage,
     /// The current revision; `None` when it was removed.
     pub content: Option<Content>,
+    /// Set when `content` was left out of this view because it repeats words of a withheld
+    /// quote or evidence excerpt (FR-076).
+    pub content_withheld: Option<Withheld>,
     pub frames: Vec<FrameLink>,
     pub quotes: Vec<QuoteView>,
     pub credibility: ClaimCredibility,
@@ -128,9 +180,24 @@ impl ClaimView {
         })
     }
 
-    /// The claim as `actor` may see it, see [`QuoteOrigin::for_actor`].
+    /// The claim as `actor` may see it, see [`QuoteOrigin::for_actor`]. Content that repeats
+    /// words of a quote or excerpt withheld from `actor` is left out as a whole, see
+    /// [`repeats`].
     #[must_use]
     pub fn for_actor(mut self, actor: &Actor) -> Self {
+        let texts = self.content.as_ref().map(content_texts).unwrap_or_default();
+        let repeated = self.origins().find(|origin| {
+            origin.withholds_from(actor)
+                && [&origin.quote.text, &origin.quote.excerpt.text]
+                    .iter()
+                    .any(|source| texts.iter().any(|text| repeats(text, source)))
+        });
+        if let Some(origin) = repeated {
+            self.content_withheld = Some(Withheld {
+                license: origin.source.license.statement().to_owned(),
+            });
+            self.content = None;
+        }
         self.quotes = self
             .quotes
             .into_iter()
@@ -198,6 +265,7 @@ pub fn claim_view(db: &mut impl Query, env: &Env<'_>, id: ClaimId) -> KbResult<C
         claim,
         page,
         content,
+        content_withheld: None,
         frames,
         quotes,
         credibility,
