@@ -105,4 +105,33 @@ scans it, in its JSON form, before signature, framing and compression of the tra
 - Thinning of old versions is not decided. It would change FR-101 and SC-042 and waits for the
   transport figures; nothing here makes it necessary now.
 
+## Wiki pages (Story 10)
+
+What the brain crates provide for pages with prose; the JSON views (T169) and the vault tasks
+(T170 to T172) are tracked in `specs/001-knowledge-grounded-experts/tasks.md`.
+
+- `brain-core::page_text`: `parse` reads a text into links, claim references, tags, properties
+  and statements, and refuses raw HTML, a text over 256 KiB and a nested property. Property
+  values stay plain text and flat; the key `type` has no meaning of its own (FR-112).
+- `brain-store`: page versions are immutable whole texts with parents; the heads are the versions
+  no other version names as parent, and more than one head is a conflict. Links, claim
+  references, tags and properties are rows derived from each version on save. The graph queries
+  read the heads only: `backlinks`, `unlinked_mentions`, `pages_by_tag`, `pages_by_property` and
+  `graph_edges`. A link to a page that does not exist yet is no graph edge.
+- `brain-store::page_fts`: a device-local prose index over the head texts, a rebuildable cache.
+  `save_page_text` and `merge_page_text` update it for the page they write. **The vault calls
+  `page_fts::reindex_page` for every page whose versions arrived by synchronisation, and
+  `page_fts::rebuild` for a device without the index.** Without that, prose written on another
+  device is not found.
+- `brain-kb`: `open_page`, `page_history`, `save_page_text` and `merge_page_text` (user and
+  assistant write, an agent at level `read` only reads), `find_pages` (tag, property, terms,
+  expert), and `ask_with_prose` and `search_with_prose`, which keep the claim hits of `ask` and
+  `search` and list prose apart from them. When only prose matched, the gaps say "only the
+  owner's own text matched". No model takes part.
+
+Left for later, none of it built: templates and nested folders; database views with a schema of
+page types; attached files; block references; whiteboards; journal pages, namespaces, tag pages,
+queries in the text and PDF marking (spec, Session 2026-12-23). The vault wiki app is its own
+specification in the vault repository (T172).
+
 ## Open items
