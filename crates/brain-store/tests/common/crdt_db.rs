@@ -22,9 +22,14 @@ use uuid::Uuid;
 /// The test's `known_devices` table, shared with the tests of brain-kb.
 pub const KNOWN_DEVICES: &str = include_str!("known_devices.sql");
 
-/// A raw SQLCipher key of 32 bytes, which skips the key derivation of a passphrase.
+/// A raw SQLCipher key of 32 bytes, which skips the key derivation of a passphrase, as the text a
+/// plain connection gives `PRAGMA key`.
+pub fn raw_test_key() -> String {
+    format!("x'{}'", "ab".repeat(32))
+}
+
 fn test_key() -> SqlCipherKey {
-    SqlCipherKey::new(format!("x'{}'", "ab".repeat(32)))
+    SqlCipherKey::new(raw_test_key())
 }
 
 /// A scratch directory removed when the test ends.

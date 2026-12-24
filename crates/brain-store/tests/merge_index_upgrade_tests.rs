@@ -3,10 +3,11 @@
 
 mod common;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use brain_store::migrate;
 use common::crdt::{self, COLUMN_HLCS, COLUMN_SIGS, HLC};
+use common::crdt_db::{self, Scratch};
 use common::{synced_rows, DEVICE, KNOWN_DEVICES};
 use haex_crdt::{run_migrations, MigrationName, StaticMigrationSource};
 use rusqlite::types::Value;
@@ -33,8 +34,8 @@ fn source_up_to(last: u32) -> StaticMigrationSource {
     StaticMigrationSource(migrations)
 }
 
-/// Every row of `table` as column name to value, metadata columns included.
-fn rows(conn: &Connection, table: &str) -> Vec<BTreeMap<String, String>> {
+/// Every row of `table` as column name to value, metadata columns included except `skip`.
+fn rows(conn: &Connection, table: &str, skip: &[&str]) -> Vec<BTreeMap<String, String>> {
     let mut stmt = conn
         .prepare(&format!("SELECT * FROM \"{table}\" ORDER BY 1"))
         .unwrap();
@@ -43,6 +44,7 @@ fn rows(conn: &Connection, table: &str) -> Vec<BTreeMap<String, String>> {
         names
             .iter()
             .enumerate()
+            .filter(|(_, name)| !skip.contains(&name.as_str()))
             .map(|(i, name)| Ok((name.clone(), format!("{:?}", row.get::<_, Value>(i)?))))
             .collect()
     })
@@ -51,14 +53,72 @@ fn rows(conn: &Connection, table: &str) -> Vec<BTreeMap<String, String>> {
     .collect()
 }
 
-fn contents(conn: &Connection) -> BTreeMap<String, Vec<BTreeMap<String, String>>> {
+fn contents(conn: &Connection, skip: &[&str]) -> BTreeMap<String, Vec<BTreeMap<String, String>>> {
     crdt::synced_tables()
         .into_iter()
         .map(|table| {
-            let rows = rows(conn, &table);
+            let rows = rows(conn, &table, skip);
             (table, rows)
         })
         .collect()
+}
+
+/// Per synchronised table, the columns of each unique index `keep` selects by name and origin.
+fn unique_rules(
+    conn: &Connection,
+    keep: impl Fn(&str, &str) -> bool,
+) -> BTreeMap<String, BTreeSet<Vec<String>>> {
+    let mut rules = BTreeMap::new();
+    for table in crdt::synced_tables() {
+        let mut stmt = conn
+            .prepare("SELECT name, origin FROM pragma_index_list(?1) WHERE \"unique\" = 1")
+            .unwrap();
+        let indexes: Vec<(String, String)> = stmt
+            .query_map([&table], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let mut columns = BTreeSet::new();
+        for (index, _) in indexes.iter().filter(|(n, o)| keep(n, o)) {
+            let mut stmt = conn
+                .prepare("SELECT name FROM pragma_index_info(?1) ORDER BY seqno")
+                .unwrap();
+            let names = stmt
+                .query_map([index], |row| row.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            columns.insert(names);
+        }
+        if !columns.is_empty() {
+            rules.insert(table, columns);
+        }
+    }
+    rules
+}
+
+fn inline_rules(conn: &Connection) -> BTreeMap<String, BTreeSet<Vec<String>>> {
+    unique_rules(conn, |_, origin| origin == "u")
+}
+
+fn merge_rules(conn: &Connection) -> BTreeMap<String, BTreeSet<Vec<String>>> {
+    unique_rules(conn, |name, _| name.ends_with("_merge"))
+}
+
+/// Registers the test device and writes a row into every synchronised table.
+fn fill(conn: &Connection) {
+    conn.execute(
+        "INSERT INTO known_devices (vault_device_uuid) VALUES (?1)",
+        [DEVICE],
+    )
+    .unwrap();
+    let metadata = [
+        (HLC, "row-clock"),
+        (COLUMN_HLCS, "{\"c\":\"column-clock\"}"),
+        (COLUMN_SIGS, "{\"c\":\"signature\"}"),
+    ];
+    let failures = synced_rows::insert_all(conn, &metadata);
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 /// Synchronised tables that still have an inline UNIQUE rule.
@@ -80,25 +140,60 @@ fn tables_with_inline_unique(conn: &Connection) -> Vec<String> {
 fn an_upgrade_keeps_every_row_with_its_clocks_and_signatures() {
     let mut conn = Connection::open_in_memory().unwrap();
     run_migrations(&mut conn, &source_up_to(LAST_INLINE)).unwrap();
-    assert!(!tables_with_inline_unique(&conn).is_empty());
-    conn.execute(
-        "INSERT INTO known_devices (vault_device_uuid) VALUES (?1)",
-        [DEVICE],
-    )
-    .unwrap();
-    let metadata = [
-        (HLC, "row-clock"),
-        (COLUMN_HLCS, "{\"c\":\"column-clock\"}"),
-        (COLUMN_SIGS, "{\"c\":\"signature\"}"),
-    ];
-    let failures = synced_rows::insert_all(&conn, &metadata);
-    assert!(failures.is_empty(), "{failures:#?}");
-    let before = contents(&conn);
+    let inline = inline_rules(&conn);
+    assert!(!inline.is_empty());
+    assert!(merge_rules(&conn).is_empty());
+    fill(&conn);
+    let before = contents(&conn, &[]);
 
     run_migrations(&mut conn, &source_up_to(u32::MAX)).unwrap();
 
-    assert_eq!(contents(&conn), before);
+    assert_eq!(contents(&conn, &[]), before);
     assert_eq!(tables_with_inline_unique(&conn), Vec::<String>::new());
+    assert_eq!(
+        merge_rules(&conn),
+        inline,
+        "each inline rule is a merge index over the same columns"
+    );
+}
+
+/// The vault opens an upgraded store through `Database::open`, which also refuses an unresolvable
+/// unique index, signs the rebuilt tables again and sets up their triggers.
+#[test]
+fn a_store_with_the_inline_rules_opens_after_the_upgrade() {
+    let scratch = Scratch::new("merge-index-upgrade");
+    let path = scratch.0.join("vault.db");
+    let open_raw = || {
+        let conn = Connection::open(&path).unwrap();
+        conn.pragma_update(None, "key", crdt_db::raw_test_key())
+            .unwrap();
+        conn
+    };
+    // Every value and its row clock stay. Opening fills the clocks of columns the fixture's
+    // metadata leaves out and signs again what does not verify, so those two columns change.
+    let changed = [COLUMN_HLCS, COLUMN_SIGS];
+    let before = {
+        let mut conn = open_raw();
+        run_migrations(&mut conn, &source_up_to(LAST_INLINE)).unwrap();
+        fill(&conn);
+        contents(&conn, &changed)
+    };
+
+    drop(crdt_db::open(&scratch.0));
+
+    let conn = open_raw();
+    assert_eq!(contents(&conn, &changed), before);
+    for table in crdt::synced_tables() {
+        let triggers: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master \
+                 WHERE type = 'trigger' AND tbl_name = ?1 AND name LIKE 'z\\_dirty\\_%' ESCAPE '\\'",
+                [&table],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(triggers > 0, "{table} has its haex-crdt triggers");
+    }
 }
 
 /// A vault records the digest of each migration it applied and refuses to open once the content
