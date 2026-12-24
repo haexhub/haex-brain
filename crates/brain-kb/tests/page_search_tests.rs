@@ -7,7 +7,7 @@ mod common;
 use brain_core::actor::{AccessLevel, Actor};
 use brain_core::ids::{ClaimId, PageId};
 use brain_kb::page_search::{
-    ask_with_prose, find_pages, search_with_prose, PageFilter, ONLY_PROSE_GAP,
+    ask_with_prose, find_pages, search_with_prose, FoundPage, PageFilter, PageMatch, ONLY_PROSE_GAP,
 };
 use brain_kb::pages::add_page;
 use brain_kb::read::{ask, search, Query};
@@ -79,11 +79,22 @@ fn titles(pages: &[StoredPage]) -> Vec<&str> {
     pages.iter().map(|page| page.title.as_str()).collect()
 }
 
+fn found_titles(pages: &[FoundPage]) -> Vec<&str> {
+    pages
+        .iter()
+        .map(|found| found.page.title.as_str())
+        .collect()
+}
+
+fn matches(pages: &[FoundPage]) -> Vec<PageMatch> {
+    pages.iter().map(|found| found.matched).collect()
+}
+
 fn ids(views: &[ClaimView]) -> Vec<ClaimId> {
     views.iter().map(|view| view.claim.id).collect()
 }
 
-fn find(wiki: &Wiki, filter: PageFilter<'_>) -> Vec<StoredPage> {
+fn find(wiki: &Wiki, filter: PageFilter<'_>) -> Vec<FoundPage> {
     wiki.test
         .read(|db| find_pages(db, &wiki.world.env(), &Actor::User, filter))
         .unwrap()
@@ -96,17 +107,27 @@ fn find_pages_by_tag_and_property_lists_the_pages_whose_heads_match_by_title() {
         tag: Some(tag),
         ..PageFilter::default()
     };
-    assert_eq!(titles(&find(&wiki, tag("physik"))), ["Notizen", "Pendel"]);
-    assert_eq!(titles(&find(&wiki, tag("#Physik"))), ["Notizen", "Pendel"]);
-    assert_eq!(titles(&find(&wiki, tag("mechanik"))), ["Wagen"]);
+    assert_eq!(
+        found_titles(&find(&wiki, tag("physik"))),
+        ["Notizen", "Pendel"]
+    );
+    assert_eq!(
+        matches(&find(&wiki, tag("physik"))),
+        [PageMatch::Filter, PageMatch::Filter]
+    );
+    assert_eq!(
+        found_titles(&find(&wiki, tag("#Physik"))),
+        ["Notizen", "Pendel"]
+    );
+    assert_eq!(found_titles(&find(&wiki, tag("mechanik"))), ["Wagen"]);
     assert!(find(&wiki, tag("unbekannt")).is_empty());
 
     let property = |value| PageFilter {
         property: Some(("status", value)),
         ..PageFilter::default()
     };
-    assert_eq!(titles(&find(&wiki, property("entwurf"))), ["Pendel"]);
-    assert_eq!(titles(&find(&wiki, property("fertig"))), ["Notizen"]);
+    assert_eq!(found_titles(&find(&wiki, property("entwurf"))), ["Pendel"]);
+    assert_eq!(found_titles(&find(&wiki, property("fertig"))), ["Notizen"]);
 }
 
 #[test]
@@ -117,7 +138,7 @@ fn find_pages_combines_filters_and_narrows_to_one_expert() {
         property: Some(("status", "fertig")),
         ..PageFilter::default()
     };
-    assert_eq!(titles(&find(&wiki, both)), ["Notizen"]);
+    assert_eq!(found_titles(&find(&wiki, both)), ["Notizen"]);
 
     let other_expert = PageFilter {
         tag: Some("physik"),
@@ -131,7 +152,7 @@ fn find_pages_combines_filters_and_narrows_to_one_expert() {
         ..PageFilter::default()
     };
     assert_eq!(
-        titles(&find(&wiki, expert_only)),
+        found_titles(&find(&wiki, expert_only)),
         ["Doppelpendel", "Notizen", "Pendel"]
     );
 }
@@ -146,11 +167,16 @@ fn find_pages_by_terms_lists_title_matches_first_then_pages_whose_prose_matches(
     // "Doppelpendel" holds the word in its title only, "Pendel" in title and prose, "Notizen"
     // in its prose only.
     assert_eq!(
-        titles(&find(&wiki, terms("pendel"))),
+        found_titles(&find(&wiki, terms("pendel"))),
         ["Doppelpendel", "Pendel", "Notizen"]
     );
     assert_eq!(
-        titles(&find(&wiki, terms("Masse Kugel"))),
+        matches(&find(&wiki, terms("pendel"))),
+        [PageMatch::Title, PageMatch::Title, PageMatch::OwnText],
+        "a page found through its prose is marked as the owner's own text"
+    );
+    assert_eq!(
+        found_titles(&find(&wiki, terms("Masse Kugel"))),
         ["Notizen"],
         "every word must match"
     );
@@ -165,13 +191,13 @@ fn find_pages_by_terms_lists_title_matches_first_then_pages_whose_prose_matches(
         tag: Some("mechanik"),
         ..PageFilter::default()
     };
-    assert_eq!(titles(&find(&wiki, narrowed)), ["Wagen"]);
+    assert_eq!(found_titles(&find(&wiki, narrowed)), ["Wagen"]);
     let by_expert = PageFilter {
         terms: Some("Masse"),
         expert: Some("Physik"),
         ..PageFilter::default()
     };
-    assert_eq!(titles(&find(&wiki, by_expert)), ["Notizen"]);
+    assert_eq!(found_titles(&find(&wiki, by_expert)), ["Notizen"]);
 }
 
 #[test]
@@ -222,7 +248,7 @@ fn an_agent_may_find_pages_at_level_read_and_not_when_it_is_off() {
         .test
         .read(|db| find_pages(db, &wiki.world.env(), &reader, filter))
         .unwrap();
-    assert_eq!(titles(&found), ["Notizen", "Pendel"]);
+    assert_eq!(found_titles(&found), ["Notizen", "Pendel"]);
 
     let off = Actor::agent("aus", AccessLevel::Off).unwrap();
     let refused = wiki
