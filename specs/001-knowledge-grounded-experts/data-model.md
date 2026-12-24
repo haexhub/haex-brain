@@ -12,7 +12,7 @@ Entities, identifiers, relations and state transitions. Names follow the spec's 
 - **Removal** (FR-061): removed content leaves a synchronized `removed_content` row (`id`, `kind`, `removed_at`, `reason`) and a `removed_content_blob` mapping (`removed_content_id`, `sha256`) for the files of full copies that must be deleted on each device. The mapping retains hashes, never file contents, so replicas can remove local files even after snapshot resync removes full-copy rows; references to the content resolve to "removed".
 - **Synchronised vs local**: all tables below are synchronised across the user's devices (text and metadata only), including source-version fingerprints, quotes with their evidence excerpts and quote checks (FR-095), except the device-local `_no_sync` tables, which carry `vault_device_uuid`: `blob_location_no_sync` (which full-copy files this device holds) and `claim_fts_no_sync` (rebuildable full-text index). Full-copy files never synchronise by themselves (FR-093).
 - **Transient text**: fetched bytes and extracted text exist only in memory during the intake or re-check that fetched them; no table holds them except as a full copy (FR-006, FR-096).
-- **Actor**: every proposal, access, intake decision and run records an `Actor` (`user`, `assistant` with `model_identity_id`, or `agent` with a name and the permission granted), so other agents can be told apart (FR-091).
+- **Actor**: every proposal, intake decision and run records an `Actor` (`user`, `assistant` with `model_identity_id`, or `agent` with a name and the permission granted), so other agents can be told apart (FR-091).
 - **Language**: wiki text in German; every `quote` stays in the source language; `rendering` is marked machine-made.
 
 ## Wiki structure (Story 1)

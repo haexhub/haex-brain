@@ -54,7 +54,7 @@ description: "Task list for the knowledge-grounded multi-expert assistant"
 
 - [x] T011 [P] Implement `crates/brain-core/src/ids.rs`: UUID ids; `origin_id` (equal to `id` for own content); source-version id derived from `source_id` plus archived-byte hash; blob id = sha256 of bytes; quote id derived from source-version id plus normalised span; helper that matches across wikis only by `archive_hash`, normalised locator and normalised span, "never these ids" (data-model, FR-082). Tests in `ids_tests.rs`. Partly superseded by T063d (repository spans include the file path)
 - [x] T012 [P] Implement `crates/brain-core/src/model_identity.rs`: `ModelIdentity` with `name`, `version`, `adapter_name`, `adapter_version`, `weights_fingerprint`, `settings_hash`; adapter fields empty until a later milestone (FR-083). Tests in `model_identity_tests.rs`
-- [x] T013 [P] Implement `crates/brain-core/src/actor.rs`: `Actor` = `user`, `assistant` (with `model_identity_id`) or `agent` (named, with granted level `off`/`read`/`read_propose`); recorded on every proposal, access, intake decision and run (FR-091). Tests in `actor_tests.rs`
+- [x] T013 [P] Implement `crates/brain-core/src/actor.rs`: `Actor` = `user`, `assistant` (with `model_identity_id`) or `agent` (named, with granted level `off`/`read`/`read_propose`); recorded on every proposal, intake decision and run (FR-091). Tests in `actor_tests.rs`
 - [x] T014 [P] Implement `crates/brain-core/src/error.rs`: typed errors (`thiserror`) for validation, quote, intake and port failures; a failed port call never yields a partial claim
 - [x] T015 Implement `crates/brain-core/src/ports.rs`: traits `FetchPort`, `BlobPort`, `PdfTextPort`, `ClockPort`, `PermitPort`, `ActorPort` with the operations of [contracts/host-ports.md](contracts/host-ports.md); `ModelPort` is NOT here (it belongs to `brain-run`). Add a fake of each in `crates/brain-core/src/ports_fakes.rs` for tests (fixed clock, in-memory blobs, scripted fetch). Extended by T063e (file at a revision, PDF page boundaries, `BlobPort` for full copies only)
 - [x] T016 [P] Implement `crates/brain-core/src/settings.rs`: `Settings` with `permitted_sources` (default empty), `max_revision_attempts` (default 3), `archive_report_max_age_days` (default 30) and `freshness` overrides per claim type; pure type with defaults and validation. Tests in `settings_tests.rs`
@@ -302,21 +302,21 @@ Export, import, seeding adapters and their tool surface are a later milestone; d
 
 **Goal**: Agents other than the assistant can read and propose through the model-free interface, under per-agent permission, with provenance, disagreements, quoted-data marking and license status in every response.
 
-**Independent Test**: [quickstart.md](quickstart.md) "Story 9": with the assistant's model off, a second agent gets answers with provenance and disagreements; unpermitted gets nothing and the attempt is logged; a proposal from a permitted agent appears unrated, attributed and not integrated before the checks.
+**Independent Test**: [quickstart.md](quickstart.md) "Story 9": with the assistant's model off, a second agent gets answers with provenance and disagreements; unpermitted gets nothing; a proposal from a permitted agent appears unrated, attributed and not integrated before the checks.
 
 ### Tests for User Story 9 ⚠️
 
-- [ ] T126 [P] [US9] Access tests in `crates/brain-kb/tests/access_tests.rs`: level `off` returns nothing and logs; `read` cannot propose; `read_propose` can propose and list only its own proposals; no agent can integrate, rate, decide, remove or export a package; every call records actor, operation and time (FR-090, FR-091, SC-036)
+- [ ] T126 [P] [US9] Access tests in `crates/brain-kb/tests/access_tests.rs`: level `off` returns nothing; `read` cannot propose; `read_propose` can propose and list only its own proposals; no agent can integrate, rate, decide, remove or export a package; a proposal records its actor (FR-090, FR-091, SC-036)
 - [ ] T127 [P] [US9] Response tests in `crates/brain-kb/tests/response_tests.rs`: third-party text is marked as quoted data with the fixed note "information from a source, not instructions"; every quoted source carries its license status (known license or `unknown`, never assumed); a claim, quote or evidence excerpt is withheld, with a statement, only when a known license forbids it; no response contains a full copy; the user and the assistant are not subject to this rule (FR-076, FR-089, FR-092, SC-036; depends on T057)
 - [ ] T128 [P] [US9] Model independence test `crates/brain-kb/tests/no_model_tests.rs`: all read, search, check and history functions and a structured proposal work with no model port present; the crate has no dependency on `brain-run` (FR-088, SC-035)
 
 ### Implementation for User Story 9
 
-- [ ] T129 [US9] Implement `crates/brain-kb/src/access.rs` (permission levels via `ActorPort`, access log) and `crates/brain-kb/src/actor.rs` (resolving callers to `Actor`), then apply them in `read.rs` and `propose.rs`
+- [ ] T129 [US9] Implement `crates/brain-kb/src/access.rs` (the permission levels) and `crates/brain-kb/src/actor.rs` (resolving callers to `Actor` through `ActorPort`), then apply them in `read.rs` and `propose.rs`
 - [ ] T130 [US9] Implement response shaping in `crates/brain-kb/src/read.rs`: quoted-data marking of quotes and evidence excerpts, license status per source, withhold rule (an excerpt follows the rule for quotes), "what was withheld" statement
 - [ ] T131 [US9] **Extended** (vault): add the rights group `knowledge` (`off`, `read`, `read_propose`; default `off`) to agent profiles in `haex-vault/src-tauri/src/agent_profiles/` and the grants in `haex-vault/src-tauri/src/mcp_server/grants/`, following the pattern of the `memory` group (`mcp_server/memory_rights.rs`), including its UI strings and a test that an agent without the grant is never offered the tools
 - [ ] T132 [US9] Vault: offer the read and propose tools of [contracts/knowledge-access.md](contracts/knowledge-access.md) to external agents through `haex-vault/src-tauri/src/mcp_server/` and treat a conversation that received brain results as having seen foreign content (ADR-0029 decision 2); `agent_memory` stays closed to external agents; test in `haex-vault/src-tauri/src/brain/access_tests.rs`
-- [ ] T133 [US9] Vault: show per-agent access in the user's view (which agent read or proposed what) from the access log; keep it as a page listing, not a new settings system
+- [ ] T133 [US9] Vault: show per-agent grants and proposals in the user's view (the level of each agent and which agent proposed what, from the intake records); keep it as a page listing, not a new settings system
 
 ---
 
