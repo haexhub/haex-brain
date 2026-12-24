@@ -7,10 +7,10 @@
 use brain_core::credibility::{RatedBy, Rating};
 use brain_core::freshness::Freshness;
 use brain_core::ids::SourceId;
-use brain_core::intake::Content;
+use brain_core::intake::{Content, FrameBasis, FrameLink};
 use brain_core::package::license::LicenseStatus;
 use brain_core::ports::Timestamp;
-use brain_core::recheck::{LastVerification, RecheckReason, RecheckState};
+use brain_core::recheck::{LastVerification, RecheckReason, RecheckState, VerifiedBy};
 use brain_store::archive_report::ArchiveLocation;
 use brain_store::history_removal::RemovedMarker;
 use brain_store::time::to_text;
@@ -99,6 +99,41 @@ pub fn recheck_text(state: &RecheckState) -> String {
     }
 }
 
+/// The last successful verification: when, on which device, against which version and how
+/// (FR-093). A match in a full copy is told apart from one in the source fetched again.
+fn last_verified_json(verification: &LastVerification) -> Value {
+    json!({
+        "at": time(verification.at),
+        "device": verification.device,
+        "version": verification.version.to_string(),
+        "original_hash": verification.archive_hash.to_string(),
+        "by": match verification.by {
+            VerifiedBy::Intake => "intake",
+            VerifiedBy::FullCopy => "full_copy",
+            VerifiedBy::Refetch => "refetch",
+        },
+    })
+}
+
+/// When the source could not be fetched, if that is what the latest check found (FR-098).
+fn failed_attempt_at(state: &RecheckState) -> Option<String> {
+    match state {
+        RecheckState::Unreachable { attempted_at, .. } => Some(time(*attempted_at)),
+        RecheckState::Verified(_) | RecheckState::ToBeRechecked { .. } => None,
+    }
+}
+
+/// A frame of a claim and whether the source names it or it was worked out (FR-068).
+fn frame_json(link: &FrameLink) -> Value {
+    json!({
+        "frame": link.frame.to_string(),
+        "basis": match link.basis {
+            FrameBasis::StatedBySource => "stated_by_source",
+            FrameBasis::Inferred => "inferred",
+        },
+    })
+}
+
 pub fn warning_text(warning: &Warning) -> String {
     match warning {
         Warning::Expired { since } => format!("expired since {}", time(*since)),
@@ -174,6 +209,10 @@ pub fn origin_json(origin: &QuoteOrigin) -> Value {
             "rating": origin.rating.level.label(),
             "license": license_json(&origin.source.license),
         },
+        "primary_chain": origin.primary_chain.iter().map(|source| json!({
+            "id": source.id.to_string(),
+            "locator": source.locator,
+        })).collect::<Vec<_>>(),
         "version": {
             "id": version.id.to_string(),
             "original_hash": version.archive_hash.to_string(),
@@ -191,6 +230,8 @@ pub fn origin_json(origin: &QuoteOrigin) -> Value {
             "normalizer_version": extraction.fingerprint.normalizer_version(),
         },
         "recheck": recheck_text(&origin.recheck),
+        "last_verified": last_verified_json(origin.recheck.last_success()),
+        "failed_attempt_at": failed_attempt_at(&origin.recheck),
         "verified": origin.recheck.is_verified(),
         "verified_here": origin.verified_here,
         "removed_observations": origin.removed_observations.iter().map(removed_json).collect::<Vec<_>>(),
@@ -218,11 +259,15 @@ pub fn claim_json(view: &ClaimView) -> Value {
         "type": name(&claim.ty),
         "class": name(&claim.class),
         "kind": name(&claim.kind),
+        "fact_release": name(&claim.fact_release),
         "status": name(&claim.status),
+        "evidence_status": claim.evidence_status.as_ref().map(name),
+        "valid_from": claim.valid_from.map(time),
+        "valid_to": claim.valid_to.map(time),
         "recheck": claim.recheck,
         "content": content_json(view.content.as_ref()),
         "content_withheld": view.content_withheld.as_ref().map(Withheld::content_statement),
-        "frames": view.frames.iter().map(|f| f.frame.to_string()).collect::<Vec<_>>(),
+        "frames": view.frames.iter().map(frame_json).collect::<Vec<_>>(),
         "credibility": {
             "level": view.credibility.level.label(),
             "independent_sources": view.credibility.independent_sources,

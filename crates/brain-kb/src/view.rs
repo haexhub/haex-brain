@@ -46,8 +46,11 @@ pub struct QuoteOrigin {
     pub verified_here: bool,
     /// The current rating of the source; `unrated` when nobody rated it.
     pub rating: Rating,
-    /// The sources this one repeats, towards the primary source.
+    /// The sources this one repeats directly.
     pub relies_on: Vec<SourceId>,
+    /// Every source this one repeats, directly or through others, nearest first: the chain to
+    /// the primary source.
+    pub primary_chain: Vec<StoredSource>,
     /// Source versions observed by later checks and since permanently removed.
     pub removed_observations: Vec<RemovedMarker>,
     /// Only for a source version with a full copy.
@@ -249,19 +252,9 @@ pub fn claim_view(db: &mut impl Query, env: &Env<'_>, id: ClaimId) -> KbResult<C
         let QuoteView::Present(origin) = quote else {
             continue;
         };
-        let mut dependencies = origin.relies_on.clone();
-        let mut next = 0;
-        while next < dependencies.len() {
-            for dependency in source_repo::relies_on(db, dependencies[next])? {
-                if dependency != origin.source.id && !dependencies.contains(&dependency) {
-                    dependencies.push(dependency);
-                }
-            }
-            next += 1;
-        }
         nodes.push(SourceNode {
             id: origin.source.id,
-            relies_on: dependencies,
+            relies_on: origin.primary_chain.iter().map(|s| s.id).collect(),
             rating: origin.rating.clone(),
         });
     }
@@ -333,6 +326,7 @@ pub(crate) fn origin(
     let verified_here = recheck.is_verified() && last.device == env.device;
     let rating = current_rating(env, &source_repo::ratings(db, source.id)?, &version);
     let relies_on = source_repo::relies_on(db, source.id)?;
+    let primary_chain = primary_chain(db, source.id, &relies_on)?;
     let full_copy = match source_repo::full_copy(db, version.id)? {
         Some(copy) => {
             let held_here = source_repo::blob_location(db, env.device, &copy.original)?
@@ -355,10 +349,30 @@ pub(crate) fn origin(
         verified_here,
         rating,
         relies_on,
+        primary_chain,
         removed_observations,
         full_copy,
         withheld: None,
     })
+}
+
+/// The sources `source` repeats, directly or through others, each once and nearest first.
+fn primary_chain(
+    db: &mut impl Query,
+    source: SourceId,
+    direct: &[SourceId],
+) -> KbResult<Vec<StoredSource>> {
+    let mut ids = direct.to_vec();
+    let mut chain = Vec::new();
+    while let Some(id) = ids.get(chain.len()).copied() {
+        chain.push(source_repo::source(db, id)?);
+        for next in source_repo::relies_on(db, id)? {
+            if next != source && !ids.contains(&next) {
+                ids.push(next);
+            }
+        }
+    }
+    Ok(chain)
 }
 
 pub(crate) fn quote_record(quote: &StoredQuote, version: &StoredSourceVersion) -> QuoteRecord {
