@@ -7,32 +7,10 @@ mod common;
 
 use brain_store::db::Transactions;
 use brain_store::wiki_repo;
-use common::crdt::synced_tables;
 use common::fixtures::*;
 use common::page_versions::{heads, save, version_id, versions};
-use common::{TestDb, DEVICE, OTHER_DEVICE};
-use haex_crdt::ScanFilters;
-
-fn replica(name: &str) -> TestDb {
-    TestDb::with_devices(name, &[DEVICE, OTHER_DEVICE])
-}
-
-/// Sends every change `from` made to `to`, as the vault's sync does between two devices.
-fn sync(from: &TestDb, to: &TestDb) {
-    let mut changes = Vec::new();
-    for table in synced_tables() {
-        changes.extend(
-            from.db
-                .scan_table_for_local_changes(&table, None, ScanFilters::default())
-                .unwrap(),
-        );
-    }
-    let outcome = to.db.apply_remote_changes(changes).unwrap();
-    assert!(
-        outcome.report.applied > 0 || outcome.report.skipped_stale > 0,
-        "{outcome:?}"
-    );
-}
+use common::replicas::{replica, sync};
+use common::TestDb;
 
 /// Two replicas that share one wiki with the page `PAGE` and its first version `1`.
 fn replicas() -> (TestDb, TestDb) {

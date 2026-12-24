@@ -12,12 +12,7 @@ use rusqlite::Connection;
 fn seeded() -> Connection {
     let conn = plain_db();
     conn.execute_batch(
-        "CREATE TABLE haex_crdt_configs_no_sync (
-            key TEXT PRIMARY KEY NOT NULL,
-            type TEXT NOT NULL,
-            value TEXT NOT NULL
-         );
-         INSERT INTO haex_crdt_configs_no_sync (key, type, value)
+        "INSERT INTO haex_crdt_configs_no_sync (key, type, value)
          VALUES ('triggers_enabled', 'system', '1');
          INSERT INTO expert (id, name, domain_description) VALUES ('e1', 'Physik', 'x');
          INSERT INTO wiki (id, expert_id) VALUES ('w1', 'e1');

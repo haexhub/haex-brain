@@ -17,6 +17,12 @@ tables identified by other columns carry an `id` derived from them. `brain-store
 shared migrations with haex-crdt's own migration engine and triggers, at the tag the vault uses,
 in `crates/brain-store/tests/crdt_engine_tests.rs`.
 
+haex-crdt applies the rows of another device in the order of the table names, with
+`triggers_enabled` set to '0' in `haex_crdt_configs_no_sync`. A trigger of brain that looks at a
+row of another table holds only while that setting is not '0' (migration 0008), because the other
+row may come later in the same sync; `crates/brain-store/tests/replica_removal_tests.rs` tests it
+with two databases.
+
 Device-local `_no_sync` tables carry a hard foreign key to `known_devices` (ADR-0018), with one
 exception: `claim_fts_no_sync` is an FTS5 virtual table, which cannot carry a foreign key. Its
 device scope is a code-side check instead: every write in `crates/brain-store/src/fts.rs` first
