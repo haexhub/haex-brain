@@ -249,6 +249,7 @@ fn a_claim_carries_its_header_credibility_freshness_and_quotes() {
             "status",
             "recheck",
             "content",
+            "content_withheld",
             "frames",
             "credibility",
             "freshness",

@@ -8,7 +8,9 @@
 mod common;
 
 use brain_core::actor::{AccessLevel, Actor};
+use brain_core::claim::Value as ClaimValue;
 use brain_core::ids::{ClaimId, ModelIdentityId, SourceId};
+use brain_core::intake::Content;
 use brain_core::package::license::{KnownLicense, LicenseStatus};
 use brain_kb::full_copy::keep_full_copy;
 use brain_kb::json::claim_json;
@@ -132,6 +134,48 @@ fn a_known_license_that_forbids_quotation_withholds_quote_and_excerpt_from_an_ag
     assert!(!claim_json(&view)["content"].is_null());
     let text = claim_json(&view).to_string();
     assert!(!text.contains("mathematisches Pendel"), "{text}");
+}
+
+#[test]
+fn claim_content_that_repeats_the_withheld_words_is_withheld_too() {
+    let mut text_value = mass(0.5);
+    text_value.value = ClaimValue::Text(QUOTE.to_owned());
+    let mut steps_value = mass(0.5);
+    steps_value.value = ClaimValue::Steps(vec!["Messen.".to_owned(), QUOTE.to_lowercase()]);
+    for content in [
+        Content::FreeText(format!("Laut Quelle: {QUOTE}")),
+        Content::Structured(text_value),
+        Content::Structured(steps_value),
+    ] {
+        let f = fixture();
+        set_license(&f, &license("Alle Rechte vorbehalten", false));
+        let mut view = card(&f, &Actor::User);
+        view.content = Some(content);
+
+        let shown = claim_json(&view.clone().for_actor(&agent()));
+        assert!(shown["content"].is_null());
+        assert!(shown["content_withheld"].is_string());
+        assert!(!shown.to_string().contains("mathematisches"), "{shown}");
+
+        for actor in [Actor::User, assistant()] {
+            let shown = claim_json(&view.clone().for_actor(&actor));
+            assert!(!shown["content"].is_null());
+            assert!(shown["content_withheld"].is_null());
+        }
+    }
+}
+
+#[test]
+fn claim_content_in_own_words_stays_under_a_forbidding_license() {
+    let f = fixture();
+    set_license(&f, &license("Alle Rechte vorbehalten", false));
+    let mut view = card(&f, &Actor::User);
+    view.content = Some(Content::FreeText(
+        "Das Gewicht am Faden wiegt ein halbes Kilogramm.".to_owned(),
+    ));
+    let shown = claim_json(&view.for_actor(&agent()));
+    assert!(!shown["content"]["free_text"].is_null());
+    assert!(shown["content_withheld"].is_null());
 }
 
 #[test]

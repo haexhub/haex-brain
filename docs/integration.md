@@ -77,7 +77,10 @@ still built by the vault until T063y. Every answer counts as foreign content for
 Every quoted source carries its license in `source.license` (`known` with the name, or
 `unknown`). For an agent other than the assistant, a quote whose source has a known license that
 forbids quotation comes without its text and its evidence excerpt text, with a `withheld`
-statement instead; the vault passes the caller's `Actor` and does nothing more for this. Reads
+statement instead. A claim's content that repeats words of such a quote or excerpt is left out
+too, with `content_withheld`. The vault passes the caller's `Actor`; the claim card it puts into a
+`brain_propose` answer must come from `where_from`, which applies these rules, because
+`brain_kb::view::claim_view` does not. Reads
 by agents are not recorded; the proposals of an agent carry its name and level.
 No tool removes content permanently: that is the owner action of T068a.
 
