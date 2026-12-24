@@ -74,6 +74,11 @@ needs both the brain's `PermitPort` and the browser rights group of the built-in
 (host-ports rule 3); a source refused by either is reported as not permitted, a local file needs
 no grant. Answers are the views of `brain_kb::json` (T063w); the list of `brain_proposals` is
 still built by the vault until T063y. Every answer counts as foreign content for the conversation.
+Every quoted source carries its license in `source.license` (`known` with the name, or
+`unknown`). For an agent other than the assistant, a quote whose source has a known license that
+forbids quotation comes without its text and its evidence excerpt text, with a `withheld`
+statement instead; the vault passes the caller's `Actor` and does nothing more for this. Reads
+by agents are not recorded; the proposals of an agent carry its name and level.
 No tool removes content permanently: that is the owner action of T068a.
 
 ## Knowledge rights group

@@ -82,7 +82,7 @@ pub fn ask(
         } else {
             view
         };
-        found.push((relevance, view));
+        found.push((relevance, view.for_actor(actor)));
     }
     let claims = ordered(found);
     let gaps = if claims.is_empty() {
@@ -139,7 +139,7 @@ pub fn search(
     for (relevance, id) in hits {
         let view = with_expiry_warning(claim_view(db, env, id)?);
         if wiki.is_none_or(|wiki| view.page.wiki_id == wiki) {
-            found.push((relevance, view));
+            found.push((relevance, view.for_actor(actor)));
         }
     }
     Ok(ordered(found))
@@ -154,7 +154,7 @@ pub fn where_from(
     claim: ClaimId,
 ) -> KbResult<ClaimView> {
     require_read(actor, "show where a claim comes from")?;
-    Ok(with_expiry_warning(claim_view(db, env, claim)?))
+    Ok(with_expiry_warning(claim_view(db, env, claim)?).for_actor(actor))
 }
 
 /// One quote with its provenance and re-check state, as recorded.
@@ -166,7 +166,9 @@ pub fn quote_origin(
 ) -> KbResult<QuoteView> {
     require_read(actor, "show a quote")?;
     Ok(match wiki_repo::quote(db, quote)? {
-        QuoteRef::Present(quote) => QuoteView::Present(Box::new(origin(db, env, *quote)?)),
+        QuoteRef::Present(quote) => {
+            QuoteView::Present(Box::new(origin(db, env, *quote)?.for_actor(actor)))
+        }
         QuoteRef::Removed(marker) => QuoteView::Removed(marker),
     })
 }

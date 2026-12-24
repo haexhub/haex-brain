@@ -2,11 +2,13 @@
 //! evidence and provenance; the computed credibility with its explanation, the freshness and the
 //! warnings a reader must see (FR-011, FR-049, FR-093).
 
+use brain_core::actor::Actor;
 use brain_core::claim::Claim;
 use brain_core::credibility::{claim_credibility, ClaimCredibility, RatedBy, Rating, SourceNode};
 use brain_core::freshness::{Basis, Freshness};
 use brain_core::ids::{BlobId, ClaimId, SourceId};
 use brain_core::intake::{Content, FrameLink};
+use brain_core::package::license::may_share_excerpt;
 use brain_core::ports::Timestamp;
 use brain_core::recheck::{
     recheck_state, CheckResult, QuoteRecord, RecheckState, RecordedCheck, StoredCheck,
@@ -49,6 +51,43 @@ pub struct QuoteOrigin {
     pub removed_observations: Vec<RemovedMarker>,
     /// Only for a source version with a full copy.
     pub full_copy: Option<FullCopyState>,
+    /// Set when the text of the quote and of its evidence excerpt was left out of this view
+    /// because a known license of the source forbids quotation (FR-076, FR-089).
+    pub withheld: Option<Withheld>,
+}
+
+/// What was left out of a quote and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Withheld {
+    /// The name of the known license that forbids quotation.
+    pub license: String,
+}
+
+impl Withheld {
+    /// The statement a response makes about what it left out.
+    pub fn statement(&self) -> String {
+        format!(
+            "quote and evidence excerpt withheld: the license {} of the source forbids quotation",
+            self.license
+        )
+    }
+}
+
+impl QuoteOrigin {
+    /// The origin as `actor` may see it. An agent other than the assistant gets no quote text
+    /// and no evidence excerpt text when a known license of the source forbids quotation; an
+    /// unknown license blocks nothing. The user and the assistant see everything.
+    #[must_use]
+    pub fn for_actor(mut self, actor: &Actor) -> Self {
+        if matches!(actor, Actor::Agent { .. }) && !may_share_excerpt(&self.source.license) {
+            self.quote.text.clear();
+            self.quote.excerpt.text.clear();
+            self.withheld = Some(Withheld {
+                license: self.source.license.statement().to_owned(),
+            });
+        }
+        self
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -87,6 +126,20 @@ impl ClaimView {
             QuoteView::Present(origin) => Some(origin.as_ref()),
             QuoteView::Removed(_) => None,
         })
+    }
+
+    /// The claim as `actor` may see it, see [`QuoteOrigin::for_actor`].
+    #[must_use]
+    pub fn for_actor(mut self, actor: &Actor) -> Self {
+        self.quotes = self
+            .quotes
+            .into_iter()
+            .map(|quote| match quote {
+                QuoteView::Present(origin) => QuoteView::Present(Box::new(origin.for_actor(actor))),
+                removed @ QuoteView::Removed(_) => removed,
+            })
+            .collect();
+        self
     }
 }
 
@@ -216,6 +269,7 @@ pub(crate) fn origin(
         relies_on,
         removed_observations,
         full_copy,
+        withheld: None,
     })
 }
 

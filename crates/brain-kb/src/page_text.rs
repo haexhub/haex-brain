@@ -121,7 +121,15 @@ pub fn open_page(
     let mut states: BTreeMap<ClaimId, ReferenceState> = BTreeMap::new();
     let mut heads = Vec::new();
     for head in wiki_repo::heads(db, page)? {
-        heads.push(version_view(db, env, rules, &stored, head, &mut states)?);
+        heads.push(version_view(
+            db,
+            env,
+            actor,
+            rules,
+            &stored,
+            head,
+            &mut states,
+        )?);
     }
     let mut backlinks = Vec::new();
     for link in wiki_repo::backlinks(db, page)? {
@@ -187,6 +195,7 @@ pub fn page_history(
 fn version_view(
     db: &mut impl Query,
     env: &Env<'_>,
+    actor: &Actor,
     rules: &SentenceRules,
     page: &StoredPage,
     version: StoredPageVersion,
@@ -195,7 +204,7 @@ fn version_view(
     let parsed = parse(version.text.as_deref().unwrap_or_default(), rules)?;
     for reference in &parsed.claim_refs {
         if let Entry::Vacant(slot) = states.entry(reference.claim_id) {
-            slot.insert(reference_state(db, env, reference.claim_id)?);
+            slot.insert(reference_state(db, env, actor, reference.claim_id)?);
         }
     }
     let statements = parsed
@@ -242,9 +251,14 @@ fn version_view(
     })
 }
 
-fn reference_state(db: &mut impl Query, env: &Env<'_>, claim: ClaimId) -> KbResult<ReferenceState> {
+fn reference_state(
+    db: &mut impl Query,
+    env: &Env<'_>,
+    actor: &Actor,
+    claim: ClaimId,
+) -> KbResult<ReferenceState> {
     match claim_view(db, env, claim) {
-        Ok(view) => Ok(ReferenceState::Present(Box::new(view))),
+        Ok(view) => Ok(ReferenceState::Present(Box::new(view.for_actor(actor)))),
         Err(KbError::Store(StoreError::NotFound { .. })) => Ok(ReferenceState::Missing),
         Err(error) => Err(error),
     }

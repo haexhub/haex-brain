@@ -3,6 +3,7 @@
 //! user, the assistant or another agent, uses the same operations, limited only by its level.
 
 pub mod access;
+pub mod actor;
 pub mod env;
 pub mod error;
 pub mod full_copy;

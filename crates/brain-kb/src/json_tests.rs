@@ -282,6 +282,7 @@ fn a_quote_origin_carries_its_evidence_fingerprints_and_recheck_state() {
             "text",
             "language",
             "note",
+            "withheld",
             "excerpt",
             "page",
             "path",
