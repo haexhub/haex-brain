@@ -225,3 +225,23 @@ fn a_raw_element_inside_a_template_does_not_hide_the_text_after_the_template() {
     let page = "<template><script>var t = \"<template>\";</script></template><p>Danach.</p>";
     assert_eq!(html_to_text(page), "Danach.");
 }
+
+#[test]
+fn an_element_that_closes_itself_in_xhtml_or_svg_hides_nothing_after_it() {
+    for element in ["template", "style", "script"] {
+        let page = format!("<p>Eins <{element}/> zwei.</p>");
+        assert_eq!(xhtml_to_text(&page), "Eins zwei.", "{element}");
+        let page = format!("<p>Eins <svg><{element}/></svg> zwei.</p>");
+        assert_eq!(html_to_text(&page), "Eins zwei.", "{element}");
+    }
+    assert_eq!(
+        xhtml_to_text("<pre/><p>Eins\n  zwei.</p>"),
+        "Eins zwei.",
+        "no preformatted text is open"
+    );
+    assert_eq!(
+        html_to_text("<p>Eins<svg/><script/>var x;</script> zwei.</p>"),
+        "Eins zwei.",
+        "after the svg the page is HTML again"
+    );
+}
