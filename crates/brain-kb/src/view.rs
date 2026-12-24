@@ -3,7 +3,7 @@
 //! warnings a reader must see (FR-011, FR-049, FR-093).
 
 use brain_core::actor::Actor;
-use brain_core::claim::{Claim, Value};
+use brain_core::claim::{Atom, Claim, Value};
 use brain_core::credibility::{claim_credibility, ClaimCredibility, RatedBy, Rating, SourceNode};
 use brain_core::freshness::{Basis, Freshness};
 use brain_core::ids::{BlobId, ClaimId, SourceId};
@@ -104,16 +104,36 @@ impl QuoteOrigin {
     }
 }
 
-/// The parts of a claim's content that are written out in words and so can repeat a source.
-fn content_texts(content: &Content) -> Vec<&str> {
-    match content {
-        Content::FreeText(text) => vec![text],
-        Content::Structured(value) => match &value.value {
-            Value::Text(text) | Value::Expression(text) => vec![text],
-            Value::Steps(steps) => steps.iter().map(String::as_str).collect(),
-            Value::Measure(_) | Value::Term(_) | Value::Date(_) | Value::Order { .. } => Vec::new(),
-        },
+/// The parts of a claim's content that are written out in words and so can repeat a source:
+/// each name and text on its own, the steps of a procedure together.
+fn content_texts(content: &Content) -> Vec<String> {
+    let value = match content {
+        Content::FreeText(text) => return vec![text.clone()],
+        Content::Structured(value) => value,
+    };
+    let mut atoms: Vec<&Atom> = std::iter::once(&value.subject)
+        .chain(&value.property)
+        .chain(&value.scope)
+        .chain(&value.qualifiers)
+        .collect();
+    let mut texts = Vec::new();
+    match &value.value {
+        Value::Text(text) | Value::Expression(text) => texts.push(text.clone()),
+        Value::Steps(steps) => texts.push(steps.join(" ")),
+        Value::Order { other, .. } => atoms.push(other),
+        Value::Measure(_) | Value::Term(_) | Value::Date(_) => {}
     }
+    texts.extend(
+        value
+            .position
+            .iter()
+            .map(|position| position.holder.clone()),
+    );
+    texts.extend(atoms.into_iter().filter_map(|atom| match atom {
+        Atom::Surface(surface) => Some(surface.clone()),
+        Atom::Term(_) | Atom::Measure(_) | Atom::Version(_) => None,
+    }));
+    texts
 }
 
 /// The fewest and the most words in a row that count as repeating a source.
