@@ -239,7 +239,7 @@ enum Element {
 }
 
 /// Spellings of the license elements in English, German and the short form.
-const ELEMENTS: [(&[&str], Element); 18] = [
+const ELEMENTS: [(&[&str], Element); 21] = [
     (&["by"], Element::By),
     (&["attribution"], Element::By),
     (&["namensnennung"], Element::By),
@@ -247,6 +247,8 @@ const ELEMENTS: [(&[&str], Element); 18] = [
     (&["noncommercial"], Element::NonCommercial),
     (&["non", "commercial"], Element::NonCommercial),
     (&["nicht", "kommerziell"], Element::NonCommercial),
+    // The names on the German deeds write these as one word.
+    (&["nichtkommerziell"], Element::NonCommercial),
     (&["sa"], Element::ShareAlike),
     (&["sharealike"], Element::ShareAlike),
     (&["share", "alike"], Element::ShareAlike),
@@ -261,6 +263,8 @@ const ELEMENTS: [(&[&str], Element); 18] = [
     (&["no", "derivative", "works"], Element::NoDerivatives),
     (&["keine", "bearbeitungen"], Element::NoDerivatives),
     (&["keine", "bearbeitung"], Element::NoDerivatives),
+    (&["keinebearbeitungen"], Element::NoDerivatives),
+    (&["keinebearbeitung"], Element::NoDerivatives),
 ];
 
 fn starts_with(words: &[String], phrase: &[&str]) -> bool {
