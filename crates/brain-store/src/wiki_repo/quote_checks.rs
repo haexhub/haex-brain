@@ -11,11 +11,10 @@ use haex_crdt::CrdtTransaction;
 use rusqlite::params;
 use uuid::Uuid;
 
-use super::quotes::read_quote;
+use super::quotes::{quote_ref, QuoteRef};
 use crate::codec::{timestamp, uuid};
 use crate::db::Query;
 use crate::error::{invalid, not_found, StoreError, StoreResult};
-use crate::history_removal::removal_marker;
 use crate::source_repo::{extraction, source_version};
 use crate::time;
 
@@ -49,14 +48,15 @@ pub struct StoredQuoteCheck {
 /// with its archive hash, and an extraction of that version.
 pub fn add_quote_check(tx: &mut CrdtTransaction<'_>, new: &NewQuoteCheck<'_>) -> StoreResult<()> {
     let quote_id = new.quote.to_string();
-    let Some(quote) = read_quote(tx, &quote_id)? else {
-        return Err(match removal_marker(tx, &quote_id)? {
-            Some(_) => StoreError::Removed {
+    let quote = match quote_ref(tx, &quote_id)? {
+        Some(QuoteRef::Present(quote)) => quote,
+        Some(QuoteRef::Removed(_)) => {
+            return Err(StoreError::Removed {
                 what: "quote",
                 id: quote_id,
-            },
-            None => not_found("quote", quote_id),
-        });
+            })
+        }
+        None => return Err(not_found("quote", quote_id)),
     };
     let observed = match &new.check.result {
         CheckResult::Verified { extraction }

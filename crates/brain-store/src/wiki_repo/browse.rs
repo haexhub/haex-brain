@@ -8,12 +8,11 @@ use brain_core::intake::{FrameBasis, FrameLink};
 use rusqlite::{params, Row};
 use uuid::Uuid;
 
-use super::quotes::{read_quote, QuoteRef};
+use super::quotes::{quote_ref, QuoteRef};
 use super::{claim_from, PageKind, CLAIM_COLUMNS};
 use crate::codec::{parse_enum, uuid};
 use crate::db::Query;
 use crate::error::{not_found, StoreError, StoreResult};
-use crate::history_removal::removal_marker;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredExpert {
@@ -170,12 +169,5 @@ pub fn claims_citing_quote(db: &mut impl Query, quote: QuoteId) -> StoreResult<V
 
 /// One quote: present, or permanently removed (FR-061); an id that was never stored is not found.
 pub fn quote(db: &mut impl Query, id: QuoteId) -> StoreResult<QuoteRef> {
-    let text = id.to_string();
-    if let Some(quote) = read_quote(db, &text)? {
-        return Ok(QuoteRef::Present(Box::new(quote)));
-    }
-    match removal_marker(db, &text)? {
-        Some(marker) => Ok(QuoteRef::Removed(marker)),
-        None => Err(not_found("quote", id)),
-    }
+    quote_ref(db, &id.to_string())?.ok_or_else(|| not_found("quote", id))
 }

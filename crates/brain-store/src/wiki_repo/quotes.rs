@@ -303,7 +303,7 @@ fn quote_from(row: &Row<'_>) -> rusqlite::Result<StoreResult<StoredQuote>> {
 }
 
 /// The quote `id`, if it is stored.
-pub(crate) fn read_quote(db: &mut impl Query, id: &str) -> StoreResult<Option<StoredQuote>> {
+fn read_quote(db: &mut impl Query, id: &str) -> StoreResult<Option<StoredQuote>> {
     db.query_row(
         &format!(
             "SELECT {QUOTE_COLUMNS} FROM quote q
@@ -333,6 +333,27 @@ pub fn quotes_of_source(db: &mut impl Query, source: SourceId) -> StoreResult<Ve
     .collect()
 }
 
+/// A reference to the quote `id`: present, removed, or `None` where it was never stored. A quote
+/// another device took from a version while this one removed that version arrives after the
+/// removal, without a marker of its own; it reads "removed" with the marker of its extraction.
+pub(crate) fn quote_ref(db: &mut impl Query, id: &str) -> StoreResult<Option<QuoteRef>> {
+    if let Some(quote) = read_quote(db, id)? {
+        return Ok(Some(QuoteRef::Present(Box::new(quote))));
+    }
+    if let Some(marker) = removal_marker(db, id)? {
+        return Ok(Some(QuoteRef::Removed(marker)));
+    }
+    let extraction: Option<String> = db.query_row(
+        "SELECT source_extraction_id FROM quote WHERE id = ?1",
+        &[&id],
+        |row| row.get(0),
+    )?;
+    Ok(match extraction {
+        Some(extraction) => removal_marker(db, &extraction)?.map(QuoteRef::Removed),
+        None => None,
+    })
+}
+
 /// The quotes a claim cites, by quote id. A quote that was permanently removed is returned as
 /// [`QuoteRef::Removed`] with its marker, so the reference reads "removed" instead of breaking.
 pub fn quotes_of_claim(db: &mut impl Query, claim: ClaimId) -> StoreResult<Vec<QuoteRef>> {
@@ -343,16 +364,10 @@ pub fn quotes_of_claim(db: &mut impl Query, claim: ClaimId) -> StoreResult<Vec<Q
     )?;
     ids.iter()
         .map(|id| {
-            if let Some(quote) = read_quote(db, id)? {
-                return Ok(QuoteRef::Present(Box::new(quote)));
-            }
-            match removal_marker(db, id)? {
-                Some(marker) => Ok(QuoteRef::Removed(marker)),
-                None => Err(StoreError::Corrupt {
-                    field: "claim_quote.quote_id",
-                    reason: format!("{id} is neither stored nor recorded as removed"),
-                }),
-            }
+            quote_ref(db, id)?.ok_or_else(|| StoreError::Corrupt {
+                field: "claim_quote.quote_id",
+                reason: format!("{id} is neither stored nor recorded as removed"),
+            })
         })
         .collect()
 }

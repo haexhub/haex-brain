@@ -11,7 +11,7 @@ use brain_core::ports_fakes::MemoryBlobs;
 use brain_core::quote::{extraction_fingerprint, ExtractedText};
 use brain_store::db::Transactions;
 use brain_store::history_removal::{
-    remove_permanently, OwnerRemoval, RemovalTarget,
+    dangling_references, remove_permanently, OwnerRemoval, RemovalTarget,
 };
 use brain_store::source_repo::{self, NewExtraction, NewSource, NewSourceVersion};
 use brain_store::source_repo::{NewFullCopy, SourceKind, SourceType, StoredBlob};
@@ -212,5 +212,25 @@ fn a_local_delete_without_a_removal_record_is_still_refused() {
 fn quotes(test: &TestDb, claim: u128) -> Vec<QuoteRef> {
     test.read(|db| wiki_repo::quotes_of_claim(db, claim_id(claim)))
         .unwrap()
+}
+
+/// One device removes the version while the other, offline, cites a new passage of it.
+#[test]
+fn a_quote_that_arrives_after_its_version_was_removed_reads_removed() {
+    let (a, version) = seeded();
+    add_structured_claim(&a, version, 100, 0.5);
+    let b = replica("late-b");
+    sync(&a, &b);
+    add_free_text_claim(&b, version, 101, "Pendel sind schön.");
+    remove(&a, RemovalTarget::SourceVersion(version));
+
+    sync(&b, &a);
+
+    let cited = quotes(&a, 101);
+    let [QuoteRef::Removed(marker)] = &cited[..] else {
+        panic!("the late quote reads removed: {cited:?}");
+    };
+    assert_eq!(marker.reason, "asked");
+    assert_eq!(a.read(|db| dangling_references(db)).unwrap(), Vec::new());
 }
 
