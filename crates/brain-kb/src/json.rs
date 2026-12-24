@@ -8,6 +8,7 @@ use brain_core::credibility::{RatedBy, Rating};
 use brain_core::freshness::Freshness;
 use brain_core::ids::SourceId;
 use brain_core::intake::Content;
+use brain_core::package::license::LicenseStatus;
 use brain_core::ports::Timestamp;
 use brain_core::recheck::{LastVerification, RecheckReason, RecheckState};
 use brain_store::archive_report::ArchiveLocation;
@@ -19,7 +20,7 @@ use serde_json::{json, Value};
 use crate::full_copy::{FullCopyOutcome, FullCopyResult};
 use crate::ratings::SourceRating;
 use crate::sources::FetchedSource;
-use crate::view::{ClaimView, QuoteOrigin, QuoteView, Warning, QUOTED_NOTE};
+use crate::view::{ClaimView, QuoteOrigin, QuoteView, Warning, Withheld, QUOTED_NOTE};
 
 mod page_text;
 mod proposal;
@@ -139,15 +140,26 @@ pub fn removed_json(marker: &RemovedMarker) -> Value {
     }})
 }
 
+/// The license of a source as it is stated to a reader: its name when it is known, otherwise
+/// `unknown`; an unknown license is never replaced by an assumed one (FR-076).
+fn license_json(license: &LicenseStatus) -> Value {
+    match license {
+        LicenseStatus::Known(known) => json!({ "status": "known", "name": known.name }),
+        LicenseStatus::Unknown => json!({ "status": "unknown", "name": null }),
+    }
+}
+
 pub fn origin_json(origin: &QuoteOrigin) -> Value {
     let (quote, version, extraction) = (&origin.quote, &origin.version, &origin.extraction);
+    let withheld = origin.withheld.as_ref();
     json!({
         "id": quote.id.to_string(),
-        "text": quote.text,
+        "text": withheld.is_none().then_some(&quote.text),
         "language": quote.language,
         "note": QUOTED_NOTE,
+        "withheld": withheld.map(Withheld::statement),
         "excerpt": {
-            "text": quote.excerpt.text,
+            "text": withheld.is_none().then_some(&quote.excerpt.text),
             "start": quote.excerpt.span.start(),
             "end": quote.excerpt.span.end(),
             "cut": quote.excerpt.cut.as_str(),
@@ -160,6 +172,7 @@ pub fn origin_json(origin: &QuoteOrigin) -> Value {
             "locator": origin.source.locator,
             "type": name(&origin.source.ty),
             "rating": origin.rating.level.label(),
+            "license": license_json(&origin.source.license),
         },
         "version": {
             "id": version.id.to_string(),
