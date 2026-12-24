@@ -311,3 +311,11 @@ fn the_second_of_two_adjacent_iso_dates_is_supported() {
     let quote = "Die Migration begann 2020-01 2021-02 wurde sie abgeschlossen.";
     run(&on("Migration", 2020, Some(1), None), quote, "de").unwrap();
 }
+
+#[test]
+fn an_order_belongs_to_the_event_in_the_clause_of_its_cue() {
+    let quote = "The compiler was announced, the runtime was released before the library.";
+    let claim = |subject| order(subject, OrderRelation::Before, "library");
+    run(&claim("runtime"), quote, "en").unwrap();
+    assert!(run(&claim("compiler"), quote, "en").is_err());
+}

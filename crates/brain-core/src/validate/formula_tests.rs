@@ -222,3 +222,15 @@ fn a_supported_repetition_of_a_formula_wins_over_the_first_one() {
     claim.scope = vec![surface("komplexe Zahlen")];
     assert!(run(&claim, quote, "de").is_err());
 }
+
+#[test]
+fn a_relation_left_out_of_the_quoted_expression_is_a_truncation() {
+    for quote in [
+        "Here 0 < T = 2π holds.",
+        "Here T = 2π ≈ 6 holds.",
+        "Here T = 2π ± 1 holds.",
+    ] {
+        assert!(run(&formula("T = 2π"), quote, "en").is_err(), "{quote}");
+    }
+    run(&formula("0 < T = 2π"), "Here 0 < T = 2π holds.", "en").unwrap();
+}

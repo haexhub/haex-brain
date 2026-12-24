@@ -8,12 +8,19 @@ use super::support::{check_conditions, parts, within, Anchors};
 use super::view::QuoteView;
 use super::{Checked, Validator};
 use crate::claim::{ClaimType, StructuredValue, Value};
+use crate::lang::Quantity;
 
 #[cfg(test)]
 #[path = "procedure_tests.rs"]
 mod procedure_tests;
 
 pub struct Procedure;
+
+/// The quantities whose number stands in `place`.
+fn quantities_in<'v>(view: &'v QuoteView<'_>, place: &Range<usize>) -> Vec<&'v Quantity> {
+    let starts_in = |quantity: &&Quantity| place.contains(&quantity.start);
+    view.quantities.iter().filter(starts_in).collect()
+}
 
 impl Validator for Procedure {
     fn claim_type(&self) -> ClaimType {
@@ -44,16 +51,14 @@ impl Validator for Procedure {
                 .phrase(step)
                 .into_iter()
                 .filter(|place| {
-                    let quoted: Vec<_> = view
-                        .quantities
-                        .iter()
-                        .filter(|quantity| {
-                            quantity.start >= place.start && quantity.end <= place.end
-                        })
-                        .collect();
+                    let quoted = quantities_in(view, place);
                     let values_match = quoted.len() == step_numbers.len()
                         && quoted.iter().zip(&step_numbers).all(|(quantity, number)| {
-                            quantity.value.to_bits() == number.value.to_bits()
+                            // The word after a bare number (`add 5 and stir`) is read as an
+                            // unknown unit; it does not belong to the step.
+                            let whole = quantity.end <= place.end
+                                || quantity.unit_text.is_none() && quantity.uncertainty.is_none();
+                            whole && quantity.value.to_bits() == number.value.to_bits()
                         });
                     let first_step = placed.is_empty();
                     let introduced = !first_step
@@ -101,11 +106,9 @@ impl Validator for Procedure {
                 region: view.clause_of(step.start),
                 spans: vec![step.clone()],
                 carried: carried.clone(),
-                numeric_value: view
-                    .quantities
-                    .iter()
-                    .find(|quantity| quantity.start >= step.start && quantity.end <= step.end)
-                    .map(|quantity| quantity.start..quantity.end),
+                numeric_value: quantities_in(view, step)
+                    .first()
+                    .map(|quantity| quantity.start..quantity.end.min(step.end)),
             })
             .collect();
         Ok(Checked {

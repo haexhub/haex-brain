@@ -31,6 +31,20 @@ fn written(view: &QuoteView<'_>, index: usize) -> String {
     view.text[quantity.start..quantity.end].to_owned()
 }
 
+/// The text of `3–5 kg` when the quantity at `index` is one of its ends. An end of a range is a
+/// limit of the value, not the value.
+fn range_around(view: &QuoteView<'_>, index: usize) -> Option<String> {
+    let range = |first: usize| {
+        let (low, high) = (view.quantities.get(first)?, view.quantities.get(first + 1)?);
+        let after = view.text[low.end..high.end].trim_start();
+        let upper = after.strip_prefix(['-', '−', '–'])?.trim_start();
+        upper
+            .starts_with(|c: char| c.is_ascii_digit())
+            .then(|| view.text[low.start..high.end].to_owned())
+    };
+    range(index).or_else(|| range(index.checked_sub(1)?))
+}
+
 /// Why no number of the quote is the claimed value, from the most specific cause.
 fn mismatch(
     view: &QuoteView<'_>,
@@ -98,12 +112,19 @@ impl Validator for MeasuredValue {
         for quantity in &view.quantities {
             comparisons.push(compare(view, measure, quantity).map_err(|f| vec![f])?);
         }
-        let candidates: Vec<Range<usize>> = view
-            .quantities
+        let same = |index: &usize| comparisons[*index] == Comparison::Same;
+        let (ends, single): (Vec<usize>, Vec<usize>) = (0..comparisons.len())
+            .filter(same)
+            .partition(|index| range_around(view, *index).is_some());
+        if single.is_empty() && !ends.is_empty() {
+            return Err(vec![ValidationFailure::ValueMismatch {
+                claimed: claimed_text(measure),
+                found: ends.iter().filter_map(|i| range_around(view, *i)).collect(),
+            }]);
+        }
+        let candidates: Vec<Range<usize>> = single
             .iter()
-            .zip(&comparisons)
-            .filter(|(_, c)| **c == Comparison::Same)
-            .map(|(q, _)| q.start..q.end)
+            .map(|index| view.quantities[*index].start..view.quantities[*index].end)
             .collect();
         if candidates.is_empty() {
             if let Some(unit) = view

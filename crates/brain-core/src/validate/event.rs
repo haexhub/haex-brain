@@ -34,9 +34,15 @@ fn cues(view: &QuoteView<'_>, relation: OrderRelation) -> Vec<Range<usize>> {
         .collect()
 }
 
-/// `a cue b` or `cue b ... a`: the sentence says that `a` stands to `b` as the cue does.
-fn states(a: &Range<usize>, cue: &Range<usize>, b: &Range<usize>, leading: bool) -> bool {
-    (a.end <= cue.start && cue.end <= b.start)
+/// `a cue b` or `cue b ... a`: the sentence says that `a` stands to `b` as the cue does. In the
+/// first order `a` stands in the clause of the cue; in an earlier clause it is another event than
+/// the one the cue places.
+fn states(view: &QuoteView<'_>, a: &Range<usize>, cue: &Range<usize>, b: &Range<usize>) -> bool {
+    let sentence = view.sentence_of(cue.start);
+    let leading = view.text[sentence.start..cue.start].trim().is_empty();
+    (a.end <= cue.start
+        && cue.end <= b.start
+        && view.clause_of(a.start) == view.clause_of(cue.start))
         || (leading && cue.end <= b.start && b.end <= a.start)
 }
 
@@ -114,17 +120,13 @@ impl Validator for Event {
                             view.sentence_of(s.start) == view.sentence_of(o.start)
                                 && view.sentence_of(s.start) == view.sentence_of(cue.start)
                         };
-                        let leading = |cue: &Range<usize>| {
-                            let sentence = view.sentence_of(cue.start);
-                            view.text[sentence.start..cue.start].trim().is_empty()
-                        };
                         let cue = direct
                             .iter()
-                            .find(|c| same_sentence(c) && states(s, c, o, leading(c)))
+                            .find(|c| same_sentence(c) && states(view, s, c, o))
                             .or_else(|| {
                                 flipped
                                     .iter()
-                                    .find(|c| same_sentence(c) && states(o, c, s, leading(c)))
+                                    .find(|c| same_sentence(c) && states(view, o, c, s))
                             })?;
                         Some((s.clone(), o.clone(), cue.clone()))
                     })

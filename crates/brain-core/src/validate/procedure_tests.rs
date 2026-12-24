@@ -229,3 +229,19 @@ fn a_subject_may_introduce_several_step_clauses() {
     )
     .unwrap();
 }
+
+#[test]
+fn a_step_may_end_with_a_bare_number() {
+    let quote = "For the release add 5 and stir, then add 2 kg and wait.";
+    run(&steps(&["add 5", "stir"]), quote).unwrap();
+    assert!(
+        run(&steps(&["add 2"]), quote).is_err(),
+        "the unit is cut off"
+    );
+    let quote = "For the release add about 5 and stir.";
+    let found = run(&steps(&["5"]), quote).unwrap_err();
+    assert!(
+        matches!(&found[..], [ValidationFailure::HedgeDropped { .. }]),
+        "{found:?}"
+    );
+}

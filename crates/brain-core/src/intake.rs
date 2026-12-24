@@ -9,6 +9,8 @@
 mod checks;
 mod types;
 
+use std::collections::BTreeSet;
+
 use crate::actor::Actor;
 use crate::claim::{Claim, ClaimKind, ClaimStatus, ClaimType, FactRelease};
 use crate::error::{IntakeError, QuoteError};
@@ -175,7 +177,8 @@ pub fn intake(ctx: &Context<'_>, draft: Draft) -> Proposal {
 }
 
 impl Proposal {
-    pub fn new(draft: Draft) -> Self {
+    pub fn new(mut draft: Draft) -> Self {
+        drop_repeats(&mut draft);
         Self {
             draft,
             stage: Stage::Proposed,
@@ -269,6 +272,22 @@ impl Proposal {
         self.stage = Stage::Integrated;
         Ok(&*checked)
     }
+}
+
+/// A frame or an origin named twice counts once, as the store keeps one row for it. Where the
+/// two disagree on how the frame is known, the weaker basis holds.
+fn drop_repeats(draft: &mut Draft) {
+    let mut frames: Vec<FrameLink> = Vec::with_capacity(draft.frames.len());
+    for link in draft.frames.drain(..) {
+        match frames.iter_mut().find(|kept| kept.frame == link.frame) {
+            Some(kept) if kept.basis != link.basis => kept.basis = FrameBasis::Inferred,
+            Some(_) => {}
+            None => frames.push(link),
+        }
+    }
+    draft.frames = frames;
+    let mut seen = BTreeSet::new();
+    draft.derived_from.retain(|claim| seen.insert(*claim));
 }
 
 /// Runs the checks in order, recording how far each got; the first failure ends the run.

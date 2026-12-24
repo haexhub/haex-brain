@@ -99,7 +99,7 @@ const MULTIPLICATION_SIGNS: [char; 4] = ['×', '·', '⋅', '*'];
 fn expression_operator(token: &Token) -> bool {
     matches!(
         token.text.as_str(),
-        "=" | "+" | "-" | "/" | "^" | "×" | "*" | "÷"
+        "=" | "+" | "-" | "/" | "^" | "×" | "*" | "÷" | "±" | "<" | ">" | "≤" | "≥" | "≠" | "≈"
     )
 }
 
