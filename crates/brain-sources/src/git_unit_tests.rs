@@ -36,9 +36,9 @@ impl Drop for TestDir {
     }
 }
 
-fn remote_with_large_blob(path: &Path) {
+fn remote_with_large_blob(path: &Path, bytes: usize) {
     let repo = gix::init_bare(path).unwrap();
-    let blob = repo.write_blob(vec![42; 256 * 1024]).unwrap().detach();
+    let blob = repo.write_blob(vec![42; bytes]).unwrap().detach();
     let tree = repo
         .write_object(&gix::objs::Tree {
             entries: vec![Entry {
@@ -73,7 +73,7 @@ fn remote_pack_limit_interrupts_the_receive_and_removes_scratch_data() {
     let remote = temp.0.join("remote.git");
     let scratch = temp.0.join("scratch");
     std::fs::create_dir(&scratch).unwrap();
-    remote_with_large_blob(&remote);
+    remote_with_large_blob(&remote, 256 * 1024);
     let url = format!("file://{}", remote.display());
 
     let error = match fetch_remote(&url, "HEAD", false, &scratch, 1, Duration::MAX) {
@@ -86,6 +86,21 @@ fn remote_pack_limit_interrupts_the_receive_and_removes_scratch_data() {
             if detail.contains("received Git pack exceeds the limit of 1 bytes")
     ));
     assert!(std::fs::read_dir(scratch).unwrap().next().is_none());
+}
+
+#[test]
+fn an_object_that_unpacks_far_beyond_the_pack_limit_is_refused() {
+    let temp = TestDir::new();
+    let remote = temp.0.join("remote.git");
+    let scratch = temp.0.join("scratch");
+    std::fs::create_dir(&scratch).unwrap();
+    // 8 MiB of one byte pack into a few KiB, well under the limit of the pack.
+    remote_with_large_blob(&remote, 8 * 1024 * 1024);
+    let url = format!("file://{}", remote.display());
+    let fetch = |limit| fetch_remote(&url, "HEAD", false, &scratch, limit, Duration::MAX);
+
+    assert!(fetch(1024 * 1024).is_err(), "the object is over the limit");
+    assert!(fetch(4 * 1024 * 1024).is_ok());
 }
 
 #[test]

@@ -37,6 +37,9 @@ mod stall;
 mod tests;
 
 const MAX_REMOTE_PACK_BYTES: u64 = 64 * 1024 * 1024;
+/// How much larger than the whole pack one unpacked object of it may be. Zeros pack at a thousand
+/// to one, so without this limit a small pack can take all memory.
+const UNPACKED_OBJECT_FACTOR: u64 = 4;
 /// The stall limit of a remote transfer, a repository fetch or a web fetch.
 pub(crate) const REMOTE_STALL_LIMIT: Duration = Duration::from_secs(60);
 
@@ -274,7 +277,10 @@ fn fetch_remote(
         &dir.0,
         gix::create::Kind::Bare,
         gix::create::Options::default(),
-        gix::open::Options::isolated(),
+        gix::open::Options::isolated().config_overrides([format!(
+            "gitoxide.objects.allocLimit={}",
+            max_pack_bytes.saturating_mul(UNPACKED_OBJECT_FACTOR)
+        )]),
     )
     .map_err(failed)?
     .into();
