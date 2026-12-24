@@ -8,7 +8,7 @@
 mod common;
 
 use brain_core::actor::{AccessLevel, Actor};
-use brain_core::claim::Value as ClaimValue;
+use brain_core::claim::{Atom, Position, Value as ClaimValue};
 use brain_core::ids::{ClaimId, ModelIdentityId, SourceId};
 use brain_core::intake::Content;
 use brain_core::package::license::{KnownLicense, LicenseStatus};
@@ -142,7 +142,24 @@ fn claim_content_that_repeats_the_withheld_words_is_withheld_too() {
     text_value.value = ClaimValue::Text(QUOTE.to_owned());
     let mut steps_value = mass(0.5);
     steps_value.value = ClaimValue::Steps(vec!["Messen.".to_owned(), QUOTE.to_lowercase()]);
+    // Split over the steps, so that no single step holds three words.
+    let mut split_steps = mass(0.5);
+    let words: Vec<&str> = QUOTE.split(' ').take(6).collect();
+    split_steps.value = ClaimValue::Steps(words.chunks(2).map(|pair| pair.join(" ")).collect());
+    let mut subject = mass(0.5);
+    subject.subject = Atom::Surface(QUOTE.to_owned());
+    let mut scope = mass(0.5);
+    scope.scope = vec![Atom::Surface(QUOTE.to_owned())];
+    let mut holder = mass(0.5);
+    holder.position = Some(Position {
+        holder: QUOTE.to_owned(),
+        given_on: None,
+    });
     for content in [
+        Content::Structured(split_steps),
+        Content::Structured(subject),
+        Content::Structured(scope),
+        Content::Structured(holder),
         Content::FreeText(format!("Laut Quelle: {QUOTE}")),
         Content::Structured(text_value),
         Content::Structured(steps_value),
