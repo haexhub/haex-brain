@@ -8,6 +8,7 @@ use crate::json::fixture::*;
 use crate::page_search::ONLY_PROSE_GAP;
 use crate::page_text::{open_page, page_history, save_page_text};
 use crate::pages::add_page;
+use brain_store::wiki_repo::StoredPage;
 
 /// A page "Pendel" holding the pendulum claim, and the page "Schwingung" to link to.
 struct Fixture {
@@ -32,17 +33,27 @@ fn fixture() -> Fixture {
 
 impl Fixture {
     fn save(&self, text: &str, parent: Option<PageVersionId>) -> PageVersionId {
+        self.save_on(self.page, text, parent)
+    }
+
+    fn save_on(&self, page: PageId, text: &str, parent: Option<PageVersionId>) -> PageVersionId {
         save_page_text(
             &self.test,
             &self.world.env(),
             &Actor::User,
-            self.page,
+            page,
             text,
             "edit",
             parent,
         )
         .unwrap()
         .id
+    }
+
+    fn add(&self, title: &str) -> StoredPage {
+        self.test
+            .write(|tx| add_page(tx, &Actor::User, "Physik", title, PageKind::Concept))
+            .unwrap()
     }
 
     fn open(&self) -> Value {
@@ -93,8 +104,13 @@ fn prose_is_returned_in_a_field_marked_own_text_apart_from_the_claims() {
             "properties"
         ])
     );
-    // The claims are in the references, not in the prose fields.
-    assert!(!head["own_text"].as_str().unwrap().contains("credibility"));
+    // The claim is a card in the references; the prose fields hold text only.
+    assert!(head["references"][0]["claim"]["credibility"].is_object());
+    assert!(head["own_text"].is_string());
+    for statement in head["statements"].as_array().unwrap() {
+        assert!(statement["own_text"].is_string());
+        assert!(statement.get("claim").is_none());
+    }
     assert_eq!(head["author"], json!({ "kind": "user" }));
     assert_eq!(head["size"], text.len());
 }
@@ -180,6 +196,21 @@ fn links_tags_and_properties_are_listed_with_the_page_they_resolve_to() {
     assert_eq!(links[0]["page"]["title"], "Schwingung");
     assert_eq!(links[1]["target"], "Nirgends");
     assert_eq!(links[1]["page"], Value::Null);
+}
+
+#[test]
+fn backlinks_and_unlinked_mentions_name_their_pages() {
+    let fixture = fixture();
+    let clock = fixture.add("Uhr");
+    let note = fixture.add("Notiz");
+    fixture.save_on(clock.id, "Die Uhr hat ein [[Pendel]].", None);
+    fixture.save_on(note.id, "Ein Pendel schwingt.", None);
+    let opened = fixture.open();
+    assert_eq!(
+        opened["backlinks"],
+        json!([{ "page": page_json(&clock), "structural": false, "prose": true }])
+    );
+    assert_eq!(opened["unlinked_mentions"], json!([page_json(&note)]));
 }
 
 #[test]
@@ -269,9 +300,22 @@ fn page_version_fixture() -> StoredPageVersion {
 fn pages_and_prose_hits_are_listed_apart_from_the_claims() {
     let fixture = fixture();
     assert_eq!(pages_json(&[]), json!({ "pages": [] }));
+    let page = &fixture.claim.page;
+    let found = |matched| FoundPage {
+        page: page.clone(),
+        matched,
+    };
     assert_eq!(
-        pages_json(std::slice::from_ref(&fixture.claim.page)),
-        json!({ "pages": [page_json(&fixture.claim.page)] })
+        pages_json(&[
+            found(PageMatch::Filter),
+            found(PageMatch::Title),
+            found(PageMatch::OwnText)
+        ]),
+        json!({ "pages": [
+            { "page": page_json(page), "kind": "filter" },
+            { "page": page_json(page), "kind": "title" },
+            { "page": page_json(page), "kind": "own_text" },
+        ] })
     );
     let answer = ProseAnswer {
         claims: Vec::new(),
