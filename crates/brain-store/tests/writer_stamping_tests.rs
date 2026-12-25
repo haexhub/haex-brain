@@ -215,7 +215,11 @@ fn every_writer_stamps_the_rows_it_writes_to_a_synchronised_table() {
     }));
     covered.extend(stamps(
         &test,
-        &["disagreement", "user_position", "user_position_claim"],
+        &[
+            "disagreement_settlement",
+            "user_position",
+            "user_position_claim",
+        ],
         || {
             let own = Decision::OwnPosition("Beides gilt.".into());
             dispute

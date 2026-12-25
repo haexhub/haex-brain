@@ -208,30 +208,39 @@ fn two_devices_that_settle_the_same_disagreement_agree_after_a_sync() {
 }
 
 #[test]
-fn the_schema_keeps_what_was_found_and_deletes_nothing() {
+fn the_schema_changes_and_deletes_nothing() {
     let conn = plain_db();
     assert!(common::synced_rows::insert_all(&conn, &[]).is_empty());
     for (sql, reason) in [
         (
             "UPDATE disagreement SET reason = 'different_values'",
-            "only an open one",
-        ),
-        (
-            "UPDATE disagreement SET certainty = 'confirmed'",
-            "only an open one",
+            "append-only",
         ),
         ("UPDATE disagreement SET claim_a = 'c0'", "never change"),
         ("DELETE FROM disagreement", "no routine deletion"),
+        (
+            "UPDATE disagreement_settlement SET status = 'decided'",
+            "append-only",
+        ),
+        (
+            "UPDATE disagreement_settlement SET disagreement_id = 'x'",
+            "never changes",
+        ),
+        ("DELETE FROM disagreement_settlement", "no routine deletion"),
         ("UPDATE user_position SET text = 'anders'", "append-only"),
         ("DELETE FROM user_position_claim", "no routine deletion"),
         ("DELETE FROM user_position", "no routine deletion"),
         (
             "INSERT INTO disagreement (id, claim_a, claim_b, reason, certainty, detector,
-                                       detected_at, status)
-             VALUES ('dg2', 'c2', 'c1', 'unclear', 'possible', 'structured_rule', 't', 'open')",
+                                       detected_at)
+             VALUES ('dg2', 'c2', 'c1', 'unclear', 'possible', 'structured_rule', 't')",
             "CHECK",
         ),
-        ("UPDATE disagreement SET status = 'closed'", "CHECK"),
+        (
+            "INSERT INTO disagreement_settlement (id, disagreement_id, status, at)
+             VALUES ('ds2', 'dg1', 'decided', 't')",
+            "UNIQUE",
+        ),
         (
             "INSERT INTO user_position (id, text, holder, at) VALUES ('up2', 'x', 'agent', 't')",
             "CHECK",
@@ -240,14 +249,6 @@ fn the_schema_keeps_what_was_found_and_deletes_nothing() {
         let message = failure(&conn, sql, &[]);
         assert!(message.contains(reason), "{sql}: {message}");
     }
-    conn.execute(
-        "UPDATE disagreement SET status = 'decided', decision = 'hold_both',
-                decision_reason = 'offen', settled_at = 't'",
-        [],
-    )
-    .unwrap();
-    let again = failure(&conn, "UPDATE disagreement SET status = 'open'", &[]);
-    assert!(again.contains("only an open one"), "{again}");
 }
 
 #[test]
@@ -263,4 +264,26 @@ fn only_live_structured_facts_of_the_wiki_are_compared() {
     let list = |wiki| read_both!(test, |db| wiki_repo::compared_claims(db, wiki)).unwrap();
     assert_eq!(list(uuid(2)), [compared(100, Some(pendulum(0.5)))]);
     assert_eq!(list(uuid(999)), []);
+}
+
+/// Both devices hold both claims and find the disagreement on their own, before they sync.
+#[test]
+fn a_device_that_finds_it_later_does_not_reopen_what_the_user_settled() {
+    let (a, b) = (replica("reopen-a"), replica("reopen-b"));
+    let found = contradicting(&a, None);
+    sync(&a, &b);
+    a.write(|tx| add_disagreement(tx, &found)).unwrap();
+    let mut settled = found.clone();
+    settled.dismiss(&Actor::User, at(2_000_000)).unwrap();
+    a.write(|tx| save_settlement(tx, &settled, uuid(9_000)))
+        .unwrap();
+    let later = Disagreement {
+        detected_at: at(3_000_000),
+        ..found.clone()
+    };
+    b.write(|tx| add_disagreement(tx, &later)).unwrap();
+    sync(&a, &b);
+    sync(&b, &a);
+    assert_eq!(stored(&a, &found).status, settled.status);
+    assert_eq!(stored(&b, &found).status, settled.status);
 }

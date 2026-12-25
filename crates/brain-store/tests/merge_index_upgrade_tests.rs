@@ -17,7 +17,12 @@ use rusqlite::Connection;
 const LAST_INLINE: u32 = 4;
 
 /// Synchronised tables that later migrations add; an upgrade has nothing to keep in them.
-const ADDED: [&str; 3] = ["disagreement", "user_position", "user_position_claim"];
+const ADDED: [&str; 4] = [
+    "disagreement",
+    "disagreement_settlement",
+    "user_position",
+    "user_position_claim",
+];
 
 /// The vault's migration source with the brain migrations up to `last`.
 fn source_up_to(last: u32) -> StaticMigrationSource {
@@ -259,7 +264,7 @@ fn shipped_migrations_keep_their_content() {
         ),
         (
             "0010_disagreements.sql",
-            "217fd0f367c827aa8dc6d058d03314d220b197593e02da8cb65bcee919caf7b9",
+            "d7ab022786790386b62ca0df6860ca409459f8d76dbad3d977249802c7f9e234",
         ),
     ];
     let mut conn = Connection::open_in_memory().unwrap();

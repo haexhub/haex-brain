@@ -19,7 +19,7 @@ use crate::lang::UnitTable;
 use crate::ports::Timestamp;
 
 pub use candidates::{settle, Candidate};
-pub use detect::{detect, false_alarms_per_hundred};
+pub use detect::{detect, detect_unknown, false_alarms_per_hundred};
 pub use lifecycle::{
     unresolved_touching, Decision, Detector, Disagreement, ScopedProposal, Status,
 };

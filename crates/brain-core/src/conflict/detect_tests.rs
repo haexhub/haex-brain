@@ -2,9 +2,10 @@ use std::collections::BTreeSet;
 
 use super::super::test_helpers_tests::*;
 use super::super::{Candidate, Certainty, Finding};
-use super::{detect, false_alarms_per_hundred};
+use super::{detect, detect_unknown, false_alarms_per_hundred};
 use crate::actor::Actor;
-use crate::claim::ClaimType;
+use crate::claim::{Atom, ClaimType};
+use crate::ids::DisagreementId;
 
 #[test]
 fn a_new_claim_is_checked_against_every_existing_one() {
@@ -107,4 +108,32 @@ fn false_alarms_are_the_dismissed_ones_per_hundred_new_claims() {
     all[0].dismiss(&Actor::User, at(6)).unwrap();
     assert_eq!(false_alarms_per_hundred(&all, 50), Some(2.0));
     assert_eq!(false_alarms_per_hundred(&all, 0), None);
+}
+
+#[test]
+fn all_claims_are_compared_with_each_other_and_known_disagreements_are_left_out() {
+    let none = BTreeSet::new();
+    let claims = [
+        celsius(1, 90.0),
+        celsius(2, 100.0),
+        celsius(3, 90.0),
+        free_text(4, ClaimType::Event),
+        edit(celsius(5, 50.0), |value| {
+            value.subject = Atom::Surface("Ethanol".into())
+        }),
+        edit(celsius(6, 70.0), |value| value.property = None),
+    ];
+    let pairs = |known: &BTreeSet<_>| -> Vec<_> {
+        detect_unknown(&rules(&none), &claims, known, at(5))
+            .iter()
+            .map(|found| found.claims)
+            .collect()
+    };
+    assert_eq!(
+        pairs(&BTreeSet::new()),
+        [[id(1), id(2)], [id(2), id(3)]],
+        "neither equal values nor another subject or question"
+    );
+    let known = BTreeSet::from([DisagreementId::between(id(2), id(1))]);
+    assert_eq!(pairs(&known), [[id(2), id(3)]]);
 }

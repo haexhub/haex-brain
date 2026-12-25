@@ -3,7 +3,8 @@
 
 use super::{Certainty, ComparedClaim, Comparison, Difference, Reason, Rules};
 use crate::claim::{
-    atom_key, atoms_key, fold, value_key, ClaimKind, Measure, Polarity, StructuredValue, Value,
+    atom_key, atoms_key, fold, value_key, ClaimKind, ClaimType, Measure, Polarity, StructuredValue,
+    Value,
 };
 use crate::lang::{BoundRelation, HedgeKind, UnitTable};
 
@@ -13,7 +14,7 @@ pub fn compare(rules: &Rules<'_>, a: &ComparedClaim, b: &ComparedClaim) -> Compa
     };
     if a.kind != ClaimKind::Fact
         || b.kind != ClaimKind::Fact
-        || !same_question(rules.units, (a, left), (b, right))
+        || question(rules.units, (a, left)) != question(rules.units, (b, right))
     {
         return Comparison::Unrelated;
     }
@@ -35,16 +36,19 @@ pub fn compare(rules: &Rules<'_>, a: &ComparedClaim, b: &ComparedClaim) -> Compa
     }
 }
 
-type Side<'a> = (&'a ComparedClaim, &'a StructuredValue);
+pub(super) type Side<'a> = (&'a ComparedClaim, &'a StructuredValue);
 
-/// Same subject and property. Without a property the claim type says what is asked.
-fn same_question(units: &UnitTable, (a, left): Side<'_>, (b, right): Side<'_>) -> bool {
-    atom_key(units, &left.subject) == atom_key(units, &right.subject)
-        && match (&left.property, &right.property) {
-            (Some(x), Some(y)) => atom_key(units, x) == atom_key(units, y),
-            (None, None) => a.ty == b.ty,
-            _ => false,
-        }
+/// What a claim answers: its subject and property. Without a property the claim type says what is
+/// asked. Only claims with equal questions can contradict each other.
+pub(super) fn question(
+    units: &UnitTable,
+    (claim, value): Side<'_>,
+) -> (String, Result<String, ClaimType>) {
+    let asked = match &value.property {
+        Some(property) => Ok(atom_key(units, property)),
+        None => Err(claim.ty),
+    };
+    (atom_key(units, &value.subject), asked)
 }
 
 /// A bound is exact about its limit; every other hedge leaves room for the other claim.

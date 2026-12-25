@@ -23,11 +23,11 @@ mod row_ids;
 pub use extraction::{is_exact_commit_id, ExtractionFingerprint, RepositoryPath};
 pub use row_ids::{
     derive_archive_location_report_id, derive_claim_derivation_id, derive_claim_frame_id,
-    derive_claim_quote_id, derive_full_copy_extraction_id, derive_full_copy_id,
-    derive_page_link_id, derive_page_version_claim_ref_id, derive_page_version_link_id,
-    derive_page_version_parent_id, derive_page_version_property_id, derive_page_version_tag_id,
-    derive_proposal_payload_removal_id, derive_relies_on_id, derive_removed_content_blob_id,
-    derive_structured_value_id, derive_user_position_claim_id,
+    derive_claim_quote_id, derive_disagreement_settlement_id, derive_full_copy_extraction_id,
+    derive_full_copy_id, derive_page_link_id, derive_page_version_claim_ref_id,
+    derive_page_version_link_id, derive_page_version_parent_id, derive_page_version_property_id,
+    derive_page_version_tag_id, derive_proposal_payload_removal_id, derive_relies_on_id,
+    derive_removed_content_blob_id, derive_structured_value_id, derive_user_position_claim_id,
 };
 
 #[cfg(test)]

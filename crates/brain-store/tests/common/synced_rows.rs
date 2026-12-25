@@ -134,8 +134,13 @@ pub const ROWS: &[(&str, &str, &str)] = &[
     ),
     (
         "disagreement",
-        "id, claim_a, claim_b, reason, certainty, detector, detected_at, status",
-        "'dg1', 'c1', 'c2', 'unclear', 'possible', 'structured_rule', 't', 'open'",
+        "id, claim_a, claim_b, reason, certainty, detector, detected_at",
+        "'dg1', 'c1', 'c2', 'unclear', 'possible', 'structured_rule', 't'",
+    ),
+    (
+        "disagreement_settlement",
+        "id, disagreement_id, status, at",
+        "'ds1', 'dg1', 'dismissed_as_false_alarm', 't'",
     ),
     (
         "user_position",

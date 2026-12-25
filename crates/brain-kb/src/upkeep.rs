@@ -2,25 +2,29 @@
 //! question to the user, the maintenance decisions of `brain-core` are made over the whole wiki
 //! and their states written through `brain-store`. An expired claim is marked to be rechecked;
 //! duplicates, unlinked pages and claims without support are derived states that are recomputed
-//! on every run and returned for display. The status and the evidence status of each claim are
+//! on every run and returned for display. Contradictions no intake could see are recorded: between
+//! claims taken in before contradictions were checked, or on two devices before they synced (FR-014,
+//! FR-041). The status and the evidence status of each claim are
 //! brought up to date with the open disagreements and the sources, which another device or a new
 //! rating may have changed (FR-059). Nothing is deleted.
 
 use std::collections::BTreeMap;
 
 use brain_core::claim::Claim;
+use brain_core::conflict::detect_unknown;
 use brain_core::credibility::SourceNode;
 use brain_core::ids::{ClaimId, SourceId};
 use brain_core::maintenance::{decide, ClaimState, Decision, PageState, Subject, VisibleState};
 use brain_core::ports::Timestamp;
 use brain_core::recheck::recheck_state;
 use brain_store::db::{CrdtTransaction, Query};
+use brain_store::disagreement_repo::{add_disagreement, known_disagreements};
 use brain_store::source_repo;
 use brain_store::wiki_repo::{self, PageKind, QuoteRef};
 
 use crate::env::Env;
 use crate::error::KbResult;
-use crate::standing::{restate, source_node};
+use crate::standing::{conflict_rules, restate, source_node};
 use crate::view::{quote_record, recorded_checks};
 
 /// A claim with what only the store knows, owned so that the states can borrow it.
@@ -31,15 +35,22 @@ struct ClaimFacts {
     duplicate_key: Option<String>,
 }
 
-/// Makes the upkeep decisions for every wiki, writes the `recheck` mark of expired claims and the
-/// current status of every claim.
+/// Makes the upkeep decisions for every wiki, writes the `recheck` mark of expired claims,
+/// the disagreements nobody recorded yet and the current status of every claim.
 /// Returns every decision, in the fixed order of `brain-core`. Reads and writes in the host's
 /// transaction `tx`.
 pub fn run(tx: &mut CrdtTransaction<'_>, env: &Env<'_>) -> KbResult<Vec<Decision>> {
     let mut facts = Vec::new();
     let mut pages = Vec::new();
     let mut nodes = BTreeMap::new();
+    let known = known_disagreements(tx)?;
+    let rules = conflict_rules(env);
     for expert in wiki_repo::experts(tx)? {
+        // First, so that the claims below are read with what this finds.
+        let compared = wiki_repo::compared_claims(tx, expert.wiki_id)?;
+        for found in detect_unknown(&rules, &compared, &known, env.clock.now()) {
+            add_disagreement(tx, &found)?;
+        }
         let keys: BTreeMap<ClaimId, String> = wiki_repo::existing_claims(tx, expert.wiki_id)?
             .into_iter()
             .map(|existing| {

@@ -1,11 +1,15 @@
 //! Checks a new claim against the claims of the wiki before it is integrated (FR-014), and counts
 //! how often the check was wrong (SC-017).
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::candidates::{settle, Candidate};
+use super::structured::question;
 use super::{
     compare, ComparedClaim, Comparison, Detector, Disagreement, Finding, Rules, ScopedProposal,
     Status,
 };
+use crate::ids::DisagreementId;
 use crate::ports::Timestamp;
 
 /// What the rules alone find between two claims.
@@ -60,6 +64,38 @@ pub fn detect(
             },
         )
         .collect()
+}
+
+/// The disagreements between any two of `claims` that are not among the `known` ones. Finds what no
+/// check of a new claim could: claims taken in before contradictions were checked, or on two devices
+/// before they synced. Only claims that answer the same question are compared.
+pub fn detect_unknown(
+    rules: &Rules<'_>,
+    claims: &[ComparedClaim],
+    known: &BTreeSet<DisagreementId>,
+    at: Timestamp,
+) -> Vec<Disagreement> {
+    let mut by_question: BTreeMap<_, Vec<&ComparedClaim>> = BTreeMap::new();
+    for claim in claims {
+        if let Some(value) = &claim.value {
+            let asked = question(rules.units, (claim, value));
+            by_question.entry(asked).or_default().push(claim);
+        }
+    }
+    let mut found = Vec::new();
+    for group in by_question.values() {
+        for (index, a) in group.iter().enumerate() {
+            for b in &group[index + 1..] {
+                if known.contains(&DisagreementId::between(a.id, b.id)) {
+                    continue;
+                }
+                if let Some(Finding::Disagreement(new)) = by_rule(rules, a, b, at) {
+                    found.push(new);
+                }
+            }
+        }
+    }
+    found
 }
 
 /// How many of `disagreements` the user dismissed as false alarms, per 100 of the `new_claims`
