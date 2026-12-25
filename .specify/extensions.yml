@@ -12,3 +12,12 @@ hooks:
     prompt: Execute speckit.reuse.plan?
     description: Match the feature against existing code before planning
     condition: null
+  after_tasks:
+  - extension: reuse
+    command: speckit.reuse.tasks
+    enabled: true
+    optional: false
+    priority: 10
+    prompt: Execute speckit.reuse.tasks?
+    description: Check that the tasks carry out the Reuse section
+    condition: null

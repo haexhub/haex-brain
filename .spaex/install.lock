@@ -1,19 +1,21 @@
 {
   "content_hashes": {
-    ".code-checks/check.py": "sha256:e5d3bb04ec53cd5dbbee774c9ad3cb83158262907e6abe8a25822c6e46c31002",
-    ".code-checks/commit_msg.py": "sha256:c76f0480e53fc45cb29531d47972f99f8c76e67dd7f545a0809ab381237783d4",
+    ".code-checks/check.py": "sha256:d64d9c3c193c0309d2adad9c4ea5019cf5caaea49837daeeff9a727d38d14317",
+    ".code-checks/commit_msg.py": "sha256:a8e961f05afb8d57205d3b65e0b33ee4d32f6ce72461aef4710c6478c630b3cb",
+    ".code-checks/python_scan.py": "sha256:741e3d764a810df1c5dbe080f8d0dda055fd1915d88ca628431ecbe45f651cfa",
     ".code-checks/rust_scan.py": "sha256:89c5e38e56bc71b42735df42f47cbdf936d9fca49ad948490728fb091b37919e",
-    ".review-state/ledger_store.py": "sha256:f759664ac70015fd890f87d720415487c523bf3a46ba889806e1f775e220fdc5",
-    ".review-state/review_state.py": "sha256:fae39b6a9589eb2d30cd7ad6714ca068edfff251b1f93b9b2ecfd12609e1a12f"
+    ".review-state/ledger_store.py": "sha256:44942ec1fbfab622496974ea2cdf3b642a409cf0ff8f8dba0ac3ee2e28c45edd",
+    ".review-state/ledger_threads.py": "sha256:b733c8c1fa20968107f17555868e9cae1dac2f27d75463f980d6d4c5bc7ef735",
+    ".review-state/review_state.py": "sha256:028266b4d471c4b515fb775235b1a26e292df5d6c164be7395639f6b0f7e7abd"
   },
-  "generation_id": "g_20261224T215936Z_e3b0",
+  "generation_id": "g_20261225T115000Z_e3b0",
   "molecules": [
     {
       "id": "com.github.haexmas.atoms.ast-grep",
       "paths": [
         ".spaex/constitution.md"
       ],
-      "revision": "bce961c203de361a0ba1f90050ec62a4cb503cfe",
+      "revision": "8a707d37cbdc73c1f8d40ab0af40a8c1e8f60dd9",
       "source": "https://github.com/haexmas/atoms"
     },
     {
@@ -22,9 +24,10 @@
       "paths": [
         ".code-checks/check.py",
         ".code-checks/commit_msg.py",
+        ".code-checks/python_scan.py",
         ".code-checks/rust_scan.py"
       ],
-      "revision": "bce961c203de361a0ba1f90050ec62a4cb503cfe",
+      "revision": "8a707d37cbdc73c1f8d40ab0af40a8c1e8f60dd9",
       "source": "https://github.com/haexmas/atoms"
     },
     {
@@ -32,7 +35,7 @@
       "paths": [
         ".spaex/constitution.md"
       ],
-      "revision": "bce961c203de361a0ba1f90050ec62a4cb503cfe",
+      "revision": "8a707d37cbdc73c1f8d40ab0af40a8c1e8f60dd9",
       "source": "https://github.com/haexmas/atoms"
     },
     {
@@ -40,7 +43,7 @@
       "paths": [
         ".spaex/constitution.md"
       ],
-      "revision": "bce961c203de361a0ba1f90050ec62a4cb503cfe",
+      "revision": "8a707d37cbdc73c1f8d40ab0af40a8c1e8f60dd9",
       "source": "https://github.com/haexmas/atoms"
     },
     {
@@ -48,7 +51,7 @@
       "paths": [
         ".spaex/constitution.md"
       ],
-      "revision": "bce961c203de361a0ba1f90050ec62a4cb503cfe",
+      "revision": "8a707d37cbdc73c1f8d40ab0af40a8c1e8f60dd9",
       "source": "https://github.com/haexmas/atoms"
     },
     {
@@ -56,16 +59,16 @@
       "paths": [
         ".spaex/constitution.md"
       ],
-      "revision": "bce961c203de361a0ba1f90050ec62a4cb503cfe",
+      "revision": "8a707d37cbdc73c1f8d40ab0af40a8c1e8f60dd9",
       "source": "https://github.com/haexmas/atoms"
     },
     {
-      "hook_status": "ok",
+      "hook_status": "failed",
       "id": "com.github.haexmas.atoms.graphify-first-authoring",
       "paths": [
         ".spaex/constitution.md"
       ],
-      "revision": "bce961c203de361a0ba1f90050ec62a4cb503cfe",
+      "revision": "8a707d37cbdc73c1f8d40ab0af40a8c1e8f60dd9",
       "source": "https://github.com/haexmas/atoms"
     },
     {
@@ -73,14 +76,14 @@
       "paths": [
         ".spaex/constitution.md"
       ],
-      "revision": "bce961c203de361a0ba1f90050ec62a4cb503cfe",
+      "revision": "8a707d37cbdc73c1f8d40ab0af40a8c1e8f60dd9",
       "source": "https://github.com/haexmas/atoms"
     },
     {
       "hook_status": "ok",
       "id": "com.github.haexmas.atoms.plan-reuse",
       "paths": [],
-      "revision": "bce961c203de361a0ba1f90050ec62a4cb503cfe",
+      "revision": "8a707d37cbdc73c1f8d40ab0af40a8c1e8f60dd9",
       "source": "https://github.com/haexmas/atoms"
     },
     {
@@ -88,7 +91,7 @@
       "paths": [
         ".spaex/constitution.md"
       ],
-      "revision": "bce961c203de361a0ba1f90050ec62a4cb503cfe",
+      "revision": "8a707d37cbdc73c1f8d40ab0af40a8c1e8f60dd9",
       "source": "https://github.com/haexmas/atoms"
     },
     {
@@ -96,7 +99,7 @@
       "paths": [
         ".spaex/constitution.md"
       ],
-      "revision": "bce961c203de361a0ba1f90050ec62a4cb503cfe",
+      "revision": "8a707d37cbdc73c1f8d40ab0af40a8c1e8f60dd9",
       "source": "https://github.com/haexmas/atoms"
     },
     {
@@ -104,17 +107,18 @@
       "paths": [
         ".spaex/constitution.md"
       ],
-      "revision": "bce961c203de361a0ba1f90050ec62a4cb503cfe",
+      "revision": "8a707d37cbdc73c1f8d40ab0af40a8c1e8f60dd9",
       "source": "https://github.com/haexmas/atoms"
     },
     {
       "id": "com.github.haexmas.atoms.review-discipline",
       "paths": [
         ".review-state/ledger_store.py",
+        ".review-state/ledger_threads.py",
         ".review-state/review_state.py",
         ".spaex/constitution.md"
       ],
-      "revision": "bce961c203de361a0ba1f90050ec62a4cb503cfe",
+      "revision": "8a707d37cbdc73c1f8d40ab0af40a8c1e8f60dd9",
       "source": "https://github.com/haexmas/atoms"
     },
     {
@@ -122,17 +126,17 @@
       "paths": [
         ".spaex/constitution.md"
       ],
-      "revision": "bce961c203de361a0ba1f90050ec62a4cb503cfe",
+      "revision": "8a707d37cbdc73c1f8d40ab0af40a8c1e8f60dd9",
       "source": "https://github.com/haexmas/atoms"
     },
     {
       "id": "com.github.haexmas.atoms.speckit",
       "paths": [],
-      "revision": "bce961c203de361a0ba1f90050ec62a4cb503cfe",
+      "revision": "8a707d37cbdc73c1f8d40ab0af40a8c1e8f60dd9",
       "source": "https://github.com/haexmas/atoms",
       "speckit": {
         "cli_version": "1.0.11",
-        "declaration_fingerprint": "sha256:cc38998c6f5310ca37aad279c227de48e42516eb5b4a026b4276dda3d6d2a7dc",
+        "declaration_fingerprint": "sha256:376f7daadd94f880f4094e7a48595c632888251051f1d8cce8741b34d2865bf5",
         "outcomes": {
           "claude": "installed"
         },
