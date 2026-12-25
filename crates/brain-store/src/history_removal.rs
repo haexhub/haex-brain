@@ -325,11 +325,10 @@ fn remove_source_version(
     scrub_proposals_for_source(tx, &id_text, &id_text)?;
     let (rows, hashes) = remove_version_rows(tx, request, &id_text)?;
     removed.extend(rows);
-    tx.execute("DELETE FROM source_version WHERE id = ?1", &[&id_text])?;
     Ok((removed, hashes))
 }
 
-/// Removes the extractions, quotes and full copy of the version `id`, which is recorded as
+/// Removes the version `id` with its extractions, quotes and full copy, which is recorded as
 /// removed. Returns the removal records written and the hashes of the full copy's files.
 fn remove_version_rows(
     tx: &mut CrdtTransaction<'_>,
@@ -390,6 +389,7 @@ fn remove_version_rows(
             &[&id],
         )?;
     }
+    tx.execute("DELETE FROM source_version WHERE id = ?1", &[&id])?;
     Ok((removed, hashes))
 }
 

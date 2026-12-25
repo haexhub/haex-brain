@@ -15,10 +15,12 @@ use crate::db::{Query, Transactions};
 use crate::error::StoreResult;
 use brain_core::actor::Actor;
 
-/// The removed versions that have rows again, by themselves or through a removed extraction.
+/// The removed versions that have rows again. A device that fetched the same version by itself,
+/// later than the removal and before it knew of it, brings the row of the version back too.
 const VERSIONS_WITH_ROWS: &str = "
     SELECT removed.id FROM removed_content removed WHERE removed.kind = 'source_version' AND (
-        EXISTS (SELECT 1 FROM source_extraction e WHERE e.source_version_id = removed.id)
+        EXISTS (SELECT 1 FROM source_version v WHERE v.id = removed.id)
+     OR EXISTS (SELECT 1 FROM source_extraction e WHERE e.source_version_id = removed.id)
      OR EXISTS (SELECT 1 FROM full_copy c WHERE c.source_version_id = removed.id)
      OR EXISTS (SELECT 1 FROM full_copy_extraction c WHERE c.source_version_id = removed.id))
     ORDER BY removed.id";
