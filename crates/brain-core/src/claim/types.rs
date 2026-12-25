@@ -141,4 +141,31 @@ impl Claim {
         self.evidence_status = Some(status);
         Ok(())
     }
+
+    /// An open disagreement names this claim: a live claim becomes `disagreeing` and a fact
+    /// `contested` (FR-015, FR-059).
+    pub fn dispute(&mut self) {
+        self.restate(ClaimStatus::Disagreeing, EvidenceStatus::Contested);
+    }
+
+    /// No open disagreement names this claim, or none any more: it is `integrated` again and a
+    /// fact has the status its sources give it, `supported`.
+    pub fn settle(&mut self, supported: EvidenceStatus) {
+        self.restate(ClaimStatus::Integrated, supported);
+    }
+
+    /// Only a live claim changes, and a superseded fact stays superseded.
+    fn restate(&mut self, status: ClaimStatus, evidence: EvidenceStatus) {
+        if !matches!(
+            self.status,
+            ClaimStatus::Integrated | ClaimStatus::Disagreeing
+        ) {
+            return;
+        }
+        self.status = status;
+        if self.kind == ClaimKind::Fact && self.evidence_status != Some(EvidenceStatus::Superseded)
+        {
+            self.evidence_status = Some(evidence);
+        }
+    }
 }

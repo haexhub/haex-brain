@@ -2,12 +2,15 @@
 //! question to the user, the maintenance decisions of `brain-core` are made over the whole wiki
 //! and their states written through `brain-store`. An expired claim is marked to be rechecked;
 //! duplicates, unlinked pages and claims without support are derived states that are recomputed
-//! on every run and returned for display. Nothing is deleted.
+//! on every run and returned for display. The status and the evidence status of each claim are
+//! brought up to date with the open disagreements and the sources, which another device or a new
+//! rating may have changed (FR-059). Nothing is deleted.
 
 use std::collections::BTreeMap;
 
 use brain_core::claim::Claim;
-use brain_core::ids::ClaimId;
+use brain_core::credibility::SourceNode;
+use brain_core::ids::{ClaimId, SourceId};
 use brain_core::maintenance::{decide, ClaimState, Decision, PageState, Subject, VisibleState};
 use brain_core::ports::Timestamp;
 use brain_core::recheck::recheck_state;
@@ -17,6 +20,7 @@ use brain_store::wiki_repo::{self, PageKind, QuoteRef};
 
 use crate::env::Env;
 use crate::error::KbResult;
+use crate::standing::{restate, source_node};
 use crate::view::{quote_record, recorded_checks};
 
 /// A claim with what only the store knows, owned so that the states can borrow it.
@@ -27,12 +31,14 @@ struct ClaimFacts {
     duplicate_key: Option<String>,
 }
 
-/// Makes the upkeep decisions for every wiki and writes the `recheck` mark of expired claims.
+/// Makes the upkeep decisions for every wiki, writes the `recheck` mark of expired claims and the
+/// current status of every claim.
 /// Returns every decision, in the fixed order of `brain-core`. Reads and writes in the host's
 /// transaction `tx`.
 pub fn run(tx: &mut CrdtTransaction<'_>, env: &Env<'_>) -> KbResult<Vec<Decision>> {
     let mut facts = Vec::new();
     let mut pages = Vec::new();
+    let mut nodes = BTreeMap::new();
     for expert in wiki_repo::experts(tx)? {
         let keys: BTreeMap<ClaimId, String> = wiki_repo::existing_claims(tx, expert.wiki_id)?
             .into_iter()
@@ -57,7 +63,9 @@ pub fn run(tx: &mut CrdtTransaction<'_>, env: &Env<'_>) -> KbResult<Vec<Decision
                 entry_point: page.kind == PageKind::Overview,
             });
             for claim in wiki_repo::claims_of_page(tx, page.id)? {
-                facts.push(claim_facts(tx, claim, &keys)?);
+                let claim = claim_facts(tx, env, claim, &keys, &mut nodes)?;
+                wiki_repo::set_standing(tx, &claim.claim)?;
+                facts.push(claim);
             }
         }
     }
@@ -87,10 +95,13 @@ pub fn run(tx: &mut CrdtTransaction<'_>, env: &Env<'_>) -> KbResult<Vec<Decision
 
 fn claim_facts(
     db: &mut impl Query,
-    claim: Claim,
+    env: &Env<'_>,
+    mut claim: Claim,
     keys: &BTreeMap<ClaimId, String>,
+    nodes: &mut BTreeMap<SourceId, SourceNode>,
 ) -> KbResult<ClaimFacts> {
     let mut supports = 0;
+    let mut sources = Vec::new();
     let mut confirmed_at = claim.recorded_at;
     for quote in wiki_repo::quotes_of_claim(db, claim.id)? {
         let QuoteRef::Present(quote) = quote else {
@@ -103,7 +114,14 @@ fn claim_facts(
             &recorded_checks(db, &quote)?,
         );
         confirmed_at = confirmed_at.max(Some(state.last_success().at));
+        let node = match nodes.get(&version.source_id) {
+            Some(node) => node.clone(),
+            None => source_node(db, env, &version)?,
+        };
+        nodes.insert(node.id, node.clone());
+        sources.push(node);
     }
+    restate(db, env.rules, &mut claim, &sources)?;
     Ok(ClaimFacts {
         duplicate_key: keys.get(&claim.id).cloned(),
         confirmed_at: confirmed_at.unwrap_or(Timestamp::from_unix_seconds(0)),

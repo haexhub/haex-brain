@@ -46,6 +46,14 @@ pub fn derive_claim_derivation_id(claim: ClaimId, from: ClaimId) -> Uuid {
     row_id("claim_derivation", &[&claim.to_string(), &from.to_string()])
 }
 
+/// `user_position_claim (user_position_id, claim_id)`.
+pub fn derive_user_position_claim_id(position: Uuid, claim: ClaimId) -> Uuid {
+    row_id(
+        "user_position_claim",
+        &[&position.to_string(), &claim.to_string()],
+    )
+}
+
 /// `proposal_payload_removal (proposal_id, removed_content_id)`.
 pub fn derive_proposal_payload_removal_id(proposal: &str, removed_content: &str) -> Uuid {
     row_id("proposal_payload_removal", &[proposal, removed_content])

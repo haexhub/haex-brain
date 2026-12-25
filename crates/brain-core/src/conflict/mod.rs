@@ -11,6 +11,8 @@ mod structured;
 
 use std::collections::BTreeSet;
 
+use serde::{Deserialize, Serialize};
+
 use crate::claim::{ClaimKind, ClaimType, StructuredValue};
 use crate::ids::{ClaimId, PageId};
 use crate::lang::UnitTable;
@@ -57,7 +59,20 @@ pub enum Reason {
     Suggested(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+impl Reason {
+    /// The name without the explanation of a suggestion.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::DifferentValues => "different_values",
+            Self::OppositeStatements => "opposite_statements",
+            Self::Unclear => "unclear",
+            Self::Suggested(_) => "suggested",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Certainty {
     Confirmed,
     /// Shown to the user as a possible disagreement (FR-019, FR-041).
@@ -65,7 +80,8 @@ pub enum Certainty {
 }
 
 /// What keeps two claims with different values apart (FR-018).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Difference {
     /// Different confirmed frames, definitions included.
     Frame,

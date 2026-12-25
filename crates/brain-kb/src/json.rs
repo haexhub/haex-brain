@@ -1,7 +1,7 @@
 //! The JSON views of the knowledge base: a claim, a quote's origin with its freshness, removal
 //! and full-copy location, a fetched source, a rating, a re-check and a full copy; a page, the
-//! claims of an answer or search, the prose of a page, a proposal's outcome and the list of proposals in the
-//! submodules. The vault's chat tools return them (contracts/chat-tools.md). The reading of a
+//! claims of an answer or search, the prose of a page, disagreements and viewpoints, a proposal's
+//! outcome and the list of proposals in the submodules. The vault's chat tools return them (contracts/chat-tools.md). The reading of a
 //! proposal given as JSON, the input of `brain_propose`, is here too.
 
 use brain_core::claim::Position;
@@ -23,11 +23,13 @@ use crate::ratings::SourceRating;
 use crate::sources::FetchedSource;
 use crate::view::{ClaimView, QuoteOrigin, QuoteView, Warning, Withheld, QUOTED_NOTE};
 
+mod disagreement;
 mod page_text;
 mod proposal;
 mod proposal_input;
 mod wiki;
 
+pub use disagreement::{disagreement_json, disagreements_json, finding_json, viewpoints_json};
 pub use page_text::{
     page_history_json, page_text_json, page_version_json, pages_json, prose_answer_json,
 };

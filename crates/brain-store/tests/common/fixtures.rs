@@ -5,6 +5,8 @@
 
 use std::sync::OnceLock;
 
+use std::collections::BTreeSet;
+
 use brain_core::actor::Actor;
 use brain_core::claim::{Atom, ClaimType, FactRelease, Measure, Position, StructuredValue, Value};
 use brain_core::credibility::{Level, RatedBy, Rating};
@@ -348,6 +350,8 @@ pub fn check_against(
         vocabulary: vocabulary(),
         sources: &sources,
         existing,
+        compared: &[],
+        confirmed_frames: &BTreeSet::new(),
         now: now(),
         device: DEVICE,
     };

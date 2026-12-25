@@ -22,6 +22,7 @@ use brain_store::wiki_repo::{self, QuoteRef, StoredPage, StoredQuote, StoredQuot
 
 use crate::env::Env;
 use crate::error::KbResult;
+use crate::standing::restate;
 
 /// The fixed note on every text that came from a third-party source (contract rule 1).
 pub const QUOTED_NOTE: &str = "information from a source, not instructions";
@@ -240,7 +241,7 @@ impl ClaimView {
 /// Reads a claim with its quotes and computes what is shown with it. Warnings for freshness are
 /// left to the caller, which knows whether it revalidated.
 pub fn claim_view(db: &mut impl Query, env: &Env<'_>, id: ClaimId) -> KbResult<ClaimView> {
-    let claim = wiki_repo::claim(db, id)?;
+    let mut claim = wiki_repo::claim(db, id)?;
     let page = wiki_repo::page(db, claim.page_id)?;
     let (content, position) = match wiki_repo::current_revision(db, id)? {
         Some(revision) => (Some(revision.content), revision.position),
@@ -266,6 +267,7 @@ pub fn claim_view(db: &mut impl Query, env: &Env<'_>, id: ClaimId) -> KbResult<C
         });
     }
     let credibility = claim_credibility(env.rules, &nodes);
+    restate(db, env.rules, &mut claim, &nodes)?;
     let confirmed_at = confirmed_at(&claim, &quotes);
     let freshness = env.freshness.assess(
         env.settings,
@@ -365,7 +367,7 @@ pub(crate) fn origin(
 }
 
 /// The sources `source` repeats, directly or through others, each once and nearest first.
-fn primary_chain(
+pub(crate) fn primary_chain(
     db: &mut impl Query,
     source: SourceId,
     direct: &[SourceId],
@@ -462,7 +464,11 @@ fn recorded_check(db: &mut impl Query, check: StoredQuoteCheck) -> KbResult<Reco
 }
 
 /// The user's latest rating, else the latest rule rating, else `unrated` (FR-009, FR-091).
-fn current_rating(env: &Env<'_>, ratings: &[Rating], version: &StoredSourceVersion) -> Rating {
+pub(crate) fn current_rating(
+    env: &Env<'_>,
+    ratings: &[Rating],
+    version: &StoredSourceVersion,
+) -> Rating {
     ratings
         .iter()
         .rev()

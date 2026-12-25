@@ -133,6 +133,21 @@ pub const ROWS: &[(&str, &str, &str)] = &[
         "'cd1', 'c2', 'c1'",
     ),
     (
+        "disagreement",
+        "id, claim_a, claim_b, reason, certainty, detector, detected_at, status",
+        "'dg1', 'c1', 'c2', 'unclear', 'possible', 'structured_rule', 't', 'open'",
+    ),
+    (
+        "user_position",
+        "id, text, holder, at",
+        "'up1', 'Beides gilt.', 'user', 't'",
+    ),
+    (
+        "user_position_claim",
+        "id, user_position_id, claim_id",
+        "'upc1', 'up1', 'c1'",
+    ),
+    (
         "proposal",
         "id, actor_kind, claim_draft, source_ref, stage, check_results, proposed_at",
         "'pr1', 'user', '{}', '[]', 'proposed', '[]', 't'",

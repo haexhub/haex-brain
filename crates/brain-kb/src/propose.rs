@@ -10,9 +10,14 @@
 //! recorded for offline replay (SC-014); upkeep runs after every intake (FR-048), in a write of
 //! its own. The checks of the known sources' quotes, the intake and the decision are one write
 //! after every fetch, so the decision rests on the claims as they are at that write (research R17).
+//! A new claim that contradicts others is integrated all the same; the disagreements are recorded
+//! with it (FR-014, FR-015).
+
+use std::collections::BTreeSet;
 
 use brain_core::actor::Actor;
 use brain_core::claim::{ClaimType, FactRelease, Position};
+use brain_core::conflict::Finding;
 use brain_core::ids::{ClaimId, PageId, QuoteId, SourceExtractionId};
 use brain_core::intake::{
     intake, AcceptedQuote, Checks, Content, Context, Draft, FrameLink, QuoteDraft, SourceMaterial,
@@ -69,6 +74,8 @@ pub struct ProposalOutcome {
     pub not_integrated: Option<String>,
     /// The quotes the checks accepted, in proposal order.
     pub quotes: Vec<QuoteId>,
+    /// What the claim contradicts, or differs from only by frame, time or scope (FR-016, FR-018).
+    pub findings: Vec<Finding>,
 }
 
 /// Runs a proposal through intake and records the decision.
@@ -111,10 +118,14 @@ pub fn propose(
             recheck_against(tx, env, &c.source)?;
         }
         let existing = wiki_repo::existing_claims(tx, page.wiki_id)?;
+        let compared = wiki_repo::compared_claims(tx, page.wiki_id)?;
         let ctx = Context {
             vocabulary: env.vocabulary,
             sources: &materials,
             existing: &existing,
+            compared: &compared,
+            // Nothing records a confirmation yet (Story 3), so no frame keeps claims apart (FR-070).
+            confirmed_frames: &BTreeSet::new(),
             now,
             device: env.device,
         };
@@ -161,6 +172,10 @@ pub fn propose(
         rejection: proposal.rejection().map(|rejection| rejection.describe()),
         not_integrated,
         quotes: accepted.iter().map(|quote| quote.id).collect(),
+        findings: proposal
+            .checked()
+            .map(|checked| checked.findings.clone())
+            .unwrap_or_default(),
     })
 }
 
