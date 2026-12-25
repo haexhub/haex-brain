@@ -6,7 +6,7 @@
     ".review-state/ledger_store.py": "sha256:f759664ac70015fd890f87d720415487c523bf3a46ba889806e1f775e220fdc5",
     ".review-state/review_state.py": "sha256:fae39b6a9589eb2d30cd7ad6714ca068edfff251b1f93b9b2ecfd12609e1a12f"
   },
-  "generation_id": "g_20261224T215936Z_e3b0",
+  "generation_id": "g_20261215T131218Z_e3b0",
   "molecules": [
     {
       "id": "com.github.haexmas.atoms.ast-grep",
@@ -60,7 +60,7 @@
       "source": "https://github.com/haexmas/atoms"
     },
     {
-      "hook_status": "ok",
+      "hook_status": "failed",
       "id": "com.github.haexmas.atoms.graphify-first-authoring",
       "paths": [
         ".spaex/constitution.md"
