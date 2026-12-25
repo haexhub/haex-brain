@@ -12,6 +12,7 @@
 //! and resolve to "removed" through the marker.
 
 mod apply;
+mod late;
 mod page_version;
 
 use brain_core::ids::{
@@ -210,20 +211,38 @@ fn insert_marker(
     })
 }
 
+/// Records the removal of `id` unless it is recorded: a row that came back after its removal has
+/// its record already.
+fn insert_marker_once(
+    tx: &mut CrdtTransaction<'_>,
+    request: &OwnerRemoval<'_>,
+    id: &str,
+    kind: RemovedKind,
+) -> StoreResult<Option<RemovedMarker>> {
+    if removal_marker(tx, id)?.is_some() {
+        return Ok(None);
+    }
+    insert_marker(tx, request, id, kind).map(Some)
+}
+
 fn scrub_proposal_payload(
     tx: &mut CrdtTransaction<'_>,
     proposal_id: &str,
     removed_id: &str,
 ) -> StoreResult<()> {
-    tx.execute(
-        "INSERT INTO proposal_payload_removal (id, proposal_id, removed_content_id)
-         VALUES (?1, ?2, ?3)",
-        params![
-            derive_proposal_payload_removal_id(proposal_id, removed_id).to_string(),
-            proposal_id,
-            removed_id
-        ],
-    )?;
+    let id = derive_proposal_payload_removal_id(proposal_id, removed_id).to_string();
+    // A draft that came back after its removal has its record already.
+    if !exists(
+        tx,
+        "SELECT 1 FROM proposal_payload_removal WHERE id = ?1",
+        &[&id],
+    )? {
+        tx.execute(
+            "INSERT INTO proposal_payload_removal (id, proposal_id, removed_content_id)
+             VALUES (?1, ?2, ?3)",
+            params![id, proposal_id, removed_id],
+        )?;
+    }
     tx.execute(
         "UPDATE proposal SET claim_draft = '{}' WHERE id = ?1",
         &[&proposal_id],
@@ -303,8 +322,22 @@ fn remove_source_version(
         &id_text,
         RemovedKind::SourceVersion,
     )?];
+    scrub_proposals_for_source(tx, &id_text, &id_text)?;
+    let (rows, hashes) = remove_version_rows(tx, request, &id_text)?;
+    removed.extend(rows);
+    tx.execute("DELETE FROM source_version WHERE id = ?1", &[&id_text])?;
+    Ok((removed, hashes))
+}
+
+/// Removes the extractions, quotes and full copy of the version `id`, which is recorded as
+/// removed. Returns the removal records written and the hashes of the full copy's files.
+fn remove_version_rows(
+    tx: &mut CrdtTransaction<'_>,
+    request: &OwnerRemoval<'_>,
+    id: &str,
+) -> StoreResult<(Vec<RemovedMarker>, Vec<brain_core::ids::BlobId>)> {
     let ids = |tx: &mut CrdtTransaction<'_>, sql: &str| -> StoreResult<Vec<String>> {
-        Query::query_map(tx, sql, &[&id_text], |row| row.get::<_, String>(0))
+        Query::query_map(tx, sql, &[&id], |row| row.get::<_, String>(0))
     };
     let extractions = ids(
         tx,
@@ -315,19 +348,14 @@ fn remove_source_version(
         "SELECT q.id FROM quote q JOIN source_extraction e ON e.id = q.source_extraction_id
          WHERE e.source_version_id = ?1 ORDER BY q.id",
     )?;
-    for extraction in &extractions {
-        removed.push(insert_marker(
-            tx,
-            request,
-            extraction,
-            RemovedKind::SourceExtraction,
-        )?);
+    let rows = extractions
+        .iter()
+        .map(|extraction| (extraction, RemovedKind::SourceExtraction))
+        .chain(quotes.iter().map(|quote| (quote, RemovedKind::Quote)));
+    let mut removed = Vec::new();
+    for (row, kind) in rows {
+        removed.extend(insert_marker_once(tx, request, row, kind)?);
     }
-    for quote in &quotes {
-        removed.push(insert_marker(tx, request, quote, RemovedKind::Quote)?);
-    }
-    scrub_proposals_for_source(tx, &id_text, &id_text)?;
-
     let hashes = ids(
         tx,
         "SELECT original_blob FROM full_copy WHERE source_version_id = ?1
@@ -340,27 +368,28 @@ fn remove_source_version(
     // Also for a file another full copy still holds: applying a removal keeps such a file, and
     // only this row lets a device find the file once that other copy is gone too.
     for hash in &hashes {
-        tx.execute(
-            "INSERT INTO removed_content_blob (id, removed_content_id, sha256)
-             VALUES (?1, ?2, ?3)",
-            params![
-                derive_removed_content_blob_id(&id_text, hash).to_string(),
-                id_text,
-                hash.as_str()
-            ],
-        )?;
+        let row = derive_removed_content_blob_id(id, hash).to_string();
+        if !exists(
+            tx,
+            "SELECT 1 FROM removed_content_blob WHERE id = ?1",
+            &[&row],
+        )? {
+            tx.execute(
+                "INSERT INTO removed_content_blob (id, removed_content_id, sha256)
+                 VALUES (?1, ?2, ?3)",
+                params![row, id, hash.as_str()],
+            )?;
+        }
     }
     for quote in &quotes {
-        tx.execute("DELETE FROM quote_check WHERE quote_id = ?1", &[quote])?;
-        tx.execute("DELETE FROM quote WHERE id = ?1", &[quote])?;
+        late::delete_quote(tx, quote)?;
     }
     for table in ["full_copy_extraction", "full_copy", "source_extraction"] {
         tx.execute(
             &format!("DELETE FROM {table} WHERE source_version_id = ?1"),
-            &[&id_text],
+            &[&id],
         )?;
     }
-    tx.execute("DELETE FROM source_version WHERE id = ?1", &[&id_text])?;
     Ok((removed, hashes))
 }
 

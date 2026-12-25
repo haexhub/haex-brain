@@ -209,7 +209,7 @@ fn cuts_a_word_or_number(extracted: &ExtractedText, found: Range<usize>) -> bool
             && normalized
                 .original_range(at..at + c.len_utf8())
                 .and_then(|from| extracted.original()[from].chars().next())
-                .is_none_or(|original| !is_script(original))
+                .is_none_or(|original| !is_script(original) && !is_raised_letter(original))
     };
     let is_cut = |edge: usize| {
         let mut before = text[..edge].char_indices().rev();
@@ -227,14 +227,50 @@ fn cuts_a_word_or_number(extracted: &ExtractedText, found: Range<usize>) -> bool
     is_cut(found.start) || is_cut(found.end)
 }
 
+/// Letters written above or below the line, as the note marks in "Erde\u{1d43}".
+fn is_raised_letter(c: char) -> bool {
+    matches!(
+        c,
+        '\u{aa}' | '\u{ba}' | '\u{2b0}'..='\u{2b8}' | '\u{2e0}'..='\u{2e4}'
+            | '\u{1d2c}'..='\u{1d6a}' | '\u{1d78}' | '\u{1d9b}'..='\u{1dbf}'
+    )
+}
+
+/// Where `needle` starts in `text`, overlapping occurrences included, in one pass over both: a
+/// search from each start on its own takes the square of the length in a run of one character.
+fn occurrences(text: &str, needle: &str) -> Vec<usize> {
+    let (text, needle) = (text.as_bytes(), needle.as_bytes());
+    // For each prefix of the needle, how much of its start its end repeats.
+    let mut repeated = vec![0; needle.len()];
+    let mut matched = 0;
+    for at in 1..needle.len() {
+        while matched > 0 && needle[at] != needle[matched] {
+            matched = repeated[matched - 1];
+        }
+        matched += usize::from(needle[at] == needle[matched]);
+        repeated[at] = matched;
+    }
+    let mut found = Vec::new();
+    matched = 0;
+    for (at, byte) in text.iter().enumerate() {
+        while matched > 0 && *byte != needle[matched] {
+            matched = repeated[matched - 1];
+        }
+        matched += usize::from(*byte == needle[matched]);
+        if matched == needle.len() {
+            found.push(at + 1 - matched);
+            matched = repeated[matched - 1];
+        }
+    }
+    found
+}
+
 /// Finds all occurrences while treating each optional line-end hyphen independently.
 fn flexible_matches(haystack: &NormalizedText, needle: &str) -> Vec<QuoteMatch> {
     if haystack.optional_hyphens().is_empty() {
-        let text = haystack.as_str();
-        let step = needle.chars().next().map_or(1, char::len_utf8);
         // Overlapping occurrences count too: the first may cut a word where the second does not.
-        let next = |from: usize| Some(from + text.get(from..)?.find(needle)?);
-        return std::iter::successors(next(0), |start| next(start + step))
+        return occurrences(haystack.as_str(), needle)
+            .into_iter()
             .map(|start| (start, start + needle.len(), Vec::new()))
             .collect();
     }

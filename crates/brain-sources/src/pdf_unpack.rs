@@ -40,8 +40,7 @@ pub fn unpacked_size(stream: &Stream, limit: u64) -> Result<u64, TooLarge> {
         let size = match *filter {
             b"FlateDecode" => inflated_size(&data, limit)?,
             b"LZWDecode" => lzw_size(&data, early_change(params), limit)?,
-            // At most four bytes for one.
-            b"ASCII85Decode" => 0,
+            b"ASCII85Decode" => within(ascii85_size(&data))?,
             // lopdf gives up here.
             _ => break,
         };
@@ -81,6 +80,19 @@ fn early_change(params: Option<&Dictionary>) -> bool {
     params
         .and_then(|params| params.get(b"EarlyChange").and_then(Object::as_i64).ok())
         .is_none_or(|value| value != 0)
+}
+
+/// The most ASCII85 data can give: four bytes for a `z` and for every five other digits.
+fn ascii85_size(data: &[u8]) -> u64 {
+    let (mut zeros, mut digits) = (0, 0_u64);
+    for byte in data.iter().take_while(|byte| **byte != b'~') {
+        match byte {
+            b'z' => zeros += 1,
+            byte if byte.is_ascii_whitespace() => {}
+            _ => digits += 1,
+        }
+    }
+    (zeros + digits / 5) * 4 + (digits % 5).saturating_sub(1)
 }
 
 /// The size of `data` after inflating, and as raw deflate when the zlib reading gives nothing.

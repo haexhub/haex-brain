@@ -121,6 +121,14 @@ fn ascii85_is_measured_by_what_it_gives() {
     let zeros = stream(&["ASCII85Decode"], None, b"zzzz~>".to_vec());
     assert_eq!(unpacked_size(&zeros, 16), Ok(16));
     assert_eq!(unpacked_size(&zeros, 15), Err(TooLarge));
+    // The size is known before anything is unpacked, and it is never too small.
+    for data in [&b"zz~>zz"[..], b"87cUR D]i,\"z", b"87cURD]", b"87", b""] {
+        let stream = stream(&["ASCII85Decode"], None, data.to_vec());
+        let read = stream.decompressed_content().map_or(0, |read| read.len());
+        assert!(ascii85_size(data) >= read as u64, "{data:?}: {read}");
+    }
+    assert_eq!(ascii85_size(b"zz~>zz"), 8);
+    assert_eq!(ascii85_size(b"87cUR D]i,\"z"), 12);
 }
 
 #[test]

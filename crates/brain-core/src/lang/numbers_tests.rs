@@ -165,3 +165,14 @@ fn a_number_is_never_cut_before_its_power_or_fraction() {
     }
     assert_eq!(values("en", "5 m\u{b2}"), vec![5.0], "the unit's power");
 }
+
+#[test]
+fn a_range_dash_with_a_space_on_one_side_is_not_a_sign() {
+    for code in ["de", "en"] {
+        for text in ["3 –5", "3– 5", "3 – 5", "3–5"] {
+            assert_eq!(values(code, text), [3.0, 5.0], "{code}: {text}");
+        }
+        assert_eq!(values(code, "T = –5 K"), [-5.0], "{code}");
+        assert_eq!(values(code, "3 -5"), [3.0, -5.0], "{code}");
+    }
+}

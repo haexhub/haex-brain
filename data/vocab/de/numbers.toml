@@ -11,3 +11,10 @@ times_signs = ["×", "·", "*", "x"]
 # Unit symbols that are also words of the language. Before further words they are the word:
 # "5 in der Reihe", "5 um 3 Uhr".
 unit_homographs = ["in", "um"]
+# Words that go on with the sentence after a number, so they are no unit brain does not know:
+# "1,50 kg ± 0,02 bei Raumtemperatur", but not "1,50 kg ± 20 oz".
+words_after_number = [
+    "als", "an", "auf", "aus", "bei", "beträgt", "bis", "durch", "für", "gemäß", "gemessen",
+    "hat", "ist", "laut", "mit", "nach", "ob", "oder", "sind", "sowie", "und", "unter", "von",
+    "vor", "waren", "war", "weil", "wenn", "wird", "zu", "zwischen",
+]

@@ -7,6 +7,7 @@ use brain_core::ports::{BlobPort, ClockPort, Timestamp};
 use haex_crdt::CrdtTransaction;
 use rusqlite::params;
 
+use super::late::remove_late_rows;
 use crate::archive_report::record_reported_absent;
 use crate::codec::{exists, require_device};
 use crate::db::{Query, Transactions};
@@ -27,15 +28,17 @@ pub struct ApplyReport {
 
 /// Applies every removal recorded in `removed_content_blob` to this device. Safe to run at every
 /// start and after every synchronisation: a hash that is already handled changes nothing, and a
-/// device that never held the file only records the removal.
+/// device that never held the file only records the removal. Rows that arrived behind the removal
+/// of their content are removed first, so their files are among those deleted.
 pub fn apply_pending_removals(
     db: &impl Transactions,
     blobs: &dyn BlobPort,
     device: &str,
     clock: &dyn ClockPort,
 ) -> StoreResult<ApplyReport> {
+    db.read(|read| require_device(read, device))?;
+    remove_late_rows(db)?;
     let rows = db.read(|read| {
-        require_device(read, device)?;
         read.query_map(
             "SELECT DISTINCT removed.sha256,
                     EXISTS (SELECT 1 FROM archive_location_report report

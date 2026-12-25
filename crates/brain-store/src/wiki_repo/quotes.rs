@@ -335,10 +335,16 @@ pub fn quotes_of_source(db: &mut impl Query, source: SourceId) -> StoreResult<Ve
 
 /// A reference to the quote `id`: present, removed, or `None` where it was never stored. A quote
 /// another device took from a version while this one removed that version arrives after the
-/// removal, without a marker of its own; it reads "removed" with the marker of its extraction.
+/// removal, without a marker of its own, until the host next applies the pending removals; it
+/// reads "removed" with the marker of its version or extraction.
 pub(crate) fn quote_ref(db: &mut impl Query, id: &str) -> StoreResult<Option<QuoteRef>> {
     if let Some(quote) = read_quote(db, id)? {
-        return Ok(Some(QuoteRef::Present(Box::new(quote))));
+        // The other device may have extracted the version anew, which has no marker either.
+        let of_version = removal_marker(db, &quote.source_version.to_string())?;
+        return Ok(Some(match of_version {
+            Some(marker) => QuoteRef::Removed(marker),
+            None => QuoteRef::Present(Box::new(quote)),
+        }));
     }
     if let Some(marker) = removal_marker(db, id)? {
         return Ok(Some(QuoteRef::Removed(marker)));

@@ -71,7 +71,7 @@ fn object_stream_of(mebibytes: usize) -> Document {
 
 fn refused(bytes: &[u8], limit: u64) -> bool {
     match check_file_within(bytes, limit) {
-        Ok(()) => false,
+        Ok(_) => false,
         Err(error) if error.to_string() == TOO_LARGE => true,
         Err(error) => panic!("{error}"),
     }
@@ -90,6 +90,21 @@ fn object_streams_count_together() {
     let first = doc.objects.values().next().unwrap().clone();
     doc.add_object(first);
     assert!(refused(&saved(doc), 3 * MIB));
+}
+
+#[test]
+fn one_object_stream_may_unpack_to_no_more_than_any_other_stream() {
+    assert!(refused(&saved(object_stream_of(65)), MAX_TOTAL));
+}
+
+#[test]
+fn object_streams_count_towards_the_limit_of_the_file() {
+    let used = check_file(&saved(object_stream_of(2))).unwrap();
+    assert!(used >= 2 * MIB, "{used}");
+    let (doc, page) = document(vec![packed(2)], &[0]);
+    let left = |left: u64| check_streams(&mut doc.clone(), &[page], MAX_TOTAL - left);
+    assert_eq!(left(2 * MIB), Ok(()));
+    assert_eq!(left(2 * MIB - 1), Err(TOO_LARGE));
 }
 
 #[test]
@@ -153,7 +168,20 @@ fn a_cross_reference_stream_is_measured() {
     let earlier = "/Type/XRef/Size 1/W[1 2 1]/P#72ev +9";
     let bytes = cross_references(earlier, &[0; 4]);
     assert_eq!(names(&bytes, b"Prev").count(), 1);
-    assert_eq!(number(b" % 5\n +9 "), Some(9));
+    assert_eq!(numbers(b" % 5\n +9 ", [0].into_iter()), [9].into());
+}
+
+#[test]
+fn a_comment_that_names_many_places_is_read_once() {
+    // Without the memory this takes minutes: every place reads the comments to their end.
+    let mut bytes = b"%/Prev %/Prev\n".repeat(400_000);
+    bytes.extend(b"/Prev 7");
+    let places = names(&bytes, b"Prev").map(|(_, end)| end);
+    assert_eq!(numbers(&bytes, places), [7].into());
+    // A number inside a comment and one behind it are both found.
+    let bytes = b"%/Prev 5 /Prev %\n%\n6 /Prev 8";
+    let places = names(bytes, b"Prev").map(|(_, end)| end);
+    assert_eq!(numbers(bytes, places), [5, 6, 8].into());
 }
 
 #[test]
@@ -168,11 +196,11 @@ fn field_widths_that_reserve_everything_or_read_nothing_are_refused() {
 #[test]
 fn a_page_may_not_unpack_to_more_than_one_stream_may() {
     let (mut doc, page) = document(vec![packed(65)], &[0]);
-    assert_eq!(check_streams(&mut doc, &[page]), Err(TOO_LARGE));
+    assert_eq!(check_streams(&mut doc, &[page], 0), Err(TOO_LARGE));
     let (mut doc, page) = document(vec![packed(8)], &[0; 9]);
-    assert_eq!(check_streams(&mut doc, &[page]), Err(TOO_LARGE));
+    assert_eq!(check_streams(&mut doc, &[page], 0), Err(TOO_LARGE));
     let (mut doc, page) = document(vec![packed(8)], &[0; 8]);
-    assert_eq!(check_streams(&mut doc, &[page]), Ok(()));
+    assert_eq!(check_streams(&mut doc, &[page], 0), Ok(()));
 }
 
 #[test]
@@ -183,7 +211,7 @@ fn large_images_and_attachments_are_emptied_and_not_refused() {
     attached.dict.remove(b"Subtype");
     attached.dict.set("Type", "EmbeddedFile");
     let (mut doc, page) = document(vec![image, attached], &[]);
-    assert_eq!(check_streams(&mut doc, &[page]), Ok(()));
+    assert_eq!(check_streams(&mut doc, &[page], 0), Ok(()));
     for object in doc.objects.values() {
         if let Ok(stream) = object.as_stream() {
             assert_eq!(stream.decompressed_content().unwrap(), b"");

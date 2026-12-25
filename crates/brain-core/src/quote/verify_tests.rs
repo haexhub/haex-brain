@@ -411,3 +411,31 @@ fn marks_that_belong_to_no_word_do_not_hide_a_quote() {
         assert!(found.is_ok(), "{quote:?} in {archive:?}: {found:?}");
     }
 }
+
+#[test]
+fn a_raised_letter_marks_a_note_and_not_the_word() {
+    for mark in ['\u{1d43}', '\u{1d47}', '\u{aa}', '\u{b2}'] {
+        let archive = format!("Die Erde{mark} ist rund.");
+        assert!(verify_in(&archive, "Die Erde", "de").is_ok(), "{mark}");
+    }
+}
+
+#[test]
+fn every_occurrence_is_found_in_one_pass() {
+    for (text, needle) in [
+        ("aaaa", "aa"),
+        ("abababcab", "abab"),
+        ("aabaaabaaab", "aabaaab"),
+        ("ääöä", "ä"),
+        ("ab", "abc"),
+    ] {
+        let expected: Vec<usize> = text
+            .char_indices()
+            .map(|(at, _)| at)
+            .filter(|at| text[*at..].starts_with(needle))
+            .collect();
+        assert_eq!(occurrences(text, needle), expected, "{needle} in {text}");
+    }
+    let run = "a".repeat(400_000);
+    assert!(verify_in(&run, &run[..200_000], "de").is_err());
+}

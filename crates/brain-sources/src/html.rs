@@ -144,6 +144,9 @@ fn count(open: &mut usize, start: bool) {
     };
 }
 
+/// Browsers nest no deeper either.
+const MAX_FOREIGN_DEPTH: usize = 512;
+
 #[derive(Default)]
 struct PageText {
     out: String,
@@ -152,8 +155,9 @@ struct PageText {
     suppress_raw: bool,
     /// Open `<template>` elements: their content is inert.
     templates: usize,
-    /// Open `<svg>` and `<math>` elements, inside which `<style/>` closes itself in HTML too.
-    foreign: usize,
+    /// Open `<svg>` and `<math>` elements, inside which `<style/>` closes itself in HTML too, and
+    /// the elements in them whose content is HTML again.
+    foreign: Vec<String>,
     /// Open `<pre>` elements: whitespace inside stays as written.
     preformatted: usize,
     pending_space: bool,
@@ -170,10 +174,10 @@ impl PageText {
             self.suppress_raw = false;
             return TokenSinkResult::Continue;
         }
-        let closes_itself = tag.self_closing && (xhtml || self.foreign > 0);
+        let closes_itself = tag.self_closing && (xhtml || self.in_foreign());
         // An `<svg/>` closes itself as well, although it stands in HTML.
-        if matches!(name, "svg" | "math") && !tag.self_closing {
-            count(&mut self.foreign, start);
+        if !tag.self_closing {
+            self.track_foreign(name, start);
         }
         if start {
             if let Some(kind) = raw_kind(name) {
@@ -203,6 +207,32 @@ impl PageText {
             self.pending_break = true;
         }
         TokenSinkResult::Continue
+    }
+
+    /// Whether the innermost of the open `foreign` elements holds SVG or MathML, not HTML.
+    fn in_foreign(&self) -> bool {
+        self.foreign
+            .last()
+            .is_some_and(|name| matches!(name.as_str(), "svg" | "math"))
+    }
+
+    fn track_foreign(&mut self, name: &str, start: bool) {
+        if !start {
+            if let Some(open) = self.foreign.iter().rposition(|open| open == name) {
+                self.foreign.truncate(open);
+            }
+            return;
+        }
+        let holds_html = match self.foreign.last().map(String::as_str) {
+            Some("svg") => matches!(name, "foreignobject" | "desc"),
+            Some("math") => matches!(name, "mi" | "mo" | "mn" | "ms" | "mtext"),
+            _ => false,
+        };
+        let opens = holds_html || matches!(name, "svg" | "math");
+        // Every end tag looks through the open ones, so their number is limited.
+        if opens && self.foreign.len() < MAX_FOREIGN_DEPTH {
+            self.foreign.push(name.to_owned());
+        }
     }
 
     fn characters(&mut self, chars: &str) {

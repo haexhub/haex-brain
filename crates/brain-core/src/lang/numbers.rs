@@ -19,6 +19,9 @@ pub struct NumberFormat {
     /// Unit symbols that are also words of the language, such as `in`.
     #[serde(default)]
     pub unit_homographs: Vec<String>,
+    /// Words that go on with the sentence after a number, such as `at`, and are no unknown unit.
+    #[serde(default)]
+    pub words_after_number: Vec<String>,
     /// Endings of an ordinal number, such as `rd` in "March 3rd".
     #[serde(default)]
     pub ordinal_suffixes: Vec<String>,
@@ -65,6 +68,9 @@ pub(crate) fn superscript(c: char) -> Option<char> {
         _ => return None,
     })
 }
+
+/// Set for a minus sign now and then, but first of all the dash of a range.
+const EN_DASH: char = '\u{2013}';
 
 struct Cursor<'a> {
     text: &'a str,
@@ -157,7 +163,12 @@ impl NumberFormat {
                     || (c == self.decimal_separator
                         && cursor.peek_at(2).is_some_and(|d| d.is_ascii_digit()))
             });
-            if !number_follows || before.is_some_and(char::is_alphanumeric) {
+            // The dash of `3 –5` is that of the range `3–5`, set with a space on one side.
+            let in_range = first == EN_DASH
+                && text[..start]
+                    .trim_end()
+                    .ends_with(|c: char| c.is_ascii_digit());
+            if !number_follows || in_range || before.is_some_and(char::is_alphanumeric) {
                 return None;
             }
             literal.push('-');

@@ -36,6 +36,13 @@ fn written(view: &QuoteView<'_>, index: usize) -> String {
 fn range_around(view: &QuoteView<'_>, index: usize) -> Option<String> {
     let range = |first: usize| {
         let (low, high) = (view.quantities.get(first)?, view.quantities.get(first + 1)?);
+        // `5 kg – 20% of it` is a value and a remark; `3–5 kg` leaves the first unit out.
+        if let (Some(of_low), Some(of_high)) = (&low.unit_text, &high.unit_text) {
+            let dimension = |unit: &str| view.vocabulary.units().parse(unit).map(|u| u.dimension);
+            if dimension(of_low) != dimension(of_high) {
+                return None;
+            }
+        }
         let after = view.text[low.end..high.end].trim_start();
         let upper = after.strip_prefix(['-', '−', '–'])?.trim_start();
         upper

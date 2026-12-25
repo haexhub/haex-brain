@@ -245,3 +245,23 @@ fn a_step_may_end_with_a_bare_number() {
         "{found:?}"
     );
 }
+
+#[test]
+fn a_sign_before_the_number_of_a_step_is_part_of_the_step() {
+    let quote = "For the release wait >5 and stir.";
+    assert!(
+        run(&steps(&["wait 5"]), quote).is_err(),
+        "the bound is lost"
+    );
+    run(&steps(&["wait >5"]), quote).unwrap();
+    assert!(run(&steps(&["wait <5"]), quote).is_err());
+    let plain = "For the release wait 5 and stir.";
+    assert!(run(&steps(&["wait >5"]), plain).is_err(), "no such bound");
+}
+
+#[test]
+fn a_step_keeps_the_uncertainty_of_its_quantity() {
+    let quote = "For the release, weigh 1.50 kg ± 0.02 kg.";
+    run(&steps(&["weigh 1.50 kg ± 0.02 kg"]), quote).unwrap();
+    assert!(run(&steps(&["weigh 1.50 kg"]), quote).is_err());
+}

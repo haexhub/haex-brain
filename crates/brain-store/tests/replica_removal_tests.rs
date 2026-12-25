@@ -223,7 +223,9 @@ fn a_quote_that_arrives_after_its_version_was_removed_reads_removed() {
     add_structured_claim(&a, version, 100, 0.5);
     let b = replica("late-b");
     sync(&a, &b);
-    add_free_text_claim(&b, version, 101, "Pendel sind schön.");
+    let mut draft = free_text_position(version, 101);
+    draft.quotes[0].text = OTHER_QUOTE.into();
+    record(&b, 7, &integrated(version, draft, &[])).unwrap();
     remove(&a, RemovalTarget::SourceVersion(version));
 
     sync(&b, &a);

@@ -6,6 +6,7 @@
 //! contents, forms, fonts and character maps, in the opened document.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::ops::Range;
 
 use lopdf::encryption::{decrypt_object, EncryptionState};
 use lopdf::xref::XrefEntry;
@@ -22,17 +23,18 @@ const MIB: u64 = 1024 * 1024;
 const MAX_CROSS_REFERENCES: u64 = 16 * MIB;
 /// One stream, and the contents of one page together. Parsed contents take many times as much.
 const MAX_STREAM: u64 = 64 * MIB;
-/// All object streams together, and all streams of the opened document together.
+/// All streams of a file together.
 const MAX_TOTAL: u64 = 512 * MIB;
 
 const TOO_LARGE: &str = "its compressed data unpacks to more than the limit";
 
-/// Refuses a file whose cross-reference or object streams are too large to open.
-pub fn check_file(bytes: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
+/// Refuses a file whose cross-reference or object streams are too large to open. Returns what its
+/// object streams unpack to, for [`check_streams`].
+pub fn check_file(bytes: &[u8]) -> Result<u64, Box<dyn std::error::Error>> {
     check_file_within(bytes, MAX_TOTAL)
 }
 
-fn check_file_within(bytes: &[u8], limit: u64) -> Result<(), Box<dyn std::error::Error>> {
+fn check_file_within(bytes: &[u8], limit: u64) -> Result<u64, Box<dyn std::error::Error>> {
     // Offsets count from the header, as lopdf counts them.
     let start = bytes.windows(5).position(|part| part == b"%PDF-");
     let bytes = &bytes[start.unwrap_or(0)..];
@@ -58,7 +60,9 @@ fn check_file_within(bytes: &[u8], limit: u64) -> Result<(), Box<dyn std::error:
             continue;
         };
         let measure = |object: &Object| match object_stream(object, id, &containers) {
-            Some(stream) => unpacked_size(stream, limit - total).map_err(|_| TOO_LARGE),
+            Some(stream) => {
+                unpacked_size(stream, MAX_STREAM.min(limit - total)).map_err(|_| TOO_LARGE)
+            }
             None => Ok(0),
         };
         // As stored and decrypted, since only lopdf decides which of the two it unpacks.
@@ -70,15 +74,20 @@ fn check_file_within(bytes: &[u8], limit: u64) -> Result<(), Box<dyn std::error:
         }
         total += size;
     }
-    Ok(())
+    Ok(total)
 }
 
 /// Refuses a document with streams too large to extract text from. Images and attached files hold
 /// no text and may be larger, so they are emptied and not measured: whoever reads one after all,
-/// as the extractor does with every image a page draws, reads nothing.
-pub fn check_streams(doc: &mut Document, pages: &[ObjectId]) -> Result<(), &'static str> {
+/// as the extractor does with every image a page draws, reads nothing. `unpacked` is what the
+/// object streams of the file took.
+pub fn check_streams(
+    doc: &mut Document,
+    pages: &[ObjectId],
+    unpacked: u64,
+) -> Result<(), &'static str> {
     let mut sizes: BTreeMap<ObjectId, u64> = BTreeMap::new();
-    let mut total = 0;
+    let mut total = unpacked;
     for (id, object) in &mut doc.objects {
         let Ok(stream) = object.as_stream_mut() else {
             continue;
@@ -93,7 +102,7 @@ pub fn check_streams(doc: &mut Document, pages: &[ObjectId]) -> Result<(), &'sta
             stream.set_plain_content(Vec::new());
             continue;
         }
-        let limit = MAX_STREAM.min(MAX_TOTAL - total);
+        let limit = MAX_STREAM.min(MAX_TOTAL.saturating_sub(total));
         let size = unpacked_size(stream, limit).map_err(|_| TOO_LARGE)?;
         total += size;
         sizes.insert(*id, size);
@@ -108,6 +117,15 @@ pub fn check_streams(doc: &mut Document, pages: &[ObjectId]) -> Result<(), &'sta
         if size > MAX_STREAM {
             return Err(TOO_LARGE);
         }
+    }
+    Ok(())
+}
+
+/// Counts a rewritten page of `size` bytes, which stays in memory beside the original.
+pub fn count_rewritten(total: &mut u64, size: usize) -> Result<(), &'static str> {
+    *total += size as u64;
+    if *total > MAX_TOTAL {
+        return Err(TOO_LARGE);
     }
     Ok(())
 }
@@ -131,12 +149,10 @@ fn object_stream<'a>(
 /// `Prev` or `XRefStm`, wherever it stands. More places than lopdf follows do no harm.
 fn check_cross_references(bytes: &[u8]) -> Result<(), &'static str> {
     let marks = bytes.windows(9).enumerate();
-    let mut offsets: BTreeSet<u32> = marks
-        .filter(|(_, part)| *part == b"startxref")
-        .filter_map(|(at, _)| number(&bytes[at + 9..]))
-        .collect();
+    let marks = marks.filter(|(_, part)| *part == b"startxref");
+    let mut offsets = numbers(bytes, marks.map(|(at, _)| at + 9));
     for name in [&b"Prev"[..], b"XRefStm"] {
-        offsets.extend(names(bytes, name).filter_map(|(_, end)| number(&bytes[end..])));
+        offsets.extend(numbers(bytes, names(bytes, name).map(|(_, end)| end)));
     }
     // lopdf knows no other object yet when it reads these.
     let mut reader = reader(bytes, Document::new());
@@ -236,10 +252,16 @@ fn is_space(byte: u8) -> bool {
 
 /// The length of the white space and comments at the start of `bytes`.
 fn space(bytes: &[u8]) -> usize {
-    let mut at = 0;
+    space_from(bytes, 0, &(0..0))
+}
+
+/// Where the white space and comments that start at `at` end. `skipped` is a stretch already
+/// read as such: a comment that starts in it ends with it.
+fn space_from(bytes: &[u8], mut at: usize, skipped: &Range<usize>) -> usize {
     loop {
         match bytes.get(at) {
             Some(byte) if is_space(*byte) => at += 1,
+            Some(b'%') if skipped.contains(&at) => return skipped.end,
             Some(b'%') => {
                 let line = bytes[at..].iter().position(|b| b"\r\n".contains(b));
                 at = line.map_or(bytes.len(), |line| at + line);
@@ -249,9 +271,23 @@ fn space(bytes: &[u8]) -> usize {
     }
 }
 
-/// The number at the start of `bytes`, after white space and comments.
+/// The number after each of `places`, which ascend, behind white space and comments. A comment
+/// can name a thousand places, so what one of them skipped is not read again for the next.
+fn numbers(bytes: &[u8], places: impl Iterator<Item = usize>) -> BTreeSet<u32> {
+    let mut skipped = 0..0;
+    let mut found = BTreeSet::new();
+    for place in places {
+        let end = space_from(bytes, place, &skipped);
+        if end > skipped.end {
+            skipped = place..end;
+        }
+        found.extend(number(&bytes[end..]));
+    }
+    found
+}
+
+/// The number at the start of `bytes`.
 fn number(bytes: &[u8]) -> Option<u32> {
-    let bytes = &bytes[space(bytes)..];
     let bytes = bytes.strip_prefix(b"+").unwrap_or(bytes);
     let end = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
     std::str::from_utf8(&bytes[..end]).ok()?.parse().ok()

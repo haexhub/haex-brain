@@ -9,7 +9,7 @@ use super::support::Anchors;
 use super::view::QuoteView;
 use crate::claim::{Polarity, StructuredValue};
 use crate::lang::text::words;
-use crate::lang::{BoundRelation, HedgeKind, HedgeMatch};
+use crate::lang::{BoundRelation, DateToken, HedgeKind, HedgeMatch};
 
 #[cfg(test)]
 #[path = "hedge_position_tests.rs"]
@@ -86,7 +86,7 @@ fn near_number(view: &QuoteView<'_>, cue: &Range<usize>, number: &Range<usize>) 
 }
 
 /// The bound or approximation a comparison sign right before the number states: `< 5`, `~5`.
-fn comparison_sign(text: &str, number: &Range<usize>) -> Option<HedgeMatch> {
+pub(super) fn comparison_sign(text: &str, number: &Range<usize>) -> Option<HedgeMatch> {
     const SIGNS: [(&str, Option<BoundRelation>); 9] = [
         ("<=", Some(BoundRelation::AtMost)),
         (">=", Some(BoundRelation::AtLeast)),
@@ -134,8 +134,12 @@ fn set_off_beside(view: &QuoteView<'_>, cue: &HedgeMatch, region: &Range<usize>)
         && (cue.opens_phrase || is_blank(cue.end..segment.end.max(cue.end)))
 }
 
-/// `May` the month, not the verb.
+/// `May` the month, not the verb: written as the month is, or part of a date (`MAY 2020`).
 fn is_month(view: &QuoteView<'_>, cue: &HedgeMatch) -> bool {
+    let of_date = |date: &DateToken| date.start <= cue.start && cue.end <= date.end;
+    if view.dates.iter().any(of_date) {
+        return true;
+    }
     let word = &view.text[cue.start..cue.end];
     let term = view.language.terms.find_by_form(word);
     term.is_some_and(|term| term.domain == "calendar")

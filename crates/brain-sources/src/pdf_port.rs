@@ -6,13 +6,14 @@
 //! as a source with that reason.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
 
 use brain_core::error::PortError;
 use brain_core::ports::{PdfText, PdfTextPort, PortResult};
 use lopdf::content::{Content, Operation};
-use lopdf::{Dictionary, Document, Stream};
+use lopdf::{Dictionary, Document, ObjectId, Stream};
 use pdf_extract::{
     output_doc, ConvertToFmt, MediaBox, OutputDev, OutputError, PlainTextOutput, Transform,
 };
@@ -133,34 +134,61 @@ const PAGE_SEPARATOR: &str = "\n\n";
 
 /// The text of each page, page 1 first.
 fn pages(bytes: &[u8]) -> Result<Vec<String>, Box<dyn std::error::Error>> {
-    pdf_limits::check_file(bytes)?;
+    let unpacked = pdf_limits::check_file(bytes)?;
     let mut doc = Document::load_mem(bytes)?;
     if doc.is_encrypted() {
         doc.decrypt("")?;
     }
     let page_ids: Vec<_> = doc.get_pages().into_values().collect();
-    pdf_limits::check_streams(&mut doc, &page_ids)?;
-    for page_id in &page_ids {
-        let content = Content::decode(&doc.get_page_content(*page_id)?)?;
-        if content
-            .operations
-            .iter()
-            .any(|op| matches!(op.operator.as_str(), "'" | "\""))
-        {
-            let spelled = Content {
-                operations: spell_out(content.operations),
-            };
-            // A stream of its own: the old one may be shared with other pages, and lopdf's
-            // `change_page_content` skips a page whose `Contents` refers to an array.
-            let content = doc.add_object(Stream::new(Dictionary::new(), spelled.encode()?));
-            let page = doc.get_object_mut(*page_id)?.as_dict_mut()?;
-            page.set("Contents", content);
-        }
-    }
+    pdf_limits::check_streams(&mut doc, &page_ids, unpacked)?;
+    spell_out_pages(&mut doc, &page_ids)?;
     pdf_forms::check(&doc, &page_ids)?;
     let mut output = PageTexts::default();
     output_doc(&doc, &mut output)?;
     Ok(output.pages.into_iter().map(|text| text.0.take()).collect())
+}
+
+/// Spells out the contents of each page that needs it, see [`spell_out`].
+fn spell_out_pages(
+    doc: &mut Document,
+    pages: &[ObjectId],
+) -> Result<(), Box<dyn std::error::Error>> {
+    // Pages may share their contents, so the same streams are rewritten once: `None` where they
+    // stay as they are.
+    let mut rewritten: BTreeMap<Vec<ObjectId>, Option<ObjectId>> = BTreeMap::new();
+    let mut total = 0;
+    for page_id in pages {
+        let streams = doc.get_page_contents(*page_id);
+        let content = match rewritten.get(&streams) {
+            Some(known) => *known,
+            None => {
+                let content = Content::decode(&doc.get_page_content(*page_id)?)?;
+                let content = if content
+                    .operations
+                    .iter()
+                    .any(|op| matches!(op.operator.as_str(), "'" | "\""))
+                {
+                    let spelled = Content {
+                        operations: spell_out(content.operations),
+                    }
+                    .encode()?;
+                    pdf_limits::count_rewritten(&mut total, spelled.len())?;
+                    Some(doc.add_object(Stream::new(Dictionary::new(), spelled)))
+                } else {
+                    None
+                };
+                rewritten.insert(streams, content);
+                content
+            }
+        };
+        if let Some(content) = content {
+            // A stream of its own: lopdf's `change_page_content` writes into the old one, which
+            // other pages may name among others, and skips `Contents` that refer to an array.
+            let page = doc.get_object_mut(*page_id)?.as_dict_mut()?;
+            page.set("Contents", content);
+        }
+    }
+    Ok(())
 }
 
 /// Text a [`PlainTextOutput`] writes while [`PageTexts`] keeps hold of it.
