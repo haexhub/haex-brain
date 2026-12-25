@@ -23,6 +23,10 @@ row of another table holds only while that setting is not '0' (migration 0008), 
 row may come later in the same sync; `crates/brain-store/tests/replica_removal_tests.rs` tests it
 with two databases.
 
+The host calls `history_removal::apply_pending_removals` at every start and after every sync. It
+deletes the local files of removed content, and the rows of a removed source that another device
+wrote before it knew of the removal and that arrive behind it.
+
 Device-local `_no_sync` tables carry a hard foreign key to `known_devices` (ADR-0018), with one
 exception: `claim_fts_no_sync` is an FTS5 virtual table, which cannot carry a foreign key. Its
 device scope is a code-side check instead: every write in `crates/brain-store/src/fts.rs` first

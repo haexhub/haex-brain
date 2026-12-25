@@ -155,6 +155,24 @@ fn a_claim_whose_second_source_fails_carries_the_warning_although_the_first_was_
 }
 
 #[test]
+fn a_claim_whose_second_source_is_unreachable_carries_the_warning() {
+    let (test, world) = (test_db(), World::new());
+    cited_twice(&test, &world);
+    world.advance_days(731);
+    let error = PortError::Failed {
+        port: "FetchPort",
+        detail: "offline".into(),
+    };
+    world.fetch.fail(COPY, error);
+    let answer = ask(&test, &world.env(), &Actor::User, "Pendel", None).unwrap();
+    assert!(
+        matches!(answer.claims[0].warnings[..], [Warning::Expired { .. }]),
+        "{:?}",
+        answer.claims[0].warnings
+    );
+}
+
+#[test]
 fn a_check_of_one_source_does_not_lift_the_mark_of_a_claim_whose_other_source_is_out_of_date() {
     let (test, world) = (test_db(), World::new());
     let claim = cited_twice(&test, &world);

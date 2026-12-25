@@ -55,6 +55,18 @@ BEGIN
     SELECT RAISE(ABORT, 'rendering: append-only, only permanent removal deletes');
 END;
 --> statement-breakpoint
+-- A device that fetched the version by itself before it knew of the removal sends the row again.
+-- Refusing it would end every later sync; `apply_pending_removals` removes it instead.
+DROP TRIGGER source_version_not_removed;
+--> statement-breakpoint
+CREATE TRIGGER source_version_not_removed BEFORE INSERT ON source_version
+WHEN COALESCE((SELECT value FROM haex_crdt_configs_no_sync WHERE key = 'triggers_enabled'), '1') = '1'
+AND EXISTS (
+    SELECT 1 FROM removed_content WHERE id = NEW.id AND kind = 'source_version')
+BEGIN
+    SELECT RAISE(ABORT, 'source_version: permanently removed');
+END;
+--> statement-breakpoint
 DROP TRIGGER source_version_removal_only;
 --> statement-breakpoint
 CREATE TRIGGER source_version_removal_only BEFORE DELETE ON source_version

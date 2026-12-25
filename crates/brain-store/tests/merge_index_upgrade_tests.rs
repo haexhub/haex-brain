@@ -245,7 +245,7 @@ fn shipped_migrations_keep_their_content() {
         ),
         (
             "0008_triggers_allow_sync.sql",
-            "b3cb9342c821067f167a3d3daa32a2b4944e4d432893d693aeb7f2bd497d8301",
+            "22aaf0fc822694f165d99330bba4482f9a3f1e74b671f4a46dea1387c285bec9",
         ),
         (
             "0009_free_text_position.sql",

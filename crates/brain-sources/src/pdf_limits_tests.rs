@@ -234,3 +234,22 @@ fn modern_and_encrypted_files_pass() {
     // One that needs a password is not opened, so nothing in it is unpacked.
     check_file(&encrypted(doc, "letmein")).unwrap();
 }
+
+#[test]
+fn places_that_lead_to_one_cross_reference_stream_count_together() {
+    let dict = "/Type/XRef/Size 1/W[1 2 1]/Filter/FlateDecode";
+    let once = cross_references(dict, &zeros(1));
+    let places: String = (6..10).map(|at| format!("/Prev {at} ")).collect();
+    // The places stand in the white space before the object.
+    let mut bytes = b"%PDF-         ".to_vec();
+    bytes.extend(&once[once.iter().position(|b| *b == b'7').unwrap()..]);
+    let with_places = [&bytes[..], b"%", places.as_bytes()].concat();
+    let limit = 3 * MIB;
+    assert!(check_cross_references(&bytes, limit).is_ok());
+    assert!(check_cross_references(&with_places, limit).is_err());
+    assert!(check_cross_references(&with_places, MAX_TOTAL).is_ok());
+    // White space is read again from each place in it.
+    let blank = [&b"/Prev 30 /Prev 31 /Prev 32 "[..], &[b' '; 1000]].concat();
+    assert!(check_cross_references(&blank, 2000).is_err());
+    assert!(check_cross_references(&blank, 4000).is_ok());
+}

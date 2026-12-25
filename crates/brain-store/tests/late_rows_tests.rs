@@ -60,6 +60,7 @@ fn assert_removed(test: &TestDb, claim: u128) {
 
 fn assert_nothing_left(test: &TestDb) {
     for table in [
+        "source_version",
         "quote",
         "quote_check",
         "source_extraction",
@@ -187,4 +188,23 @@ fn a_late_rendering_of_a_removed_revision_is_erased() {
     apply(&a, &MemoryBlobs::new(), DEVICE);
 
     assert_eq!(a.rows("rendering"), 0);
+}
+
+#[test]
+fn a_version_the_other_device_fetched_by_itself_is_erased() {
+    let (a, version) = seeded();
+    remove(&a, RemovalTarget::SourceVersion(version));
+    // The other device never received the version. Its own rows have the same ids, which are
+    // derived from the content, and are newer than the removal.
+    let b = replica("late-version");
+    seed_wiki(&b);
+    assert_eq!(seed_source(&b), version);
+    add_structured_claim(&b, version, 100, 0.5);
+    sync(&b, &a);
+    assert_eq!(a.rows("source_version"), 1, "the version came back");
+
+    apply(&a, &MemoryBlobs::new(), DEVICE);
+
+    assert_nothing_left(&a);
+    assert_removed(&a, 100);
 }

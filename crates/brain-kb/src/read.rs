@@ -14,6 +14,7 @@ use brain_core::claim::Atom;
 use brain_core::freshness::Freshness;
 use brain_core::ids::{ClaimId, QuoteId};
 use brain_core::intake::Content;
+use brain_core::recheck::RecheckDecision;
 use brain_core::search_rank::{rank, Candidate};
 use brain_store::db::Transactions;
 use brain_store::wiki_repo::{self, QuoteRef};
@@ -242,13 +243,20 @@ fn use_expired(
     };
     match revalidate_claim(db, env, checked, view.claim.id) {
         Ok(Revalidation::NotPermitted { .. }) => Ok(with_expiry_warning(view)),
-        Ok(Revalidation::Checked(_)) => read_again(),
-        Err(
+        Ok(Revalidation::Checked(decisions))
+            if !decisions
+                .iter()
+                .any(|decision| matches!(decision, RecheckDecision::Unreachable { .. })) =>
+        {
+            read_again()
+        }
+        Ok(Revalidation::Checked(_))
+        | Err(
             KbError::Sources(_)
             | KbError::ChangedWhileFetching { .. }
             | KbError::Store(StoreError::Removed { .. }),
         ) => {
-            // One source may have been checked before another failed. That makes the claim look
+            // One source may have been checked while another could not be. That makes the claim look
             // fresh although it was not revalidated.
             let mut again = read_again()?;
             if !again.freshness.is_expired() {
