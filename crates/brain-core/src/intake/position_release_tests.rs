@@ -113,6 +113,28 @@ fn a_release_is_not_lost_when_the_claim_already_exists() {
 }
 
 #[test]
+fn the_same_free_text_of_another_holder_is_a_position_of_its_own() {
+    let held_by = |holder: &str| {
+        let mut d = free_text(ClaimType::Opinion);
+        d.position = Some(Position {
+            holder: holder.into(),
+            given_on: None,
+        });
+        d
+    };
+    let stored = [existing(&held_by("Anna"), 7, true, &[])];
+    let disposition = |d: Draft| run_with(d, &stored).checked().unwrap().disposition.clone();
+    assert_eq!(
+        disposition(held_by("Anna")),
+        Disposition::AttachSupport { to: claim_id(7) }
+    );
+    assert!(matches!(
+        disposition(held_by("Ben")),
+        Disposition::NewClaim(_)
+    ));
+}
+
+#[test]
 fn a_hyphen_reading_that_matched_the_archive_is_read_by_the_validator() {
     let archive = "The closed-\nform rate is 5 m/s.";
     let material = [SourceMaterial {

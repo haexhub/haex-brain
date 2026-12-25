@@ -442,8 +442,8 @@ fn remove_revision(
         &[&id_text],
     )?;
     tx.execute(
-        "UPDATE claim_revision SET text = NULL, duplicate_key = '', author_kind = 'code',
-                                   author_ref = 'removed', reason = 'removed'
+        "UPDATE claim_revision SET text = NULL, position = NULL, duplicate_key = '',
+                                   author_kind = 'code', author_ref = 'removed', reason = 'removed'
          WHERE id = ?1",
         &[&id_text],
     )?;

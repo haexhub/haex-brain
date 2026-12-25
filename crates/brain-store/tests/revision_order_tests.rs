@@ -29,6 +29,7 @@ fn fork(test: &TestDb, claim: u128, id: u128, parent: Uuid, mass: f64, seconds: 
                 claim_id: claim_id(claim),
                 parent: Some(parent),
                 content: &content,
+                position: None,
                 author: Author::Code {
                     rule: "edit".into(),
                 },

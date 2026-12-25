@@ -71,6 +71,20 @@ pub struct Draft {
     pub release: FactRelease,
 }
 
+impl Draft {
+    /// Who holds a free-text claim. `None` for a structured claim, whose value names its holder,
+    /// and for a blank holder, which names nobody.
+    pub fn free_text_position(&self) -> Option<&Position> {
+        match self.content {
+            Content::Structured(_) => None,
+            Content::FreeText(_) => self
+                .position
+                .as_ref()
+                .filter(|position| !position.holder.trim().is_empty()),
+        }
+    }
+}
+
 /// Where the text of a source version came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceOrigin {

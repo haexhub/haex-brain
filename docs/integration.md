@@ -92,6 +92,8 @@ too, with `content_withheld`. The vault passes the caller's `Actor`; the claim c
 `brain_propose` answer must come from `where_from`, which applies these rules, because
 `brain_kb::view::claim_view` does not. Reads
 by agents are not recorded; the proposals of an agent carry its name and level.
+The content of a free-text claim names who holds it: `content.position` with `holder` and
+`given_on`, or `null` for a fact without a holder; a structured value has its own `position`.
 No tool removes content permanently: that is the owner action of T068a.
 
 ## Knowledge rights group

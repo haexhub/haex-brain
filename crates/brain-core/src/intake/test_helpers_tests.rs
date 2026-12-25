@@ -140,7 +140,7 @@ pub fn intake_reason(proposal: &Proposal) -> &IntakeError {
 pub fn existing(d: &Draft, id: u128, independent: bool, frames: &[u128]) -> ExistingClaim {
     let key = match &d.content {
         Content::Structured(value) => duplicate_key(vocabulary().units(), d.ty, value),
-        Content::FreeText(text) => free_text_key(d.ty, text),
+        Content::FreeText(text) => free_text_key(d.ty, text, d.free_text_position()),
     };
     ExistingClaim {
         id: claim_id(id),

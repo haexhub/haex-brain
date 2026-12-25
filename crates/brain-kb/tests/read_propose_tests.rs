@@ -10,6 +10,7 @@ use brain_core::error::PortError;
 use brain_core::intake::{Check, Content, Stage};
 use brain_core::quote::ExcerptCut;
 use brain_core::recheck::{RecheckState, VerifiedBy};
+use brain_kb::json::claim_json;
 use brain_kb::propose::propose;
 use brain_kb::read::{ask, search, where_from, Query};
 use brain_kb::upkeep;
@@ -19,6 +20,7 @@ use brain_sources::archive::SourcesError;
 use brain_store::db::Transactions;
 use brain_store::wiki_repo::{self, Recorded};
 use common::*;
+use serde_json::json;
 
 fn agent(level: AccessLevel) -> Actor {
     Actor::agent("helfer", level).unwrap()
@@ -152,6 +154,16 @@ fn free_text_is_stored_as_a_free_text_proposal_without_a_model() {
     assert_eq!(
         (header.class, header.kind),
         (ClaimClass::FreeText, ClaimKind::Position)
+    );
+    let view = test
+        .read(|db| where_from(db, &world.env(), &Actor::User, header.id))
+        .unwrap();
+    assert_eq!(
+        claim_json(&view)["content"],
+        json!({
+            "free_text": "Ein Pendel ist ein schönes Gerät.",
+            "position": { "holder": "Autor", "given_on": null },
+        })
     );
 }
 

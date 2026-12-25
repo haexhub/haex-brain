@@ -74,6 +74,7 @@ fn try_append(
                 claim_id: claim,
                 parent: Some(parent),
                 content: &content,
+                position: None,
                 author: Author::Code {
                     rule: "edit".into(),
                 },

@@ -159,6 +159,7 @@ fn a_late_rendering_of_a_removed_revision_is_erased() {
                 claim_id: claim_id(100),
                 parent: Some(first),
                 content: &Content::Structured(pendulum(0.7)),
+                position: None,
                 author: wiki_repo::Author::User,
                 reason: "corrected",
                 at: at(2_000_000),

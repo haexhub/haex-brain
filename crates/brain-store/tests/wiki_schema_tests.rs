@@ -136,6 +136,7 @@ fn a_revision_cannot_be_changed_or_deleted() {
         "duplicate_key",
         "at",
         "claim_id",
+        "position",
     ] {
         let error = failure(
             &conn,

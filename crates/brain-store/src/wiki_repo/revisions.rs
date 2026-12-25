@@ -2,9 +2,12 @@
 //! revision, and its machine-made renderings (R4: a revision DAG, never a running number).
 
 use brain_core::actor::Actor;
-use brain_core::claim::{duplicate_key, free_text_key, Atom, Polarity, StructuredValue};
+use brain_core::claim::{
+    duplicate_key, free_text_key, Atom, Claim, ClaimClass, ClaimKind, Polarity, Position,
+    StructuredValue,
+};
 use brain_core::ids::{derive_structured_value_id, ClaimId};
-use brain_core::intake::Content;
+use brain_core::intake::{check_attribution, Content};
 use brain_core::lang::UnitTable;
 use brain_core::ports::Timestamp;
 use haex_crdt::CrdtTransaction;
@@ -90,6 +93,9 @@ pub struct NewRevision<'a> {
     /// `None` only for the first revision of a claim.
     pub parent: Option<Uuid>,
     pub content: &'a Content,
+    /// Who holds a free-text claim; a position needs it. `None` for structured content, whose
+    /// value names its holder.
+    pub position: Option<&'a Position>,
     pub author: Author,
     pub reason: &'a str,
     pub at: Timestamp,
@@ -101,6 +107,8 @@ pub struct StoredRevision {
     pub claim_id: ClaimId,
     pub parent: Option<Uuid>,
     pub content: Content,
+    /// Who holds a free-text claim; the value of a structured one names its holder.
+    pub position: Option<Position>,
     /// The comparable form of the content that the duplicate check of intake uses.
     pub duplicate_key: String,
     pub author: Author,
@@ -172,14 +180,18 @@ pub fn append_revision(
             id,
         });
     }
-    let (class, ty) = super::claim_class(tx, revision.claim_id)?;
-    if revision.content.class() != class {
-        return Err(invalid("content", format!("the claim is {class:?}")));
+    let claim = super::claim(tx, revision.claim_id)?;
+    if revision.content.class() != claim.class {
+        return Err(invalid(
+            "content",
+            format!("the claim is {:?}", claim.class),
+        ));
     }
+    check_position(&claim, revision.position)?;
     check_parent(tx, revision)?;
     let key = match revision.content {
-        Content::Structured(value) => duplicate_key(units, ty, value),
-        Content::FreeText(text) => free_text_key(ty, text),
+        Content::Structured(value) => duplicate_key(units, claim.ty, value),
+        Content::FreeText(text) => free_text_key(claim.ty, text, revision.position),
     };
     let text = match revision.content {
         Content::FreeText(text) => Some(text.as_str()),
@@ -188,8 +200,8 @@ pub fn append_revision(
     let (author_kind, author_ref) = revision.author.columns();
     tx.execute(
         "INSERT INTO claim_revision (id, claim_id, parent_revision_id, text, duplicate_key,
-                                     author_kind, author_ref, reason, at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                                     author_kind, author_ref, reason, at, position)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             revision.id.to_string(),
             revision.claim_id.to_string(),
@@ -200,12 +212,31 @@ pub fn append_revision(
             author_ref,
             revision.reason,
             time::to_text(revision.at),
+            revision.position.map(to_json),
         ],
     )?;
     if let Content::Structured(value) = revision.content {
         insert_structured(tx, revision.id, value)?;
     }
     Ok(())
+}
+
+/// Every revision of a free-text position names its holder, so an edit cannot lose it; a fact
+/// may name one.
+fn check_position(claim: &Claim, position: Option<&Position>) -> StoreResult<()> {
+    if claim.class == ClaimClass::Structured {
+        return match position {
+            None => Ok(()),
+            Some(_) => Err(invalid(
+                "position",
+                "a structured value names its own holder",
+            )),
+        };
+    }
+    if position.is_none() && claim.kind == ClaimKind::Fact {
+        return Ok(());
+    }
+    check_attribution(claim.ty, position).map_err(|error| invalid("position", error.to_string()))
 }
 
 fn check_parent(db: &mut impl Query, revision: &NewRevision<'_>) -> StoreResult<()> {
@@ -242,7 +273,7 @@ fn check_parent(db: &mut impl Query, revision: &NewRevision<'_>) -> StoreResult<
 const REVISION_COLUMNS: &str = "claim_revision.id, claim_revision.claim_id,
      claim_revision.parent_revision_id, claim_revision.text, claim_revision.duplicate_key,
      claim_revision.author_kind, claim_revision.author_ref, claim_revision.reason,
-     claim_revision.at";
+     claim_revision.at, claim_revision.position";
 
 /// A revision and its optional structured value, read from one statement snapshot.
 struct RevisionRow {
@@ -255,6 +286,7 @@ struct RevisionRow {
     reference: String,
     reason: String,
     at: String,
+    position: Option<String>,
     structured_subject: Option<String>,
     structured_property: Option<String>,
     structured_value: Option<String>,
@@ -277,15 +309,16 @@ fn revision_row(row: &Row<'_>) -> rusqlite::Result<RevisionRow> {
         reference: row.get(6)?,
         reason: row.get(7)?,
         at: row.get(8)?,
-        structured_subject: row.get(9)?,
-        structured_property: row.get(10)?,
-        structured_value: row.get(11)?,
-        structured_scope: row.get(12)?,
-        structured_qualifiers: row.get(13)?,
-        structured_polarity: row.get(14)?,
-        structured_qualification: row.get(15)?,
-        structured_bound_qualifiers: row.get(16)?,
-        structured_position: row.get(17)?,
+        position: row.get(9)?,
+        structured_subject: row.get(10)?,
+        structured_property: row.get(11)?,
+        structured_value: row.get(12)?,
+        structured_scope: row.get(13)?,
+        structured_qualifiers: row.get(14)?,
+        structured_polarity: row.get(15)?,
+        structured_qualification: row.get(16)?,
+        structured_bound_qualifiers: row.get(17)?,
+        structured_position: row.get(18)?,
     })
 }
 
@@ -344,6 +377,10 @@ fn revision_from(row: RevisionRow) -> StoreResult<StoredRevision> {
             .map(|p| uuid("parent revision id", &p))
             .transpose()?,
         content,
+        position: row
+            .position
+            .map(|p| from_json("position", &p))
+            .transpose()?,
         duplicate_key: row.duplicate_key,
         author: Author::from_columns(&row.kind, row.reference)?,
         reason: row.reason,

@@ -201,7 +201,7 @@ fn same_frames(draft: &Draft, independent: bool, frames: &BTreeSet<PageId>) -> b
 pub(super) fn duplicate(ctx: &Context<'_>, draft: &Draft) -> Option<ClaimId> {
     let key = match &draft.content {
         Content::Structured(value) => duplicate_key(ctx.vocabulary.units(), draft.ty, value),
-        Content::FreeText(text) => free_text_key(draft.ty, text),
+        Content::FreeText(text) => free_text_key(draft.ty, text, draft.free_text_position()),
     };
     ctx.existing
         .iter()

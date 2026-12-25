@@ -183,6 +183,23 @@ fn claim_content_that_repeats_the_withheld_words_is_withheld_too() {
 }
 
 #[test]
+fn free_text_whose_holder_repeats_the_withheld_words_is_withheld_with_its_holder() {
+    let f = fixture();
+    set_license(&f, &license("Alle Rechte vorbehalten", false));
+    let mut view = card(&f, &Actor::User);
+    view.content = Some(Content::FreeText("Eigene Worte.".to_owned()));
+    view.position = Some(Position {
+        holder: QUOTE.to_owned(),
+        given_on: None,
+    });
+
+    let shown = view.clone().for_actor(&agent());
+    assert!(shown.content_withheld.is_some());
+    assert_eq!((shown.content, shown.position), (None, None));
+    assert!(view.for_actor(&assistant()).position.is_some());
+}
+
+#[test]
 fn claim_content_in_own_words_stays_under_a_forbidding_license() {
     let f = fixture();
     set_license(&f, &license("Alle Rechte vorbehalten", false));

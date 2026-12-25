@@ -45,6 +45,7 @@ fn append(test: &TestDb, value: StructuredValue) -> Result<(), StoreError> {
                 claim_id: claim_id(100),
                 parent: Some(first.id),
                 content: &content,
+                position: None,
                 author: Author::Code {
                     rule: "edit".into(),
                 },

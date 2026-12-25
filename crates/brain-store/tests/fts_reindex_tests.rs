@@ -32,6 +32,7 @@ fn stale_index(later: &str) -> (TestDb, ClaimId) {
                 claim_id: claim,
                 parent: Some(first.id),
                 content: &content,
+                position: first.position.as_ref(),
                 author: Author::Code {
                     rule: "edit".into(),
                 },

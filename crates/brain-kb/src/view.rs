@@ -3,7 +3,7 @@
 //! warnings a reader must see (FR-011, FR-049, FR-093).
 
 use brain_core::actor::Actor;
-use brain_core::claim::{Atom, Claim, Value};
+use brain_core::claim::{Atom, Claim, Position, Value};
 use brain_core::credibility::{claim_credibility, ClaimCredibility, RatedBy, Rating, SourceNode};
 use brain_core::freshness::{Basis, Freshness};
 use brain_core::ids::{BlobId, ClaimId, SourceId};
@@ -184,6 +184,8 @@ pub struct ClaimView {
     pub page: StoredPage,
     /// The current revision; `None` when it was removed.
     pub content: Option<Content>,
+    /// Who holds a free-text claim; the value of a structured one names its holder.
+    pub position: Option<Position>,
     /// Set when `content` was left out of this view because it repeats words of a withheld
     /// quote or evidence excerpt (FR-076).
     pub content_withheld: Option<Withheld>,
@@ -208,7 +210,8 @@ impl ClaimView {
     /// [`repeats`].
     #[must_use]
     pub fn for_actor(mut self, actor: &Actor) -> Self {
-        let texts = self.content.as_ref().map(content_texts).unwrap_or_default();
+        let mut texts = self.content.as_ref().map(content_texts).unwrap_or_default();
+        texts.extend(self.position.iter().map(|held| held.holder.clone()));
         let repeated = self.origins().find(|origin| {
             origin.withholds_from(actor)
                 && [&origin.quote.text, &origin.quote.excerpt.text]
@@ -220,6 +223,7 @@ impl ClaimView {
                 license: origin.source.license.statement().to_owned(),
             });
             self.content = None;
+            self.position = None;
         }
         self.quotes = self
             .quotes
@@ -238,7 +242,10 @@ impl ClaimView {
 pub fn claim_view(db: &mut impl Query, env: &Env<'_>, id: ClaimId) -> KbResult<ClaimView> {
     let claim = wiki_repo::claim(db, id)?;
     let page = wiki_repo::page(db, claim.page_id)?;
-    let content = wiki_repo::current_revision(db, id)?.map(|revision| revision.content);
+    let (content, position) = match wiki_repo::current_revision(db, id)? {
+        Some(revision) => (Some(revision.content), revision.position),
+        None => (None, None),
+    };
     let frames = wiki_repo::frames_of_claim(db, id)?;
     let quotes = wiki_repo::quotes_of_claim(db, id)?
         .into_iter()
@@ -278,6 +285,7 @@ pub fn claim_view(db: &mut impl Query, env: &Env<'_>, id: ClaimId) -> KbResult<C
         claim,
         page,
         content,
+        position,
         content_withheld: None,
         frames,
         quotes,

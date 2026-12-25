@@ -4,6 +4,7 @@
 //! submodules. The vault's chat tools return them (contracts/chat-tools.md). The reading of a
 //! proposal given as JSON, the input of `brain_propose`, is here too.
 
+use brain_core::claim::Position;
 use brain_core::credibility::{RatedBy, Rating};
 use brain_core::freshness::Freshness;
 use brain_core::ids::SourceId;
@@ -56,10 +57,10 @@ pub fn time(at: Timestamp) -> String {
     to_text(at)
 }
 
-fn content_json(content: Option<&Content>) -> Value {
+fn content_json(content: Option<&Content>, position: Option<&Position>) -> Value {
     match content {
         Some(Content::Structured(value)) => json!({ "structured": value }),
-        Some(Content::FreeText(text)) => json!({ "free_text": text }),
+        Some(Content::FreeText(text)) => json!({ "free_text": text, "position": position }),
         None => Value::Null,
     }
 }
@@ -265,7 +266,7 @@ pub fn claim_json(view: &ClaimView) -> Value {
         "valid_from": claim.valid_from.map(time),
         "valid_to": claim.valid_to.map(time),
         "recheck": claim.recheck,
-        "content": content_json(view.content.as_ref()),
+        "content": content_json(view.content.as_ref(), view.position.as_ref()),
         "content_withheld": view.content_withheld.as_ref().map(Withheld::content_statement),
         "frames": view.frames.iter().map(frame_json).collect::<Vec<_>>(),
         "credibility": {

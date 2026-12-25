@@ -48,6 +48,7 @@ fn revise(test: &TestDb, world: &World, claim: ClaimId, value: StructuredValue) 
                 claim_id: claim,
                 parent: Some(parent),
                 content: &Content::Structured(value),
+                position: None,
                 author: Author::User,
                 reason: "Korrektur",
                 at: world.clock_now(),
