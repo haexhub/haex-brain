@@ -245,3 +245,14 @@ fn an_element_that_closes_itself_in_xhtml_or_svg_hides_nothing_after_it() {
         "after the svg the page is HTML again"
     );
 }
+
+#[test]
+fn html_inside_svg_or_math_is_read_as_html_again() {
+    for (outer, inner) in [("svg", "foreignObject"), ("svg", "desc"), ("math", "mtext")] {
+        let page = format!(
+            "<{outer}><{inner}><script/>versteckt</script><p>Eins.</p></{inner}>\
+             <style/><text>Zwei.</text></{outer}><script/>versteckt</script><p>Drei.</p>"
+        );
+        assert_eq!(html_to_text(&page), "Eins.\n\nZwei.\n\nDrei.", "{inner}");
+    }
+}
