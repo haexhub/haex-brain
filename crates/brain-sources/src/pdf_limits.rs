@@ -38,7 +38,7 @@ fn check_file_within(bytes: &[u8], limit: u64) -> Result<u64, Box<dyn std::error
     // Offsets count from the header, as lopdf counts them.
     let start = bytes.windows(5).position(|part| part == b"%PDF-");
     let bytes = &bytes[start.unwrap_or(0)..];
-    check_cross_references(bytes)?;
+    check_cross_references(bytes, limit)?;
     let mut probe = probe(bytes)?;
     let containers: HashSet<u32> = entries(&probe)
         .filter_map(|entry| match entry {
@@ -146,8 +146,9 @@ fn object_stream<'a>(
 }
 
 /// Measures every stream a cross-reference section can start at: any number after `startxref`,
-/// `Prev` or `XRefStm`, wherever it stands. More places than lopdf follows do no harm.
-fn check_cross_references(bytes: &[u8]) -> Result<(), &'static str> {
+/// `Prev` or `XRefStm`, wherever it stands. More places than lopdf follows do no harm, as long as
+/// reading them all together keeps within `limit`: a thousand places can lead to one stream.
+fn check_cross_references(bytes: &[u8], limit: u64) -> Result<(), &'static str> {
     let marks = bytes.windows(9).enumerate();
     let marks = marks.filter(|(_, part)| *part == b"startxref");
     let mut offsets = numbers(bytes, marks.map(|(at, _)| at + 9));
@@ -156,11 +157,18 @@ fn check_cross_references(bytes: &[u8]) -> Result<(), &'static str> {
     }
     // lopdf knows no other object yet when it reads these.
     let mut reader = reader(bytes, Document::new());
+    let mut work = 0;
     for offset in offsets {
+        work += number_length(bytes, offset);
+        if work > limit {
+            return Err(TOO_LARGE);
+        }
         let Some((_, Object::Stream(stream))) = object_at(&mut reader, offset) else {
             continue;
         };
-        unpacked_size(&stream, MAX_CROSS_REFERENCES).map_err(|_| TOO_LARGE)?;
+        work += stream.content.len() as u64;
+        let left = limit.saturating_sub(work);
+        work += unpacked_size(&stream, MAX_CROSS_REFERENCES.min(left)).map_err(|_| TOO_LARGE)?;
         check_widths(&stream)?;
     }
     Ok(())
@@ -216,6 +224,20 @@ fn reader(bytes: &[u8], document: Document) -> Reader<'_> {
         password: None,
         strict: false,
     }
+}
+
+/// The bytes read to know the number of an object that may start at `offset`.
+fn number_length(bytes: &[u8], offset: u32) -> u64 {
+    let start = usize::try_from(offset).unwrap_or(usize::MAX);
+    let mut at = start.min(bytes.len());
+    for _ in 0..2 {
+        at = space_from(bytes, at, &(0..0));
+        at += bytes[at..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+    }
+    at.saturating_sub(start) as u64
 }
 
 /// The object that starts at `offset`, as stored: neither decrypted nor unpacked. Several entries
