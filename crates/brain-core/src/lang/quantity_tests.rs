@@ -189,8 +189,12 @@ fn an_uncertainty_in_an_unknown_unit_is_not_one_in_the_unit_of_the_value() {
     ] {
         assert_eq!(scan("en", text)[0].uncertainty, Some(0.02), "{text}");
     }
-    let german = scan("de", "1,50 kg ± 0,02 bei Raumtemperatur");
-    assert_eq!(german[0].uncertainty, Some(0.02));
+    for text in [
+        "1,50 kg ± 0,02 bei Raumtemperatur",
+        "1,50 kg ± 0,02 im Vakuum",
+    ] {
+        assert_eq!(scan("de", text)[0].uncertainty, Some(0.02), "{text}");
+    }
 }
 
 #[test]
@@ -200,4 +204,18 @@ fn a_word_that_is_also_a_unit_symbol_starts_a_spaced_compound_unit() {
         assert!(unit.is_some_and(|unit| unit.ends_with('s')), "{text}");
     }
     assert_eq!(scan("en", "5 in 2019")[0].unit_text, None);
+}
+
+#[test]
+fn a_unit_symbol_that_is_also_a_word_is_the_unit_before_words_of_size() {
+    for (language, text, expected) in [
+        ("en", "The pipe is 5 in long.", "in"),
+        ("en", "a 12 in (30 cm) ruler", "in"),
+        ("en", "a sheet of 8 in x 10 in", "in"),
+        ("en", "a sheet of 8 in × 10 in", "in"),
+        ("de", "Die Schicht ist 5 um dick.", "um"),
+    ] {
+        let found = scan(language, text)[0].unit_text.clone();
+        assert_eq!(found.as_deref(), Some(expected), "{text}");
+    }
 }

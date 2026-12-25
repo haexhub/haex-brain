@@ -19,6 +19,9 @@ pub struct NumberFormat {
     /// Unit symbols that are also words of the language, such as `in`.
     #[serde(default)]
     pub unit_homographs: Vec<String>,
+    /// Words after which such a symbol is the unit all the same: "5 in long", "8 in x 10 in".
+    #[serde(default)]
+    pub words_after_homograph: Vec<String>,
     /// Words that go on with the sentence after a number, such as `at`, and are no unknown unit.
     #[serde(default)]
     pub words_after_number: Vec<String>,

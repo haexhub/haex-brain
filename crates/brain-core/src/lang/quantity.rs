@@ -108,7 +108,7 @@ fn read_unit(
     end: &mut usize,
 ) -> (Option<String>, Option<String>) {
     let start = skip_spaces(text, *end);
-    let expression = unit_stretch(&text[start..], &data.numbers.unit_homographs);
+    let expression = unit_stretch(&text[start..], &data.numbers);
     let mut best: Option<(usize, &str)> = None;
     for (offset, c) in expression.char_indices() {
         if !c.is_whitespace() && offset != 0 {
@@ -157,7 +157,7 @@ fn read_unit(
 
 /// The start of `text` a unit can take up: up to the next punctuation mark, at most
 /// [`MAX_UNIT_BYTES`] of whole words, and nothing from a homograph on that further words follow.
-fn unit_stretch<'a>(text: &'a str, homographs: &[String]) -> &'a str {
+fn unit_stretch<'a>(text: &'a str, numbers: &NumberFormat) -> &'a str {
     let ends_unit = |c: char| matches!(c, '.' | ',' | ';' | ':' | '!' | '?');
     let mut end = 0;
     for word in text.split_inclusive(char::is_whitespace) {
@@ -170,13 +170,22 @@ fn unit_stretch<'a>(text: &'a str, homographs: &[String]) -> &'a str {
             }];
         }
         let after = end + word.len();
-        // `in / s` goes on as a unit.
-        let joins_units = |c: char| matches!(c, '/' | '·' | '⋅' | '*');
-        let next =
-            text[after..].find(|c: char| c.is_alphanumeric() || ends_unit(c) || joins_units(c));
-        let word_follows =
-            next.is_some_and(|at| text[after + at..].starts_with(char::is_alphanumeric));
-        let is_word = word_follows && homographs.iter().any(|h| h == word.trim_end());
+        // `in / s` goes on as a unit, and `in (30 cm)` gives another one.
+        let after_unit = |c: char| matches!(c, '/' | '·' | '⋅' | '*' | '×' | '(' | '[');
+        let is_word = || {
+            let next = text[after..].trim_start_matches(|c: char| {
+                !c.is_alphanumeric() && !ends_unit(c) && !after_unit(c)
+            });
+            let next = next.split(|c: char| !c.is_alphanumeric()).next();
+            next.is_some_and(|next| {
+                !next.is_empty()
+                    && !numbers
+                        .words_after_homograph
+                        .iter()
+                        .any(|word| word == next)
+            })
+        };
+        let is_word = numbers.unit_homographs.iter().any(|h| h == word.trim_end()) && is_word();
         if is_word || (end > 0 && after > MAX_UNIT_BYTES) {
             break;
         }
