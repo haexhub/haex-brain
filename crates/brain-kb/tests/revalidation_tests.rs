@@ -4,15 +4,17 @@
 
 mod common;
 
+use std::cell::Cell;
+
 use brain_core::actor::Actor;
 use brain_core::error::PortError;
-use brain_core::ids::{ClaimId, QuoteId};
-use brain_core::ports::{PermitPort, PortResult};
+use brain_core::ids::{ClaimId, QuoteId, RepositoryPath};
+use brain_core::ports::{FetchPort, Fetched, PermitPort, PortResult};
 use brain_kb::propose::QuoteInput;
 use brain_kb::read::{ask, where_from};
 use brain_kb::recheck::recheck_quote;
 use brain_kb::view::Warning;
-use brain_kb::Env;
+use brain_kb::{upkeep, Env};
 use brain_store::db::Transactions;
 use common::*;
 
@@ -61,6 +63,110 @@ fn a_question_fetches_a_source_that_fails_once_for_all_its_expired_claims() {
         checks + quotes,
         "one check per quote"
     );
+}
+
+/// Answers for `LOCATOR` with a repository commit, which no text file is read from.
+struct AnswersWithCommit<'a> {
+    fetch: &'a dyn FetchPort,
+    calls: Cell<usize>,
+}
+
+impl FetchPort for AnswersWithCommit<'_> {
+    fn fetch(&self, locator: &str) -> PortResult<Fetched> {
+        let mut fetched = self.fetch.fetch(locator)?;
+        if locator == LOCATOR {
+            self.calls.set(self.calls.get() + 1);
+            fetched.metadata.revision = Some("0123456789abcdef0123456789abcdef01234567".into());
+        }
+        Ok(fetched)
+    }
+    fn list_revisions(&self, locator: &str) -> PortResult<Vec<String>> {
+        self.fetch.list_revisions(locator)
+    }
+    fn fetch_file_at_revision(
+        &self,
+        repository: &str,
+        revision: &str,
+        path: &RepositoryPath,
+    ) -> PortResult<Fetched> {
+        self.fetch
+            .fetch_file_at_revision(repository, revision, path)
+    }
+}
+
+#[test]
+fn a_question_fetches_a_source_with_an_unusable_answer_once() {
+    let (test, world) = (test_db(), World::new());
+    let page = seed(&test);
+    integrate(&test, &world, pendulum(page));
+    integrate(&test, &world, length(page));
+    world.advance_days(731);
+    let fetch = AnswersWithCommit {
+        fetch: &world.fetch,
+        calls: Cell::new(0),
+    };
+    let env = Env {
+        fetch: &fetch,
+        ..world.env()
+    };
+
+    let answer = ask(&test, &env, &Actor::User, "Pendel", None).unwrap();
+    assert_eq!(answer.claims.len(), 2);
+    for view in &answer.claims {
+        assert!(matches!(view.warnings[..], [Warning::Expired { .. }]));
+    }
+    assert_eq!(fetch.calls.get(), 1);
+    ask(&test, &env, &Actor::User, "Pendel", None).unwrap();
+    assert_eq!(fetch.calls.get(), 2, "the next question tries again");
+}
+
+/// A claim about the pendulum with a quote of `LOCATOR` and one of `COPY`.
+fn cited_twice(test: &TestDb, world: &World) -> ClaimId {
+    world.permit.allow(COPY);
+    world.serve(COPY, SOURCE_TEXT);
+    let mut input = pendulum(seed(test));
+    input.quotes.push(QuoteInput {
+        source: text_source(COPY),
+        text: QUOTE.to_owned(),
+        language: "de".to_owned(),
+    });
+    integrate(test, world, input)
+}
+
+#[test]
+fn a_claim_whose_second_source_fails_carries_the_warning_although_the_first_was_checked() {
+    let (test, world) = (test_db(), World::new());
+    cited_twice(&test, &world);
+    world.advance_days(731);
+    let fetch = AnswersWithCommit {
+        fetch: &world.fetch,
+        calls: Cell::new(0),
+    };
+    let env = Env {
+        fetch: &fetch,
+        ..world.env()
+    };
+    let answer = ask(&test, &env, &Actor::User, "Pendel", None).unwrap();
+    assert!(
+        matches!(answer.claims[0].warnings[..], [Warning::Expired { .. }]),
+        "{:?}",
+        answer.claims[0].warnings
+    );
+}
+
+#[test]
+fn a_check_of_one_source_does_not_lift_the_mark_of_a_claim_whose_other_source_is_out_of_date() {
+    let (test, world) = (test_db(), World::new());
+    let claim = cited_twice(&test, &world);
+    world.advance_days(731);
+    test.write(|tx| upkeep::run(tx, &world.env())).unwrap();
+    assert!(marked_for_recheck(&test, claim));
+
+    let quotes = quotes(&test, &world, claim);
+    recheck(&test, &world, quotes[0]);
+    assert!(marked_for_recheck(&test, claim));
+    recheck(&test, &world, quotes[1]);
+    assert!(!marked_for_recheck(&test, claim));
 }
 
 /// A host that cannot say whether the cart's source may be fetched.
@@ -132,15 +238,7 @@ fn a_new_proposal_from_the_source_lifts_the_mark_when_its_fetch_verifies_the_quo
 #[test]
 fn the_mark_stays_while_another_quote_of_the_claim_is_not_verified() {
     let (test, world) = (test_db(), World::new());
-    world.permit.allow(COPY);
-    world.serve(COPY, SOURCE_TEXT);
-    let mut input = pendulum(seed(&test));
-    input.quotes.push(QuoteInput {
-        source: text_source(COPY),
-        text: QUOTE.to_owned(),
-        language: "de".to_owned(),
-    });
-    let claim = integrate(&test, &world, input);
+    let claim = cited_twice(&test, &world);
     let quotes = quotes(&test, &world, claim);
     assert_eq!(quotes.len(), 2);
 

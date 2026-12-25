@@ -10,8 +10,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use brain_core::actor::Actor;
+use brain_core::claim::Claim;
 use brain_core::error::PortError;
-use brain_core::ids::{new_id, ArchiveHash, BlobId, ClaimId, QuoteId, SourceVersionId};
+use brain_core::freshness::Basis;
+use brain_core::ids::{
+    new_id, ArchiveHash, BlobId, ClaimId, QuoteId, RepositoryPath, SourceVersionId,
+};
 use brain_core::quote::{
     extraction_fingerprint, verify_quote, ExtractedText, QuoteSubmission, VerificationContext,
     VERIFIER_VERSION,
@@ -37,6 +41,49 @@ pub enum Revalidation {
     Checked(Vec<RecheckDecision>),
     /// A source of the claim may not be fetched (FR-028); nothing was fetched.
     NotPermitted { locator: String },
+}
+
+/// What one operation already fetched. A fetch checks every quote of its document, so neither a
+/// quote decided there nor a document that could not be fetched is fetched for again.
+#[derive(Debug, Default)]
+pub(crate) struct Checked {
+    decisions: BTreeMap<QuoteId, RecheckDecision>,
+    /// Why a document, a version and its file in a repository, gave nothing to check against.
+    failed: BTreeMap<(SourceVersionId, Option<RepositoryPath>), String>,
+}
+
+impl Checked {
+    fn quote(
+        &mut self,
+        db: &impl Transactions,
+        env: &Env<'_>,
+        quote: &StoredQuote,
+        source: &StoredSource,
+        version: &StoredSourceVersion,
+    ) -> KbResult<()> {
+        if self.decisions.contains_key(&quote.id) {
+            return Ok(());
+        }
+        let path = quote.location.as_ref().map(|(path, _)| path.clone());
+        let document = (version.id, path);
+        if let Some(detail) = self.failed.get(&document) {
+            return Err(SourcesError::from(PortError::Failed {
+                port: "FetchPort",
+                detail: detail.clone(),
+            })
+            .into());
+        }
+        match refetch(db, env, quote, source, version) {
+            Ok(decisions) => self.decisions.extend(decisions),
+            Err(error) => {
+                if let KbError::Sources(error) = &error {
+                    self.failed.insert(document, error.to_string());
+                }
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Checks one quote against its source fetched again (FR-097). A quote that was permanently
@@ -79,13 +126,12 @@ pub fn recheck_quote(
 /// Checks every present quote of a claim against its source fetched again. Permission is asked
 /// for all sources before the first fetch, so a claim with one forbidden source fetches nothing.
 ///
-/// `checked` holds the decisions of one operation. A fetch checks every quote of its document,
-/// so a quote found there is not fetched for again: a question that finds many expired claims
-/// of one source fetches the source once.
+/// `checked` holds what one operation checked: a question that finds many expired claims of one
+/// source fetches the source once.
 pub(crate) fn revalidate_claim(
     db: &impl Transactions,
     env: &Env<'_>,
-    checked: &mut BTreeMap<QuoteId, RecheckDecision>,
+    checked: &mut Checked,
     claim: ClaimId,
 ) -> KbResult<Revalidation> {
     let present = db.read(|r| -> KbResult<_> {
@@ -109,11 +155,9 @@ pub(crate) fn revalidate_claim(
     }
     let mut decisions = Vec::new();
     for (quote, source, version) in &quotes {
-        if !checked.contains_key(&quote.id) {
-            checked.extend(refetch(db, env, quote, source, version)?);
-        }
+        checked.quote(db, env, quote, source, version)?;
         // A quote removed while its source was fetched has no decision.
-        decisions.extend(checked.get(&quote.id).cloned());
+        decisions.extend(checked.decisions.get(&quote.id).cloned());
     }
     Ok(Revalidation::Checked(decisions))
 }
@@ -143,33 +187,49 @@ pub(crate) fn recheck_against(
         apply(tx, env, &quote, &version, &observation, None)?;
         checked.push(quote);
     }
-    lift_marks(tx, &checked)
+    lift_marks(tx, env, &checked)
 }
 
 /// Lifts the `recheck` mark of the claims citing one of the quotes just checked, once the latest
-/// check of every present quote of the claim verified it. The mark says that a check is due or
-/// failed, so it must not outlast a successful one, whoever asked for it.
-fn lift_marks(tx: &mut CrdtTransaction<'_>, checked: &[StoredQuote]) -> KbResult<()> {
+/// check of every present quote of the claim verified it and is not out of date. The mark says
+/// that a check is due or failed, so it must not outlast a successful one, whoever asked for it.
+fn lift_marks(
+    tx: &mut CrdtTransaction<'_>,
+    env: &Env<'_>,
+    checked: &[StoredQuote],
+) -> KbResult<()> {
     let mut claims = BTreeSet::new();
     for quote in checked {
         claims.extend(wiki_repo::claims_citing_quote(tx, quote.id)?);
     }
     for claim in claims {
-        if wiki_repo::claim(tx, claim)?.recheck && all_verified(tx, claim)? {
+        let claim = wiki_repo::claim(tx, claim)?;
+        if claim.recheck && all_verified(tx, env, &claim)? {
+            let claim = claim.id;
             wiki_repo::set_recheck(tx, claim, false)?;
         }
     }
     Ok(())
 }
 
-fn all_verified(db: &mut impl Query, claim: ClaimId) -> KbResult<bool> {
-    for quote in wiki_repo::quotes_of_claim(db, claim)? {
+/// A quote verified only when it was taken in, longer ago than its claim stays valid, is as due
+/// as before: a check of the claim's other source says nothing about it.
+fn all_verified(db: &mut impl Query, env: &Env<'_>, claim: &Claim) -> KbResult<bool> {
+    for quote in wiki_repo::quotes_of_claim(db, claim.id)? {
         let QuoteRef::Present(quote) = quote else {
             continue;
         };
         let version = source_repo::source_version(db, quote.source_version)?;
         let checks = recorded_checks(db, &quote)?;
-        if !recheck_state(&quote_record(&quote, &version), &checks).is_verified() {
+        let state = recheck_state(&quote_record(&quote, &version), &checks);
+        let basis = Basis {
+            ty: claim.ty,
+            // How long the claim itself holds is no matter of its evidence.
+            valid_to: None,
+            confirmed_at: state.last_success().at,
+        };
+        let age = env.freshness.assess(env.settings, &basis, env.clock.now());
+        if !state.is_verified() || age.is_expired() {
             return Ok(false);
         }
     }
@@ -265,7 +325,7 @@ fn refetch(
             let decision = apply(tx, env, candidate, version, &observation, fetched.as_ref())?;
             decisions.insert(candidate.id, decision);
         }
-        lift_marks(tx, &quotes)?;
+        lift_marks(tx, env, &quotes)?;
         Ok(decisions)
     })
 }
