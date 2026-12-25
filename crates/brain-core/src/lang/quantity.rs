@@ -1,8 +1,7 @@
 //! A number with the unit and the uncertainty written next to it, as found in a quote.
 
-use super::terms::TermTable;
 use super::units::UnitTable;
-use super::{NumberFormat, Vocabulary};
+use super::{LanguageData, NumberFormat, Vocabulary};
 use crate::error::LangError;
 
 #[cfg(test)]
@@ -38,9 +37,11 @@ impl Vocabulary {
                 continue;
             }
             let mut end = token.end;
-            let uncertainty = read_uncertainty(numbers, text, &mut end);
-            let (unit_text, unknown_unit_text) =
-                read_unit(self.units(), &data.terms, text, &mut end);
+            let mut uncertainty = read_uncertainty(numbers, text, &mut end);
+            let (unit_text, unknown_unit_text) = read_unit(self.units(), data, text, &mut end);
+            if let (None, Some(unit)) = (uncertainty, &unit_text) {
+                uncertainty = self.uncertainty_after_unit(data, unit, text, &mut end);
+            }
             resume = end;
             found.push(Quantity {
                 value: token.value,
@@ -53,7 +54,36 @@ impl Vocabulary {
         }
         Ok(found)
     }
+
+    /// The uncertainty of `1.50 kg ± 0.02 kg` or `1.50 kg ± 0.02`. One in another unit is not
+    /// read: it would be compared in the unit of the value.
+    fn uncertainty_after_unit(
+        &self,
+        data: &LanguageData,
+        unit: &str,
+        text: &str,
+        end: &mut usize,
+    ) -> Option<f64> {
+        let mut after = *end;
+        let uncertainty = read_uncertainty(&data.numbers, text, &mut after)?;
+        let mut after_unit = after;
+        match read_unit(self.units(), data, text, &mut after_unit) {
+            (Some(repeated), _) if self.units().parse(&repeated) == self.units().parse(unit) => {
+                after = after_unit;
+            }
+            (None, None) => {}
+            (None, Some(word)) if data.numbers.words_after_number.contains(&word) => {}
+            // Another unit, or a word that may be one: `± 20 oz` is not `± 20 kg`.
+            _ => return None,
+        }
+        *end = after;
+        Some(uncertainty)
+    }
 }
+
+/// The longest stretch after a number that is read as its unit. Each word boundary in it is
+/// tried, so without a bound a long text costs the square of its length for every number.
+const MAX_UNIT_BYTES: usize = 64;
 
 fn skip_spaces(text: &str, pos: usize) -> usize {
     pos + text[pos..].len() - text[pos..].trim_start().len()
@@ -65,10 +95,7 @@ fn read_uncertainty(numbers: &NumberFormat, text: &str, end: &mut usize) -> Opti
         .iter()
         .find(|mark| text[after..].starts_with(**mark))?;
     let start = skip_spaces(text, after + mark.len());
-    let token = numbers.scan(&text[start..]).into_iter().next()?;
-    if token.start != 0 {
-        return None;
-    }
+    let token = numbers.read_at(&text[start..], 0)?;
     *end = start + token.end;
     Some(token.value)
 }
@@ -76,17 +103,12 @@ fn read_uncertainty(numbers: &NumberFormat, text: &str, end: &mut usize) -> Opti
 /// The unit expression after the number, including spaced compounds and excluding prose.
 fn read_unit(
     units: &UnitTable,
-    terms: &TermTable,
+    data: &LanguageData,
     text: &str,
     end: &mut usize,
 ) -> (Option<String>, Option<String>) {
     let start = skip_spaces(text, *end);
-    let tail = &text[start..];
-    let stop = tail
-        .char_indices()
-        .find(|(_, c)| matches!(c, '.' | ',' | ';' | ':' | '!' | '?'))
-        .map_or(tail.len(), |(offset, _)| offset);
-    let expression = &tail[..stop];
+    let expression = unit_stretch(&text[start..], &data.numbers);
     let mut best: Option<(usize, &str)> = None;
     for (offset, c) in expression.char_indices() {
         if !c.is_whitespace() && offset != 0 {
@@ -113,7 +135,7 @@ fn read_unit(
         .unwrap_or_default();
     // Counts such as “1,000 steps” are bare numbers, not unknown physical units. Keep the
     // number available to dimensionless claims and out of the competition for measured units.
-    if terms.find("count_noun").is_some_and(|count_noun| {
+    if data.terms.find("count_noun").is_some_and(|count_noun| {
         count_noun
             .forms
             .iter()
@@ -131,6 +153,45 @@ fn read_unit(
     } else {
         (None, None)
     }
+}
+
+/// The start of `text` a unit can take up: up to the next punctuation mark, at most
+/// [`MAX_UNIT_BYTES`] of whole words, and nothing from a homograph on that further words follow.
+fn unit_stretch<'a>(text: &'a str, numbers: &NumberFormat) -> &'a str {
+    let ends_unit = |c: char| matches!(c, '.' | ',' | ';' | ':' | '!' | '?');
+    let mut end = 0;
+    for word in text.split_inclusive(char::is_whitespace) {
+        if let Some(stop) = word.find(ends_unit) {
+            let after = end + stop;
+            return &text[..if end > 0 && after > MAX_UNIT_BYTES {
+                end
+            } else {
+                after
+            }];
+        }
+        let after = end + word.len();
+        // `in / s` goes on as a unit, and `in (30 cm)` gives another one.
+        let after_unit = |c: char| matches!(c, '/' | '·' | '⋅' | '*' | '×' | '(' | '[');
+        let is_word = || {
+            let next = text[after..].trim_start_matches(|c: char| {
+                !c.is_alphanumeric() && !ends_unit(c) && !after_unit(c)
+            });
+            let next = next.split(|c: char| !c.is_alphanumeric()).next();
+            next.is_some_and(|next| {
+                !next.is_empty()
+                    && !numbers
+                        .words_after_homograph
+                        .iter()
+                        .any(|word| word == next)
+            })
+        };
+        let is_word = numbers.unit_homographs.iter().any(|h| h == word.trim_end()) && is_word();
+        if is_word || (end > 0 && after > MAX_UNIT_BYTES) {
+            break;
+        }
+        end = after;
+    }
+    &text[..end]
 }
 
 fn trim_unmatched_closers(mut text: &str) -> &str {

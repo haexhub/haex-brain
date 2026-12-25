@@ -52,7 +52,7 @@ fn an_integrated_proposal_persists_claim_revision_value_quote_and_frame() {
     assert_eq!(quote.language, "de");
     assert_eq!(quote.verified_at, now());
     assert_eq!(quote.verified_on_device, common::DEVICE);
-    assert_eq!(quote.verifier_version, "quote-verify/1");
+    assert_eq!(quote.verifier_version, brain_core::quote::VERIFIER_VERSION);
     let accepted = &proposal.checked().unwrap().quotes[0];
     assert_eq!(quote.id, accepted.id);
     assert_eq!(

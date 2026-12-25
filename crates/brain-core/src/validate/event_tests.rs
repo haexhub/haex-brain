@@ -311,3 +311,23 @@ fn the_second_of_two_adjacent_iso_dates_is_supported() {
     let quote = "Die Migration begann 2020-01 2021-02 wurde sie abgeschlossen.";
     run(&on("Migration", 2020, Some(1), None), quote, "de").unwrap();
 }
+
+#[test]
+fn an_order_belongs_to_the_event_in_the_clause_of_its_cue() {
+    let quote = "The compiler was announced, the runtime was released before the library.";
+    let claim = |subject| order(subject, OrderRelation::Before, "library");
+    run(&claim("runtime"), quote, "en").unwrap();
+    assert!(run(&claim("compiler"), quote, "en").is_err());
+}
+
+#[test]
+fn a_cue_that_opens_its_clause_places_the_event_right_before_it() {
+    let before = |subject, other| order(subject, OrderRelation::Before, other);
+    let quote = "Die Gründung erfolgte, bevor der Krieg begann.";
+    run(&before("Gründung", "Krieg"), quote, "de").unwrap();
+    let quote = "Der Umzug begann, die Gründung erfolgte, bevor der Krieg begann.";
+    run(&before("Gründung", "Krieg"), quote, "de").unwrap();
+    assert!(run(&before("Umzug", "Krieg"), quote, "de").is_err());
+    let quote = "The compiler came after the runtime, before the library.";
+    assert!(run(&before("runtime", "library"), quote, "en").is_err());
+}

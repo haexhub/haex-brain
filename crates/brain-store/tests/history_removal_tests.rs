@@ -158,7 +158,7 @@ fn the_local_file_is_deleted_through_the_blob_port_and_the_report_follows() {
 }
 
 #[test]
-fn bytes_that_another_full_copy_still_holds_keep_their_file_and_hash_row() {
+fn bytes_that_another_full_copy_still_holds_keep_their_file() {
     let mut w = world();
     let other = add_kept_source(&w.test, 11, "file:copy.txt");
     let kept = add_version(&w.test, other, SOURCE_TEXT.as_bytes());
@@ -169,7 +169,11 @@ fn bytes_that_another_full_copy_still_holds_keep_their_file_and_hash_row() {
         w.blobs.exists(&w.hash).unwrap(),
         "the other version still needs the file"
     );
-    assert_eq!(w.test.rows("removed_content_blob"), 0);
+    assert_eq!(
+        w.test.rows("removed_content_blob"),
+        1,
+        "a device that loses the other copy still has to find the file"
+    );
     assert_eq!(outcome.files.kept, vec![w.hash.clone()]);
     assert_eq!(
         w.test

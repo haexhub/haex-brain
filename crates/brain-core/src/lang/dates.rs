@@ -4,7 +4,7 @@
 use regex::Regex;
 use std::sync::OnceLock;
 
-use super::Vocabulary;
+use super::{NumberFormat, Vocabulary};
 use crate::claim::PartialDate;
 use crate::error::LangError;
 
@@ -79,6 +79,36 @@ fn digits_after(text: &str) -> Option<&str> {
     (end > 0 && !glued).then_some(&text[..end])
 }
 
+/// The day that ends `text` (`3`, `3.`, `3rd`, `3rd of`), with its start.
+fn day_before<'a>(text: &'a str, notation: &NumberFormat) -> Option<(usize, &'a str)> {
+    let text = text.trim_end();
+    let text = notation
+        .day_month_link
+        .as_deref()
+        .and_then(|link| text.strip_suffix(link))
+        .filter(|rest| rest.ends_with(char::is_whitespace))
+        .map_or(text, str::trim_end);
+    let ordinal = notation
+        .ordinal_suffixes
+        .iter()
+        .find_map(|suffix| text.strip_suffix(suffix.as_str()));
+    let text = ordinal.or(text.strip_suffix('.')).unwrap_or(text);
+    digits_before(text).filter(|(_, day)| day.len() <= 2)
+}
+
+/// The day that starts `text` (`3` or `3rd`), and what follows it.
+fn day_after<'a>(text: &'a str, notation: &NumberFormat) -> Option<(&'a str, &'a str)> {
+    let digits = text.len() - text.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let (day, rest) = text.split_at(digits);
+    let rest = notation
+        .ordinal_suffixes
+        .iter()
+        .find_map(|suffix| rest.strip_prefix(suffix.as_str()))
+        .unwrap_or(rest);
+    let glued = rest.starts_with(char::is_alphanumeric);
+    ((1..=2).contains(&day.len()) && !glued).then_some((day, rest))
+}
+
 impl Vocabulary {
     /// Dates of `text` in the notation of `language`, in text order and without overlap: ISO
     /// dates, a month name with a year (and a day before or after it), and bare years.
@@ -118,28 +148,21 @@ impl Vocabulary {
             else {
                 continue;
             };
-            let before = text[..hit.start].trim_end();
-            let before = before.strip_suffix('.').unwrap_or(before);
-            let day_before = digits_before(before).filter(|(_, d)| d.len() <= 2);
+            let day_before = day_before(&text[..hit.start], &data.numbers);
             let after = text[hit.end..].trim_start();
             let after_start = text.len() - after.len();
             let token = if let Some((day_start, day)) = day_before {
                 digits_after(after)
                     .and_then(year_of)
                     .map(|year| (day_start, Some(day), year, after_start + 4))
-            } else if let Some(first) = digits_after(after) {
-                if let Some(year) = year_of(first) {
-                    Some((hit.start, None, year, after_start + 4))
-                } else if first.len() <= 2 {
-                    let rest = after[first.len()..].trim_start_matches(',').trim_start();
-                    digits_after(rest)
-                        .and_then(year_of)
-                        .map(|year| (hit.start, Some(first), year, text.len() - rest.len() + 4))
-                } else {
-                    None
-                }
+            } else if let Some(year) = digits_after(after).and_then(year_of) {
+                Some((hit.start, None, year, after_start + 4))
             } else {
-                None
+                day_after(after, &data.numbers).and_then(|(day, rest)| {
+                    let rest = rest.trim_start_matches(',').trim_start();
+                    let year = digits_after(rest).and_then(year_of)?;
+                    Some((hit.start, Some(day), year, text.len() - rest.len() + 4))
+                })
             };
             let Some((start, day, year, end)) = token else {
                 continue;

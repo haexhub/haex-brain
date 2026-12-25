@@ -210,7 +210,7 @@ fn narrowed(allowed: Option<Vec<PageId>>, ids: Vec<PageId>) -> Vec<PageId> {
 
 /// The words of a text, each once, in lower case and without the punctuation around it, as the
 /// prose index reads them: parts without a letter or digit are no words.
-fn words(text: &str) -> Vec<String> {
+pub(crate) fn words(text: &str) -> Vec<String> {
     let mut words: Vec<String> = text
         .split_whitespace()
         .filter(|word| word.chars().any(char::is_alphanumeric))

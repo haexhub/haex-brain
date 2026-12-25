@@ -3,8 +3,23 @@
 decimal_separator = "."
 # Thousands grouping: comma, space, no-break space, narrow no-break space.
 group_separators = [",", " ", "\u00a0", "\u202f"]
-# Hyphen-minus and the real minus sign.
-minus_signs = ["-", "−"]
+# Hyphen-minus, the real minus sign and the en dash set in its place.
+minus_signs = ["-", "−", "–"]
 # Marks of a power of ten: 1.5e3, 1.5E3 and 1.5 x 10^3.
 exponent_markers = ["e", "E"]
 times_signs = ["×", "·", "*", "x"]
+# Unit symbols that are also words of the language. Before further words they are the word:
+# "5 in 2019".
+unit_homographs = ["in"]
+# What a day may carry after its number, and the word before the month: "the 3rd of March".
+ordinal_suffixes = ["st", "nd", "rd", "th"]
+day_month_link = "of"
+# Words after which such a symbol is the unit all the same.
+words_after_homograph = ["across", "by", "deep", "high", "long", "per", "tall", "thick", "wide", "x"]
+# Words that go on with the sentence after a number, so they are no unit brain does not know:
+# "1.50 kg ± 0.02 at sea level", but not "1.50 kg ± 20 oz".
+words_after_number = [
+    "after", "and", "are", "as", "at", "because", "before", "but", "by", "during", "for", "from",
+    "if", "is", "of", "on", "or", "than", "that", "to", "under", "was", "were", "when", "where",
+    "which", "while", "with",
+]

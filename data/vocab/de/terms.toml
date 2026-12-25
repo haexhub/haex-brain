@@ -126,7 +126,7 @@ forms = ["Event-Loop", "Ereignisschleife"]
 [[term]]
 id = "month_1"
 domain = "calendar"
-forms = ["Januar"]
+forms = ["Januar", "Jänner"]
 
 [[term]]
 id = "month_2"

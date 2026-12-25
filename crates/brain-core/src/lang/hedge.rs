@@ -20,6 +20,8 @@ pub struct HedgeMatch {
     pub bound: Option<BoundRelation>,
     /// The cue may also stand after the number it limits (`10 seconds at least`).
     pub trailing: bool,
+    /// The cue opens a phrase of its own (`according to Smith, ...`).
+    pub opens_phrase: bool,
 }
 
 /// Comparator expressed by a numeric bound.
@@ -70,6 +72,10 @@ pub struct HedgeCue {
     /// Whether the cue also limits a number that stands before it.
     #[serde(default)]
     pub trailing: bool,
+    /// Whether the cue opens a phrase of its own, which hedges the clause next to it although a
+    /// comma stands between them (`according to Smith, the mass is 5 kg`).
+    #[serde(default)]
+    pub opens_phrase: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -92,11 +98,10 @@ pub struct NeutralPhrase {
 impl HedgeRules {
     /// The hedging cues of `text`, in order. A longer cue wins over a shorter one inside it.
     pub fn find(&self, text: &str, sentences: &SentenceRules) -> Vec<HedgeMatch> {
-        type Payload = Option<(HedgeKind, Option<BoundRelation>, bool)>;
-        let forms: Vec<(String, Payload)> = self
+        let forms: Vec<(String, Option<&HedgeCue>)> = self
             .cues
             .iter()
-            .map(|cue| (cue.form.clone(), Some((cue.kind, cue.bound, cue.trailing))))
+            .map(|cue| (cue.form.clone(), Some(cue)))
             .chain(
                 self.neutral
                     .iter()
@@ -106,13 +111,14 @@ impl HedgeRules {
         find_forms(text, &forms, sentences)
             .into_iter()
             .filter_map(|hit| {
-                let (kind, bound, trailing) = hit.payload?;
+                let cue = hit.payload?;
                 Some(HedgeMatch {
                     start: hit.start,
                     end: hit.end,
-                    kind,
-                    bound,
-                    trailing,
+                    kind: cue.kind,
+                    bound: cue.bound,
+                    trailing: cue.trailing,
+                    opens_phrase: cue.opens_phrase,
                 })
             })
             .collect()

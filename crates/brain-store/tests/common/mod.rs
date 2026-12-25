@@ -28,13 +28,14 @@ pub fn apply_shared_migrations(conn: &Connection) {
         .unwrap();
 }
 
-/// A plain in-memory connection with `known_devices`, every shipped migration, and two registered
-/// devices, for the schema tests, which run raw SQL against the shared migrations; brain's own
+/// A plain in-memory connection with `known_devices`, haex-crdt's settings table, every shipped
+/// migration, and two registered devices, for the schema tests, which run raw SQL against the shared migrations; brain's own
 /// functions run on [`test_db`].
 pub fn plain_db() -> Connection {
     let conn = Connection::open_in_memory().unwrap();
     conn.pragma_update(None, "foreign_keys", true).unwrap();
     conn.execute_batch(KNOWN_DEVICES).unwrap();
+    conn.execute_batch(crdt::CONFIGS).unwrap();
     apply_shared_migrations(&conn);
     register_devices(&conn);
     conn
@@ -98,4 +99,5 @@ pub mod crdt;
 pub mod crdt_db;
 pub mod fixtures;
 pub mod page_versions;
+pub mod replicas;
 pub mod synced_rows;

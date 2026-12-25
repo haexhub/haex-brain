@@ -281,3 +281,25 @@ fn a_short_form_after_a_licensing_word_is_read_in_english_and_german() {
         assert!(license.requires_share_alike, "{statement}");
     }
 }
+
+#[test]
+fn the_one_word_german_element_names_are_read() {
+    for (statement, spelled_apart) in [
+        (
+            "Creative Commons Namensnennung - Nichtkommerziell 4.0",
+            "Creative Commons Namensnennung - Nicht kommerziell 4.0",
+        ),
+        (
+            "Creative Commons Namensnennung-KeineBearbeitung 4.0",
+            "Creative Commons Namensnennung-Keine Bearbeitung 4.0",
+        ),
+        (
+            "Creative Commons Namensnennung-KeineBearbeitungen 4.0",
+            "Creative Commons Namensnennung-Keine Bearbeitungen 4.0",
+        ),
+    ] {
+        let found = license_from_statement(statement);
+        assert!(matches!(found, LicenseStatus::Known(_)), "{statement}");
+        assert_eq!(found, license_from_statement(spelled_apart), "{statement}");
+    }
+}

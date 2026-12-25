@@ -135,3 +135,44 @@ fn a_number_beyond_the_float_range_is_no_number() {
     assert!(values("de", "Die Masse ist 1e400 kg.").is_empty());
     assert_eq!(values("en", "1e300"), vec![1e300]);
 }
+
+#[test]
+fn an_en_dash_before_a_number_is_a_minus_and_between_numbers_a_range() {
+    for language in ["de", "en"] {
+        assert_eq!(values(language, "T = \u{2013}5 K"), vec![-5.0]);
+        assert_eq!(values(language, "3\u{2013}5 m"), vec![3.0, 5.0]);
+        assert_eq!(values(language, "3 \u{2013} 5 m"), vec![3.0, 5.0]);
+    }
+}
+
+#[test]
+fn a_power_of_ten_is_read_with_its_exponent() {
+    assert_eq!(values("en", "10\u{b3} kg"), vec![1000.0]);
+    assert_eq!(values("en", "10\u{207b}\u{b2} kg"), vec![0.01]);
+    assert_eq!(values("en", "-10^3 kg"), vec![-1000.0]);
+}
+
+#[test]
+fn a_number_is_never_cut_before_its_power_or_fraction() {
+    for text in [
+        "5\u{b2}",
+        "2\u{bd} kg",
+        "2 \u{bd} kg",
+        "1\u{2044}2",
+        "\u{bd}",
+    ] {
+        assert_eq!(values("en", text), Vec::<f64>::new(), "{text}");
+    }
+    assert_eq!(values("en", "5 m\u{b2}"), vec![5.0], "the unit's power");
+}
+
+#[test]
+fn a_range_dash_with_a_space_on_one_side_is_not_a_sign() {
+    for code in ["de", "en"] {
+        for text in ["3 –5", "3– 5", "3 – 5", "3–5"] {
+            assert_eq!(values(code, text), [3.0, 5.0], "{code}: {text}");
+        }
+        assert_eq!(values(code, "T = –5 K"), [-5.0], "{code}");
+        assert_eq!(values(code, "3 -5"), [3.0, -5.0], "{code}");
+    }
+}

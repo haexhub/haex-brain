@@ -5,15 +5,21 @@
 //! usable text comes (no letter or digit at all, as with a scan without a text layer) is refused
 //! as a source with that reason.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::rc::Rc;
 
 use brain_core::error::PortError;
 use brain_core::ports::{PdfText, PdfTextPort, PortResult};
 use lopdf::content::{Content, Operation};
-use lopdf::Document;
-use pdf_extract::{output_doc_page, PlainTextOutput};
+use lopdf::{Dictionary, Document, ObjectId, Stream};
+use pdf_extract::{
+    output_doc, ConvertToFmt, MediaBox, OutputDev, OutputError, PlainTextOutput, Transform,
+};
 
 use crate::archive::{Archiver, Reading, SourceFetch, SourceRef, SourcesError, SourcesResult};
+use crate::{pdf_forms, pdf_limits};
 
 #[cfg(test)]
 #[path = "pdf_port_tests.rs"]
@@ -22,7 +28,7 @@ mod tests;
 /// Extractor version recorded for text from [`extract_pdf_text`], in both hosts. It names the
 /// behaviour, not the crate release, so that only a change of the extracted text changes it.
 pub const NATIVE_EXTRACTOR_VERSION: &str =
-    "pdf-text/2 (pdf-extract 0.12 per page on lopdf 0.42, ' and \" spelled out)";
+    "pdf-text/3 (pdf-extract 0.12 per page on lopdf 0.42, ' and \" spelled out)";
 
 /// Text is usable when it holds at least one letter or digit.
 fn has_usable_text(text: &str) -> bool {
@@ -128,31 +134,130 @@ const PAGE_SEPARATOR: &str = "\n\n";
 
 /// The text of each page, page 1 first.
 fn pages(bytes: &[u8]) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let unpacked = pdf_limits::check_file(bytes)?;
     let mut doc = Document::load_mem(bytes)?;
     if doc.is_encrypted() {
         doc.decrypt("")?;
     }
     let page_ids: Vec<_> = doc.get_pages().into_values().collect();
-    for page_id in &page_ids {
-        let content = Content::decode(&doc.get_page_content(*page_id)?)?;
-        if content
-            .operations
-            .iter()
-            .any(|op| matches!(op.operator.as_str(), "'" | "\""))
-        {
-            let spelled = Content {
-                operations: spell_out(content.operations),
-            };
-            doc.change_page_content(*page_id, spelled.encode()?)?;
+    pdf_limits::check_streams(&mut doc, &page_ids, unpacked)?;
+    spell_out_pages(&mut doc, &page_ids)?;
+    pdf_forms::check(&doc, &page_ids)?;
+    let mut output = PageTexts::default();
+    output_doc(&doc, &mut output)?;
+    Ok(output.pages.into_iter().map(|text| text.0.take()).collect())
+}
+
+/// Spells out the contents of each page that needs it, see [`spell_out`].
+fn spell_out_pages(
+    doc: &mut Document,
+    pages: &[ObjectId],
+) -> Result<(), Box<dyn std::error::Error>> {
+    // Pages may share their contents, so the same streams are rewritten once: `None` where they
+    // stay as they are.
+    let mut rewritten: BTreeMap<Vec<ObjectId>, Option<ObjectId>> = BTreeMap::new();
+    let mut total = 0;
+    for page_id in pages {
+        let streams = doc.get_page_contents(*page_id);
+        let content = match rewritten.get(&streams) {
+            Some(known) => *known,
+            None => {
+                let content = Content::decode(&doc.get_page_content(*page_id)?)?;
+                let content = if content
+                    .operations
+                    .iter()
+                    .any(|op| matches!(op.operator.as_str(), "'" | "\""))
+                {
+                    let spelled = Content {
+                        operations: spell_out(content.operations),
+                    }
+                    .encode()?;
+                    pdf_limits::count_rewritten(&mut total, spelled.len())?;
+                    Some(doc.add_object(Stream::new(Dictionary::new(), spelled)))
+                } else {
+                    None
+                };
+                rewritten.insert(streams, content);
+                content
+            }
+        };
+        if let Some(content) = content {
+            // A stream of its own: lopdf's `change_page_content` writes into the old one, which
+            // other pages may name among others, and skips `Contents` that refer to an array.
+            let page = doc.get_object_mut(*page_id)?.as_dict_mut()?;
+            page.set("Contents", content);
         }
     }
-    let mut pages = Vec::with_capacity(page_ids.len());
-    for number in 1..=u32::try_from(page_ids.len())? {
-        let mut text = String::new();
-        output_doc_page(&doc, &mut PlainTextOutput::new(&mut text), number)?;
-        pages.push(text);
+    Ok(())
+}
+
+/// Text a [`PlainTextOutput`] writes while [`PageTexts`] keeps hold of it.
+#[derive(Clone, Default)]
+struct SharedText(Rc<RefCell<String>>);
+
+impl std::fmt::Write for SharedText {
+    fn write_str(&mut self, part: &str) -> std::fmt::Result {
+        self.0.borrow_mut().push_str(part);
+        Ok(())
     }
-    Ok(pages)
+}
+
+impl ConvertToFmt for SharedText {
+    type Writer = Self;
+    fn convert(self) -> Self {
+        self
+    }
+}
+
+/// The text of each page, every page written by a [`PlainTextOutput`] of its own. One pass over
+/// the document: `output_doc_page` lists all pages again for each page it is asked for.
+#[derive(Default)]
+struct PageTexts {
+    pages: Vec<SharedText>,
+    current: Option<PlainTextOutput<SharedText>>,
+}
+
+impl PageTexts {
+    fn page(&mut self) -> &mut PlainTextOutput<SharedText> {
+        self.current.as_mut().expect("begin_page comes first")
+    }
+}
+
+impl OutputDev for PageTexts {
+    fn begin_page(
+        &mut self,
+        number: u32,
+        media_box: &MediaBox,
+        art_box: Option<(f64, f64, f64, f64)>,
+    ) -> Result<(), OutputError> {
+        let text = SharedText::default();
+        self.pages.push(text.clone());
+        self.current = Some(PlainTextOutput::new(text));
+        self.page().begin_page(number, media_box, art_box)
+    }
+    fn end_page(&mut self) -> Result<(), OutputError> {
+        self.page().end_page()
+    }
+    fn output_character(
+        &mut self,
+        position: &Transform,
+        width: f64,
+        spacing: f64,
+        font_size: f64,
+        text: &str,
+    ) -> Result<(), OutputError> {
+        self.page()
+            .output_character(position, width, spacing, font_size, text)
+    }
+    fn begin_word(&mut self) -> Result<(), OutputError> {
+        self.page().begin_word()
+    }
+    fn end_word(&mut self) -> Result<(), OutputError> {
+        self.page().end_word()
+    }
+    fn end_line(&mut self) -> Result<(), OutputError> {
+        self.page().end_line()
+    }
 }
 
 /// pdf-extract 0.12 only knows the text operators `Tj`, `TJ` and `T*`; the "next line and

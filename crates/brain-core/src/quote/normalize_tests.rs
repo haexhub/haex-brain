@@ -177,3 +177,20 @@ fn an_extracted_text_keeps_its_original_next_to_its_keep_mode_normal_form() {
         &normalize(original, HyphenMode::Keep)
     );
 }
+
+#[test]
+fn a_soft_hyphen_at_a_line_end_joins_the_word() {
+    assert_eq!(text("Ge\u{ad}\nschwindigkeit"), "Geschwindigkeit");
+    assert_eq!(text("Ge\u{ad} \r\n schwindigkeit"), "Geschwindigkeit");
+    assert_eq!(text("Ende\u{ad}\n\nNeu"), "Ende Neu", "a new paragraph");
+}
+
+#[test]
+fn a_hyphen_after_a_digit_at_a_line_end_stays_whatever_the_reading() {
+    for mode in [HyphenMode::Drop, HyphenMode::Keep] {
+        let joined = normalize("ein 10-\njähriges Kind, 2-\nMethyl", mode);
+        assert_eq!(joined.as_str(), "ein 10-jähriges Kind, 2-Methyl");
+        assert!(joined.optional_hyphens().is_empty());
+    }
+    assert_eq!(text("10-\n20"), "10- 20", "a range is no word");
+}

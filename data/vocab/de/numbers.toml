@@ -3,8 +3,20 @@
 decimal_separator = ","
 # Thousands grouping: period, space, no-break space, narrow no-break space.
 group_separators = [".", " ", "\u00a0", "\u202f"]
-# Hyphen-minus and the real minus sign.
-minus_signs = ["-", "−"]
+# Hyphen-minus, the real minus sign and the en dash set in its place.
+minus_signs = ["-", "−", "–"]
 # Marks of a power of ten: 1,5e3, 1,5E3 and 1,5 x 10^3.
 exponent_markers = ["e", "E"]
 times_signs = ["×", "·", "*", "x"]
+# Unit symbols that are also words of the language. Before further words they are the word:
+# "5 in der Reihe", "5 um 3 Uhr".
+unit_homographs = ["in", "um"]
+# Words after which such a symbol is the unit all the same.
+words_after_homograph = ["breit", "dick", "hoch", "lang", "stark", "tief", "x"]
+# Words that go on with the sentence after a number, so they are no unit brain does not know:
+# "1,50 kg ± 0,02 bei Raumtemperatur", but not "1,50 kg ± 20 oz".
+words_after_number = [
+    "als", "am", "an", "auf", "aus", "bei", "beim", "beträgt", "bis", "durch", "für", "gemäß", "gemessen",
+    "hat", "im", "ist", "laut", "mit", "nach", "ob", "oder", "sind", "sowie", "und", "unter", "vom", "von",
+    "vor", "waren", "war", "weil", "wenn", "wird", "zu", "zum", "zur", "zwischen",
+]

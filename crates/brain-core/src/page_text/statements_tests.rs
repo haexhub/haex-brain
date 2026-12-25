@@ -176,3 +176,12 @@ fn statements_come_in_text_order() {
     sorted.sort_unstable();
     assert_eq!(starts, sorted);
 }
+
+#[test]
+fn a_claim_alone_in_its_block_does_not_verify_the_block_before() {
+    let text = format!("Eine eigene Notiz.\n\n{{{{claim:{CLAIM_A}}}}}");
+    let found = statements(&text);
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].claim_ids, []);
+    assert_eq!(found[1].claim_ids, [id(CLAIM_A)]);
+}

@@ -229,3 +229,39 @@ fn a_subject_may_introduce_several_step_clauses() {
     )
     .unwrap();
 }
+
+#[test]
+fn a_step_may_end_with_a_bare_number() {
+    let quote = "For the release add 5 and stir, then add 2 kg and wait.";
+    run(&steps(&["add 5", "stir"]), quote).unwrap();
+    assert!(
+        run(&steps(&["add 2"]), quote).is_err(),
+        "the unit is cut off"
+    );
+    let quote = "For the release add about 5 and stir.";
+    let found = run(&steps(&["5"]), quote).unwrap_err();
+    assert!(
+        matches!(&found[..], [ValidationFailure::HedgeDropped { .. }]),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_sign_before_the_number_of_a_step_is_part_of_the_step() {
+    let quote = "For the release wait >5 and stir.";
+    assert!(
+        run(&steps(&["wait 5"]), quote).is_err(),
+        "the bound is lost"
+    );
+    run(&steps(&["wait >5"]), quote).unwrap();
+    assert!(run(&steps(&["wait <5"]), quote).is_err());
+    let plain = "For the release wait 5 and stir.";
+    assert!(run(&steps(&["wait >5"]), plain).is_err(), "no such bound");
+}
+
+#[test]
+fn a_step_keeps_the_uncertainty_of_its_quantity() {
+    let quote = "For the release, weigh 1.50 kg ± 0.02 kg.";
+    run(&steps(&["weigh 1.50 kg ± 0.02 kg"]), quote).unwrap();
+    assert!(run(&steps(&["weigh 1.50 kg"]), quote).is_err());
+}

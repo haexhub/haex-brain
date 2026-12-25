@@ -34,9 +34,29 @@ fn cues(view: &QuoteView<'_>, relation: OrderRelation) -> Vec<Range<usize>> {
         .collect()
 }
 
+/// Whether the cue places `a`, which stands before it: in the clause of the cue, or, where the cue
+/// opens its clause (`A came, before B did`, in German always so with `bevor`), in the clause right
+/// before it. In any other clause, and in one with an order of its own, `a` may be another event.
+fn places(view: &QuoteView<'_>, a: &Range<usize>, cue: &Range<usize>) -> bool {
+    let (of_a, of_cue) = (view.clause_of(a.start), view.clause_of(cue.start));
+    let no_words = |from: usize, to: usize| {
+        let between = view.text.get(from..to);
+        between.is_some_and(|text| !text.contains(char::is_alphanumeric))
+    };
+    let own_order = || {
+        [OrderRelation::Before, OrderRelation::After]
+            .into_iter()
+            .flat_map(|relation| cues(view, relation))
+            .any(|other| of_a.contains(&other.start))
+    };
+    of_a == of_cue || no_words(of_a.end, cue.start) && !own_order()
+}
+
 /// `a cue b` or `cue b ... a`: the sentence says that `a` stands to `b` as the cue does.
-fn states(a: &Range<usize>, cue: &Range<usize>, b: &Range<usize>, leading: bool) -> bool {
-    (a.end <= cue.start && cue.end <= b.start)
+fn states(view: &QuoteView<'_>, a: &Range<usize>, cue: &Range<usize>, b: &Range<usize>) -> bool {
+    let sentence = view.sentence_of(cue.start);
+    let leading = view.text[sentence.start..cue.start].trim().is_empty();
+    (a.end <= cue.start && cue.end <= b.start && places(view, a, cue))
         || (leading && cue.end <= b.start && b.end <= a.start)
 }
 
@@ -114,17 +134,13 @@ impl Validator for Event {
                             view.sentence_of(s.start) == view.sentence_of(o.start)
                                 && view.sentence_of(s.start) == view.sentence_of(cue.start)
                         };
-                        let leading = |cue: &Range<usize>| {
-                            let sentence = view.sentence_of(cue.start);
-                            view.text[sentence.start..cue.start].trim().is_empty()
-                        };
                         let cue = direct
                             .iter()
-                            .find(|c| same_sentence(c) && states(s, c, o, leading(c)))
+                            .find(|c| same_sentence(c) && states(view, s, c, o))
                             .or_else(|| {
                                 flipped
                                     .iter()
-                                    .find(|c| same_sentence(c) && states(o, c, s, leading(c)))
+                                    .find(|c| same_sentence(c) && states(view, o, c, s))
                             })?;
                         Some((s.clone(), o.clone(), cue.clone()))
                     })

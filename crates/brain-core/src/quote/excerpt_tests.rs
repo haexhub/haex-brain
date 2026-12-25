@@ -116,7 +116,7 @@ fn verifier_spans_with_a_shared_origin_edge_space_work_for_both_excerpt_apis() {
 #[test]
 fn sentence_selection_prefers_the_longest_fitting_side() {
     let first = format!("L{}.", "l".repeat(748));
-    let middle = format!("MIDDLE{}.", "m".repeat(693));
+    let middle = format!("MIDDLE {}.", "m".repeat(692));
     let last = format!("R{}.", "r".repeat(698));
     let text = [first.as_str(), middle.as_str(), last.as_str()].join(" ");
     let found = excerpt(&text, "en", "MIDDLE");
@@ -246,7 +246,7 @@ fn long_paragraphs_around_a_quote_spanning_them_are_cut_to_whole_sentences() {
 
 #[test]
 fn the_bound_counts_unicode_scalar_values_not_bytes() {
-    let body = format!("Ä{}.", "ö".repeat(1498));
+    let body = format!("Äöö {}.", "ö".repeat(1495));
     assert_eq!(chars(&body), EXCERPT_MAX_CHARS);
     assert!(body.len() > EXCERPT_MAX_CHARS);
     let text = format!("{body}\n\nNächster Absatz.");
@@ -254,7 +254,7 @@ fn the_bound_counts_unicode_scalar_values_not_bytes() {
     assert_eq!(found.cut(), ExcerptCut::Paragraph);
     assert_eq!(found.text(), body);
 
-    let body = format!("Ä{}.", "ö".repeat(1499));
+    let body = format!("Äöö {}.", "ö".repeat(1496));
     let text = format!("{body}\n\nNächster Absatz.");
     let found = excerpt(&text, "de", "Äöö");
     assert_ne!(found.cut(), ExcerptCut::Paragraph);
@@ -368,22 +368,19 @@ fn a_very_long_paragraph_is_handled_in_one_pass() {
 
 #[test]
 fn a_quote_of_exactly_the_bound_is_kept_and_one_character_more_is_its_own_excerpt() {
-    let text: String = (0..900)
-        .map(|i| format!("w{i:03}"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let middle: Vec<String> = (101..400).map(|i| format!("w{i:03}")).collect();
-    // Starts inside "w100" and ends inside "w400": 4 + 1494 + 2 characters.
-    let at_bound = format!("100 {} w", middle.join(" "));
-    assert_eq!(chars(&at_bound), EXCERPT_MAX_CHARS);
-    let found = excerpt(&text, "de", &at_bound);
-    assert_eq!(found.cut(), ExcerptCut::Words);
-    assert_eq!(found.text(), at_bound);
-
-    let over = format!("{at_bound}4");
-    let found = excerpt(&text, "de", &over);
-    assert_eq!(found.cut(), ExcerptCut::QuoteOnly);
-    assert_eq!(found.text(), over);
+    // 299 words of 4 characters and a last one of 5 or 6, each with a space before the next.
+    let words: Vec<String> = (101..400).map(|i| format!("w{i:03}")).collect();
+    let words = words.join(" ");
+    for (last, cut) in [
+        ("w4000", ExcerptCut::Words),
+        ("w40000", ExcerptCut::QuoteOnly),
+    ] {
+        let quote = format!("{words} {last}");
+        assert_eq!(chars(&quote), EXCERPT_MAX_CHARS + last.len() - 5);
+        let found = excerpt(&format!("w099 w100 {quote} w401 w402"), "de", &quote);
+        assert_eq!(found.cut(), cut);
+        assert_eq!(found.text(), quote);
+    }
 }
 
 #[test]

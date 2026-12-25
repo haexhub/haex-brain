@@ -29,6 +29,8 @@ pub(super) fn cut(
 ) -> Vec<Statement> {
     let mut statements: Vec<Statement> = Vec::new();
     for leaf in leaves {
+        // A marker that stands alone goes to the sentence before it only within its own block.
+        let first = statements.len();
         let source = &text[leaf.span.clone()];
         let protected: Vec<Range<usize>> = leaf
             .protected
@@ -38,7 +40,7 @@ pub(super) fn cut(
             .collect();
         for sentence in rules.sentence_spans_around(source, &protected) {
             let range = leaf.span.start + sentence.start..leaf.span.start + sentence.end;
-            if claim_only_suffix(text, &range, claims) {
+            if statements.len() > first && claim_only_suffix(text, &range, claims) {
                 if let Some(previous) = statements.last_mut() {
                     previous.range.end = range.end;
                     for (_, id) in claims

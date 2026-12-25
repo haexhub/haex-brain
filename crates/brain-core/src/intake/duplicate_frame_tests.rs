@@ -115,3 +115,29 @@ fn a_framed_claim_passes_and_keeps_how_the_frame_was_found() {
     };
     assert!(!claim.frame_independent);
 }
+
+#[test]
+fn a_frame_or_origin_named_twice_counts_once_with_the_weaker_basis() {
+    let mut d = good();
+    d.frame_independent = false;
+    let link = |n, basis| FrameLink {
+        frame: frame(n),
+        basis,
+    };
+    d.frames = vec![
+        link(1, FrameBasis::StatedBySource),
+        link(2, FrameBasis::StatedBySource),
+        link(1, FrameBasis::Inferred),
+        link(2, FrameBasis::StatedBySource),
+    ];
+    d.derived_from = vec![claim_id(8), claim_id(9), claim_id(8)];
+    let proposal = run(d);
+    assert_eq!(
+        proposal.draft().frames,
+        [
+            link(1, FrameBasis::Inferred),
+            link(2, FrameBasis::StatedBySource)
+        ]
+    );
+    assert_eq!(proposal.draft().derived_from, [claim_id(8), claim_id(9)]);
+}

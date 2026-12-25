@@ -55,6 +55,7 @@ kind = "reported"
 [[cue]]
 form = "nach Angaben von"
 kind = "reported"
+opens_phrase = true
 
 [[cue]]
 form = "etwa"

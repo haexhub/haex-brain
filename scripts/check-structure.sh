@@ -4,8 +4,8 @@
 #   1. brain-core depends on no I/O crate (tokio, reqwest, rusqlite, gix, rquickjs).
 #   2. brain-kb depends neither on brain-run nor on a model crate.
 #   3. No hand-written source file exceeds 500 lines.
-#   4. No production file holds an inline `#[cfg(test)] mod x { ... }` body; a
-#      registration line `mod x_tests;` is allowed.
+#   4. No production file holds an inline `#[cfg(test)] mod x { ... }` body, nor one
+#      under `cfg(all(test, ...))`; a registration line `mod x_tests;` is allowed.
 #
 # Rules 1 and 2 read `cargo metadata` and follow the whole dependency graph,
 # not only direct dependencies.
@@ -111,9 +111,18 @@ def is_test_file(path):
 
 
 # Rule 4: no inline test module body in a production file.
-inline_test_mod = re.compile(
-    r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{"
+inline_cfg_mod = re.compile(
+    r"#\[cfg\(([^\]]*)\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{"
 )
+innermost_group = re.compile(r"(\w+)\s*\(([^()]*)\)")
+
+
+def names_test(predicate):
+    """Whether a cfg predicate names `test` outside every `not(...)`."""
+    while group := innermost_group.search(predicate):
+        inner = "" if group[1] == "not" else f" {group[2]} "
+        predicate = predicate[:group.start()] + inner + predicate[group.end():]
+    return re.search(r"\btest\b", predicate) is not None
 
 
 def mask_rust_comments_and_literals(text):
@@ -194,7 +203,9 @@ for f in files:
         continue
     text = (root / f).read_text(encoding="utf-8")
     searchable_text = mask_rust_comments_and_literals(text)
-    for match in inline_test_mod.finditer(searchable_text):
+    for match in inline_cfg_mod.finditer(searchable_text):
+        if not names_test(match[1]):
+            continue
         line = text.count("\n", 0, match.start()) + 1
         fail(f"rule 4: {f}:{line} has an inline test module; move it to a *_tests.rs file")
 

@@ -6,6 +6,7 @@
 //! when they are permitted, otherwise it is delivered with a visible warning (FR-049). `search`
 //! and `where_from` only read and show an expired claim with its warning.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use brain_core::actor::Actor;
@@ -13,6 +14,7 @@ use brain_core::claim::Atom;
 use brain_core::freshness::Freshness;
 use brain_core::ids::{ClaimId, QuoteId};
 use brain_core::intake::Content;
+use brain_core::recheck::RecheckDecision;
 use brain_core::search_rank::{rank, Candidate};
 use brain_store::db::Transactions;
 use brain_store::wiki_repo::{self, QuoteRef};
@@ -21,8 +23,9 @@ use uuid::Uuid;
 
 use crate::access::require_read;
 use crate::env::Env;
-use crate::error::KbResult;
-use crate::recheck::{revalidate_claim, Revalidation};
+use crate::error::{KbError, KbResult};
+use crate::page_search::words;
+use crate::recheck::{revalidate_claim, Checked, Revalidation};
 use crate::view::{claim_view, origin, ClaimView, QuoteView, Warning};
 
 /// Most hits read from the full-text index per word or query.
@@ -70,6 +73,7 @@ pub fn ask(
         Ok((wiki, relevance))
     })?;
     let mut found = Vec::new();
+    let mut checked = Checked::default();
     for (id, relevance) in relevance {
         // Read claim by claim: a revalidation of an earlier claim may have checked this one's
         // quotes too.
@@ -78,7 +82,7 @@ pub fn ask(
             continue;
         }
         let view = if view.freshness.is_expired() {
-            use_expired(db, env, view)?
+            use_expired(db, env, &mut checked, view)?
         } else {
             view
         };
@@ -176,11 +180,7 @@ pub fn quote_origin(
 /// The words of a question, and the id of every controlled term it names in any language: a
 /// structured claim is indexed by its language-neutral term ids, not by the surface forms.
 fn question_words(env: &Env<'_>, question: &str) -> KbResult<Vec<String>> {
-    let mut words: Vec<String> = question
-        .split_whitespace()
-        .filter(|word| word.chars().any(char::is_alphanumeric))
-        .map(str::to_owned)
-        .collect();
+    let mut words = words(question);
     for code in env.vocabulary.language_codes() {
         let language = env.vocabulary.language(code)?;
         let terms = language.terms.find_in(question, &language.sentences);
@@ -191,20 +191,27 @@ fn question_words(env: &Env<'_>, question: &str) -> KbResult<Vec<String>> {
     Ok(words)
 }
 
-/// The words of `terms`, each surface form of a controlled term replaced by the term's id.
+/// `terms` with each surface form of a controlled term, in any language and of any number of
+/// words, replaced by the term's id. Where forms of two languages overlap, the first and then the
+/// longer one counts.
 fn with_term_ids(env: &Env<'_>, terms: &str) -> KbResult<String> {
-    let mut words = Vec::new();
-    for word in terms.split_whitespace() {
-        let mut id = None;
-        for code in env.vocabulary.language_codes() {
-            let language = env.vocabulary.language(code)?;
-            if let [term] = &language.terms.find_in(word, &language.sentences)[..] {
-                id.get_or_insert(term.id.clone());
-            }
-        }
-        words.push(id.unwrap_or_else(|| word.to_owned()));
+    let mut found = Vec::new();
+    for code in env.vocabulary.language_codes() {
+        let language = env.vocabulary.language(code)?;
+        found.extend(language.terms.find_in(terms, &language.sentences));
     }
-    Ok(words.join(" "))
+    found.sort_by_key(|term| (term.start, Reverse(term.end)));
+    let mut replaced = String::new();
+    let mut end = 0;
+    for term in found {
+        if term.start >= end {
+            replaced.push_str(&terms[end..term.start]);
+            replaced.push_str(&term.id);
+            end = term.end;
+        }
+    }
+    replaced.push_str(&terms[end..]);
+    Ok(replaced)
 }
 
 fn relevance(points: usize) -> u32 {
@@ -219,13 +226,47 @@ fn with_expiry_warning(mut view: ClaimView) -> ClaimView {
 }
 
 /// An expired claim used for a task: revalidated when its sources may be fetched, and read
-/// again afterwards; still expired, or not permitted, it carries the warning.
-fn use_expired(db: &impl Transactions, env: &Env<'_>, view: ClaimView) -> KbResult<ClaimView> {
-    match revalidate_claim(db, env, view.claim.id)? {
-        Revalidation::NotPermitted { .. } => Ok(with_expiry_warning(view)),
-        Revalidation::Checked(_) => Ok(with_expiry_warning(
+/// again afterwards; still expired, not permitted or not possible to revalidate, it carries the
+/// warning. A source that cannot be checked costs its own claims their freshness and not the
+/// question its answer; a failure of the store is still an error. `checked` holds what
+/// the same question already checked.
+fn use_expired(
+    db: &impl Transactions,
+    env: &Env<'_>,
+    checked: &mut Checked,
+    view: ClaimView,
+) -> KbResult<ClaimView> {
+    let read_again = || -> KbResult<_> {
+        Ok(with_expiry_warning(
             db.read(|r| claim_view(r, env, view.claim.id))?,
-        )),
+        ))
+    };
+    match revalidate_claim(db, env, checked, view.claim.id) {
+        Ok(Revalidation::NotPermitted { .. }) => Ok(with_expiry_warning(view)),
+        Ok(Revalidation::Checked(decisions))
+            if !decisions
+                .iter()
+                .any(|decision| matches!(decision, RecheckDecision::Unreachable { .. })) =>
+        {
+            read_again()
+        }
+        Ok(Revalidation::Checked(_))
+        | Err(
+            KbError::Sources(_)
+            | KbError::ChangedWhileFetching { .. }
+            | KbError::Store(StoreError::Removed { .. }),
+        ) => {
+            // One source may have been checked while another could not be. That makes the claim look
+            // fresh although it was not revalidated.
+            let mut again = read_again()?;
+            if !again.freshness.is_expired() {
+                again
+                    .warnings
+                    .extend(with_expiry_warning(view).warnings.pop());
+            }
+            Ok(again)
+        }
+        Err(error) => Err(error),
     }
 }
 

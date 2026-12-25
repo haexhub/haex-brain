@@ -23,7 +23,7 @@ mod html_tests;
 
 /// Recorded with the fingerprint of every text this module extracts; changes whenever its
 /// output for the same page can change.
-pub const HTML_EXTRACTOR_VERSION: &str = "html-text/3 (html5ever 0.39)";
+pub const HTML_EXTRACTOR_VERSION: &str = "html-text/4 (html5ever 0.39)";
 
 /// The text of an HTML page, with block elements as paragraph breaks.
 pub fn html_to_text(html: &str) -> String {
@@ -135,6 +135,18 @@ impl TokenSink for TextSink {
     }
 }
 
+/// Counts an element that opens or closes; an end tag without its start tag changes nothing.
+fn count(open: &mut usize, start: bool) {
+    *open = if start {
+        *open + 1
+    } else {
+        open.saturating_sub(1)
+    };
+}
+
+/// Browsers nest no deeper either.
+const MAX_FOREIGN_DEPTH: usize = 512;
+
 #[derive(Default)]
 struct PageText {
     out: String,
@@ -143,6 +155,9 @@ struct PageText {
     suppress_raw: bool,
     /// Open `<template>` elements: their content is inert.
     templates: usize,
+    /// Open `<svg>` and `<math>` elements, inside which `<style/>` closes itself in HTML too, and
+    /// the elements in them whose content is HTML again.
+    foreign: Vec<String>,
     /// Open `<pre>` elements: whitespace inside stays as written.
     preformatted: usize,
     pending_space: bool,
@@ -159,9 +174,14 @@ impl PageText {
             self.suppress_raw = false;
             return TokenSinkResult::Continue;
         }
+        let closes_itself = tag.self_closing && (xhtml || self.in_foreign());
+        // An `<svg/>` closes itself as well, although it stands in HTML.
+        if !tag.self_closing {
+            self.track_foreign(name, start);
+        }
         if start {
             if let Some(kind) = raw_kind(name) {
-                if !xhtml || !tag.self_closing {
+                if !closes_itself {
                     self.raw_open = true;
                     self.suppress_raw = matches!(
                         name,
@@ -172,27 +192,47 @@ impl PageText {
             }
         }
         if name == "template" {
-            self.templates = if start {
-                self.templates + 1
-            } else {
-                self.templates.saturating_sub(1)
-            };
+            if !closes_itself {
+                count(&mut self.templates, start);
+            }
             return TokenSinkResult::Continue;
         }
         if self.templates > 0 {
             return TokenSinkResult::Continue;
         }
-        if name == "pre" {
-            self.preformatted = if start {
-                self.preformatted + 1
-            } else {
-                self.preformatted.saturating_sub(1)
-            };
+        if name == "pre" && !closes_itself {
+            count(&mut self.preformatted, start);
         }
         if is_block(name) {
             self.pending_break = true;
         }
         TokenSinkResult::Continue
+    }
+
+    /// Whether the innermost of the open `foreign` elements holds SVG or MathML, not HTML.
+    fn in_foreign(&self) -> bool {
+        self.foreign
+            .last()
+            .is_some_and(|name| matches!(name.as_str(), "svg" | "math"))
+    }
+
+    fn track_foreign(&mut self, name: &str, start: bool) {
+        if !start {
+            if let Some(open) = self.foreign.iter().rposition(|open| open == name) {
+                self.foreign.truncate(open);
+            }
+            return;
+        }
+        let holds_html = match self.foreign.last().map(String::as_str) {
+            Some("svg") => matches!(name, "foreignobject" | "desc"),
+            Some("math") => matches!(name, "mi" | "mo" | "mn" | "ms" | "mtext"),
+            _ => false,
+        };
+        let opens = holds_html || matches!(name, "svg" | "math");
+        // Every end tag looks through the open ones, so their number is limited.
+        if opens && self.foreign.len() < MAX_FOREIGN_DEPTH {
+            self.foreign.push(name.to_owned());
+        }
     }
 
     fn characters(&mut self, chars: &str) {

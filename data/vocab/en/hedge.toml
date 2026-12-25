@@ -37,6 +37,14 @@ form = "might"
 kind = "epistemic"
 
 [[cue]]
+form = "mightn't"
+kind = "epistemic"
+
+[[cue]]
+form = "may"
+kind = "epistemic"
+
+[[cue]]
 form = "could"
 kind = "epistemic"
 
@@ -63,6 +71,7 @@ kind = "reported"
 [[cue]]
 form = "according to"
 kind = "reported"
+opens_phrase = true
 
 [[cue]]
 form = "is said to"

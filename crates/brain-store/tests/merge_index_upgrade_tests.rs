@@ -233,6 +233,10 @@ fn shipped_migrations_keep_their_content() {
             "0007_page_text_merge_indexes.sql",
             "34d060bab48bcb533119a22f6c44c0c0db3633904b06c896aac9e58a1aecdaa5",
         ),
+        (
+            "0008_triggers_allow_sync.sql",
+            "22aaf0fc822694f165d99330bba4482f9a3f1e74b671f4a46dea1387c285bec9",
+        ),
     ];
     let mut conn = Connection::open_in_memory().unwrap();
     run_migrations(&mut conn, &source_up_to(u32::MAX)).unwrap();

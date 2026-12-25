@@ -220,6 +220,7 @@ name = "brain-sources"
 version = "0.1.0"
 dependencies = [
  "brain-core",
+ "flate2",
  "gix",
  "gix-packetline",
  "gix-parallel",

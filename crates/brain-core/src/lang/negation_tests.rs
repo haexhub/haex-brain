@@ -73,3 +73,10 @@ fn a_cue_without_a_following_token_has_an_empty_scope() {
     assert_eq!(found[0].0, "keine");
     assert_eq!(found[0].1, "");
 }
+
+#[test]
+fn every_negated_modal_contraction_is_a_cue() {
+    for cue in ["mustn't", "needn\u{2019}t", "shan't", "mightn't"] {
+        assert_eq!(cues("en", &format!("It {cue} be heated")).len(), 1, "{cue}");
+    }
+}

@@ -121,38 +121,48 @@ fn inline_list(key: &str, inner: &str) -> Result<Vec<String>, MetadataError> {
         return Ok(Vec::new());
     }
     let mut values = Vec::new();
-    let mut current = String::new();
-    let mut quote: Option<char> = None;
-    let mut quoted = false;
-    for c in inner.chars() {
-        match (c, quote) {
-            ('"' | '\'', None) if current.trim().is_empty() => {
-                quote = Some(c);
-                quoted = true;
-                current.clear();
+    let mut rest = inner.trim_start();
+    while !rest.is_empty() {
+        let (value, after) = match rest.chars().next() {
+            Some(quote @ ('"' | '\'')) => {
+                let (value, after) = quoted_item(&rest[1..], quote).ok_or_else(malformed)?;
+                let after = after.trim_start();
+                if !after.is_empty() && !after.starts_with(',') {
+                    return Err(malformed());
+                }
+                (value, after)
             }
-            (c, Some(q)) if c == q => quote = None,
-            (',', None) => {
-                values.push(if quoted {
-                    std::mem::take(&mut current)
-                } else {
-                    std::mem::take(&mut current).trim().to_owned()
-                });
-                quoted = false;
+            _ => {
+                let (item, after) = rest.split_at(rest.find(',').unwrap_or(rest.len()));
+                if item.contains(['[', ']', '{', '}']) {
+                    return Err(nested());
+                }
+                (item.trim().to_owned(), after)
             }
-            ('[' | ']' | '{' | '}', None) => return Err(nested()),
-            (c, _) => current.push(c),
+        };
+        values.push(value);
+        // A comma after the last item adds none.
+        rest = after.strip_prefix(',').unwrap_or(after).trim_start();
+    }
+    Ok(values)
+}
+
+/// The item up to its closing `quote`, and what follows that. Two single quotes inside a
+/// single-quoted item are one, as in YAML.
+fn quoted_item(text: &str, quote: char) -> Option<(String, &str)> {
+    let mut value = String::new();
+    let mut rest = text;
+    loop {
+        let (part, after) = rest.split_once(quote)?;
+        value.push_str(part);
+        match after.strip_prefix('\'') {
+            Some(after) if quote == '\'' => {
+                value.push(quote);
+                rest = after;
+            }
+            _ => return Some((value, after)),
         }
     }
-    if quote.is_some() {
-        return Err(malformed());
-    }
-    values.push(if quoted {
-        current
-    } else {
-        current.trim().to_owned()
-    });
-    Ok(values)
 }
 
 fn looks_like_mapping(item: &str) -> bool {
@@ -164,13 +174,10 @@ fn looks_like_mapping(item: &str) -> bool {
 
 fn unquote(value: &str) -> String {
     let value = value.trim();
-    for quote in ['"', '\''] {
-        if let Some(inner) = value
-            .strip_prefix(quote)
-            .and_then(|v| v.strip_suffix(quote))
-        {
-            return inner.to_owned();
-        }
+    let between = |quote: char| value.strip_prefix(quote)?.strip_suffix(quote);
+    match (between('"'), between('\'')) {
+        (Some(inner), _) => inner.to_owned(),
+        (_, Some(inner)) => inner.replace("''", "'"),
+        _ => value.to_owned(),
     }
-    value.to_owned()
 }

@@ -4,16 +4,62 @@
 use std::ops::Range;
 
 use super::failure::{Part, ValidationFailure};
+use super::modality::comparison_sign;
 use super::support::{check_conditions, parts, within, Anchors};
 use super::view::QuoteView;
 use super::{Checked, Validator};
 use crate::claim::{ClaimType, StructuredValue, Value};
+use crate::lang::{HedgeMatch, Quantity};
 
 #[cfg(test)]
 #[path = "procedure_tests.rs"]
 mod procedure_tests;
 
 pub struct Procedure;
+
+/// The quantities whose number stands in `place`.
+fn quantities_in<'v>(view: &'v QuoteView<'_>, place: &Range<usize>) -> Vec<&'v Quantity> {
+    let starts_in = |quantity: &&Quantity| place.contains(&quantity.start);
+    view.quantities.iter().filter(starts_in).collect()
+}
+
+/// Whether `step` writes the quantity `quoted` of the quote, whose words stand at `place`.
+fn writes(
+    view: &QuoteView<'_>,
+    place: &Range<usize>,
+    quoted: &Quantity,
+    step: &str,
+    written: &Quantity,
+) -> bool {
+    // The word after a bare number (`add 5 and stir`) is read as an unknown unit; it does not
+    // belong to the step.
+    let whole = quoted.end <= place.end || quoted.unit_text.is_none();
+    let bits = |uncertainty: Option<f64>| uncertainty.map(f64::to_bits);
+    whole
+        && quoted.value.to_bits() == written.value.to_bits()
+        && bits(quoted.uncertainty) == bits(written.uncertainty)
+        && same_sign(
+            comparison_sign(&view.text, &(quoted.start..quoted.end)),
+            comparison_sign(step, &(written.start..written.end)),
+            place,
+        )
+}
+
+/// Words are compared without the signs between them, so `wait >5` has the words of `wait 5`.
+/// A sign before the first word of the step is left to the hedge check.
+fn same_sign(
+    quoted: Option<HedgeMatch>,
+    written: Option<HedgeMatch>,
+    place: &Range<usize>,
+) -> bool {
+    match (quoted, written) {
+        (Some(quoted), None) => quoted.start < place.start,
+        (quoted, written) => {
+            quoted.map(|sign| (sign.kind, sign.bound))
+                == written.map(|sign| (sign.kind, sign.bound))
+        }
+    }
+}
 
 impl Validator for Procedure {
     fn claim_type(&self) -> ClaimType {
@@ -39,28 +85,25 @@ impl Validator for Procedure {
         let mut placed: Vec<Range<usize>> = Vec::new();
         let mut from = 0;
         for step in steps {
-            let step_numbers = view.language.numbers.scan(step);
-            let places: Vec<_> = view
-                .phrase(step)
-                .into_iter()
-                .filter(|place| {
-                    let quoted: Vec<_> = view
-                        .quantities
-                        .iter()
-                        .filter(|quantity| {
-                            quantity.start >= place.start && quantity.end <= place.end
-                        })
-                        .collect();
-                    let values_match = quoted.len() == step_numbers.len()
-                        && quoted.iter().zip(&step_numbers).all(|(quantity, number)| {
-                            quantity.value.to_bits() == number.value.to_bits()
-                        });
-                    let first_step = placed.is_empty();
-                    let introduced = !first_step
-                        || !within(&found.subject, &view.sentence_of(place.start)).is_empty();
-                    values_match && introduced
-                })
-                .collect();
+            let written = view
+                .vocabulary
+                .scan_quantities(&view.language.code, step)
+                .map_err(|error| vec![error.into()])?;
+            let places: Vec<_> =
+                view.phrase(step)
+                    .into_iter()
+                    .filter(|place| {
+                        let quoted = quantities_in(view, place);
+                        let values_match = quoted.len() == written.len()
+                            && quoted.iter().zip(&written).all(|(quoted, written)| {
+                                writes(view, place, quoted, step, written)
+                            });
+                        let first_step = placed.is_empty();
+                        let introduced = !first_step
+                            || !within(&found.subject, &view.sentence_of(place.start)).is_empty();
+                        values_match && introduced
+                    })
+                    .collect();
             if places.is_empty() {
                 failures.push(ValidationFailure::Unsupported {
                     part: Part::Value,
@@ -101,11 +144,9 @@ impl Validator for Procedure {
                 region: view.clause_of(step.start),
                 spans: vec![step.clone()],
                 carried: carried.clone(),
-                numeric_value: view
-                    .quantities
-                    .iter()
-                    .find(|quantity| quantity.start >= step.start && quantity.end <= step.end)
-                    .map(|quantity| quantity.start..quantity.end),
+                numeric_value: quantities_in(view, step)
+                    .first()
+                    .map(|quantity| quantity.start..quantity.end.min(step.end)),
             })
             .collect();
         Ok(Checked {
