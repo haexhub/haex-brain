@@ -57,7 +57,7 @@ fn measure(units: &UnitTable, m: &Measure) -> String {
     }
 }
 
-fn atom(units: &UnitTable, atom: &Atom) -> String {
+pub(crate) fn atom_key(units: &UnitTable, atom: &Atom) -> String {
     match atom {
         Atom::Term(t) => packed("term", &fold(t)),
         Atom::Surface(s) => packed("surface", &fold(s)),
@@ -66,14 +66,14 @@ fn atom(units: &UnitTable, atom: &Atom) -> String {
     }
 }
 
-fn atoms(units: &UnitTable, list: &[Atom]) -> String {
-    let mut keys: Vec<String> = list.iter().map(|a| atom(units, a)).collect();
+pub(crate) fn atoms_key(units: &UnitTable, list: &[Atom]) -> String {
+    let mut keys: Vec<String> = list.iter().map(|a| atom_key(units, a)).collect();
     keys.sort();
     keys.dedup();
     packed_list(keys)
 }
 
-fn value(units: &UnitTable, value: &Value) -> String {
+pub(crate) fn value_key(units: &UnitTable, value: &Value) -> String {
     match value {
         Value::Measure(m) => format!("measure:{}", measure(units, m)),
         Value::Term(t) => packed("term", &fold(t)),
@@ -81,7 +81,7 @@ fn value(units: &UnitTable, value: &Value) -> String {
         Value::Expression(e) => packed("expression", &canonical_expression(e)),
         Value::Date(d) => packed("date", &format!("{}|{:?}|{:?}", d.year, d.month, d.day)),
         Value::Order { relation, other } => {
-            packed("order", &format!("{relation:?}{}", atom(units, other)))
+            packed("order", &format!("{relation:?}{}", atom_key(units, other)))
         }
         Value::Steps(steps) => packed("steps", &packed_list(steps.iter().map(|s| fold(s)))),
     }
@@ -98,17 +98,17 @@ fn held_by(position: &Position) -> String {
 pub fn duplicate_key(units: &UnitTable, ty: ClaimType, claim: &StructuredValue) -> String {
     let mut fields = vec![
         packed("type", ty.as_str()),
-        packed("subject", &atom(units, &claim.subject)),
+        packed("subject", &atom_key(units, &claim.subject)),
         packed(
             "property",
             &claim
                 .property
                 .as_ref()
-                .map_or_else(|| "-".to_owned(), |p| atom(units, p)),
+                .map_or_else(|| "-".to_owned(), |p| atom_key(units, p)),
         ),
-        packed("value", &value(units, &claim.value)),
-        packed("scope", &atoms(units, &claim.scope)),
-        packed("qualifiers", &atoms(units, &claim.qualifiers)),
+        packed("value", &value_key(units, &claim.value)),
+        packed("scope", &atoms_key(units, &claim.scope)),
+        packed("qualifiers", &atoms_key(units, &claim.qualifiers)),
         packed("polarity", &format!("{:?}", claim.polarity)),
     ];
     let hedges: Vec<&str> = claim.qualification.iter().map(|k| k.as_str()).collect();

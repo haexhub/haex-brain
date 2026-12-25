@@ -125,13 +125,17 @@ uuid_newtype!(
     PageVersionId
 );
 uuid_newtype!(
-    /// Random id of a disagreement between claims.
+    /// Derived from the two claims, so that every device gives their disagreement the same id.
     DisagreementId
 );
 
 impl DisagreementId {
-    pub fn new_random() -> Self {
-        Self(new_id())
+    /// The order of the claims does not matter.
+    pub fn between(a: ClaimId, b: ClaimId) -> Self {
+        Self(derive_id(
+            "disagreement",
+            &[a.min(b).0.as_bytes(), a.max(b).0.as_bytes()],
+        ))
     }
 }
 
