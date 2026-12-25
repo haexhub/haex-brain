@@ -1,11 +1,12 @@
 //! Intake: the stages a proposed claim passes before it is part of a wiki (FR-003 to FR-005,
-//! FR-014, FR-047, FR-058, FR-068). `proposed -> checked -> integrated`, or `rejected` with a reason.
+//! FR-014, FR-047, FR-058, FR-068). `proposed -> checked -> integrated`, or `rejected` with a
+//! reason.
 //!
 //! The checks run in a fixed order, source, quote, type validation, duplicate, frame, and the
-//! first failure rejects. Last, a new claim is compared with the claims of the wiki: a contradiction
-//! never rejects it, both claims stay and are marked as disagreeing (FR-015). Everything is decided by code; no model is called, and the outcome
-//! does not depend on who proposed (only a release as a fact, and integration, are limited to
-//! some actors). A proposal reaches `checked` only through the checks.
+//! first failure rejects. Last, a new claim is compared with the claims of the wiki: a
+//! contradiction never rejects it, both claims stay and are marked as disagreeing (FR-015).
+//! Everything is decided by code; no model is called, and the outcome does not depend on who
+//! proposed (only a release as a fact, and integration, are limited to some actors). A proposal reaches `checked` only through the checks.
 
 mod checks;
 mod types;

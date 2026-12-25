@@ -1,6 +1,6 @@
 //! Whether a claim is disputed and how well a fact is supported (FR-015, FR-059): worked out by code
-//! from the open disagreements and the independent sources, never by a model. Every read works it
-//! out anew; upkeep and the user's decisions write it to the claim.
+//! from the open disagreements and the independent sources, never by a model. Every view of a
+//! claim works it out anew; upkeep and the user's decisions write it to the claim.
 
 use brain_core::claim::Claim;
 use brain_core::credibility::{evidence_status, Rules, SourceNode};

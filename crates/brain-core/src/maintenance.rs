@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::claim::{Claim, ClaimStatus};
+use crate::claim::Claim;
 use crate::freshness::{Basis, Freshness, FreshnessPolicy};
 use crate::ids::{ClaimId, PageId};
 use crate::ports::Timestamp;
@@ -76,13 +76,6 @@ pub struct Decision {
     pub state: VisibleState,
 }
 
-fn is_live(claim: &Claim) -> bool {
-    matches!(
-        claim.status,
-        ClaimStatus::Integrated | ClaimStatus::Disagreeing
-    )
-}
-
 /// All upkeep decisions for a snapshot, in a fixed order. A claim already marked for recheck is
 /// not reported as expired again; the other findings are derived states, recomputed each time.
 pub fn decide(
@@ -93,7 +86,7 @@ pub fn decide(
     pages: &[PageState],
 ) -> Vec<Decision> {
     let mut decisions = Vec::new();
-    let live: Vec<&ClaimState> = claims.iter().filter(|c| is_live(c.claim)).collect();
+    let live: Vec<&ClaimState> = claims.iter().filter(|c| c.claim.is_live()).collect();
 
     for state in &live {
         let claim = state.claim;

@@ -344,3 +344,21 @@ fn a_finding_names_both_claims_in_json() {
     assert_eq!(json["disagreement"]["reason"], "different_values");
     assert_eq!(json["disagreement"]["decision"], serde_json::Value::Null);
 }
+
+#[test]
+fn a_retired_position_the_index_still_holds_opens_no_overview() {
+    let (test, world) = (test_db(), World::new());
+    let page = seed(&test);
+    let text = "Pendeluhren gehen genau genug.";
+    let claim = integrate(
+        &test,
+        &world,
+        opinion(&world, page, "notes/b.txt", "Zoe", text),
+    );
+    test.write(|tx| wiki_repo::set_claim_status(tx, claim, ClaimStatus::Retired))
+        .unwrap();
+    let overviews = test
+        .read(|db| viewpoints(db, &world.env(), &Actor::User, "Pendeluhren"))
+        .unwrap();
+    assert!(overviews.is_empty(), "{overviews:?}");
+}

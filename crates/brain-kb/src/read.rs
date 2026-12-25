@@ -1,6 +1,7 @@
 //! Reading the knowledge base without a model (FR-088): `ask`, `search`, `where_from`,
-//! `disagreements` and `viewpoints` of contracts/knowledge-access.md. Results come in the order of `brain-core::search_rank`, so the
-//! same wiki and the same question always give the same answer (FR-042).
+//! `disagreements` and `viewpoints` of contracts/knowledge-access.md. Search results come in the
+//! order of `brain-core::search_rank`, so the same wiki and the same question always give the same
+//! answer (FR-042).
 //!
 //! `ask` uses claims for a task: an expired claim is revalidated by fetching its sources again
 //! when they are permitted, otherwise it is delivered with a visible warning (FR-049). `search`
@@ -10,7 +11,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use brain_core::actor::Actor;
-use brain_core::claim::{Atom, ClaimKind, ClaimStatus, Position};
+use brain_core::claim::{Atom, ClaimKind, Position};
 use brain_core::conflict::Disagreement;
 use brain_core::freshness::Freshness;
 use brain_core::ids::{ClaimId, PageId, QuoteId};
@@ -214,7 +215,8 @@ pub fn viewpoints(
     let mut pages: BTreeMap<PageId, u32> = BTreeMap::new();
     for (id, relevance) in relevant_claims(db, env, question)? {
         let claim = wiki_repo::claim(db, id)?;
-        if claim.kind == ClaimKind::Position {
+        // The index of this device may still hold a claim that another device retired.
+        if claim.is_live() && claim.kind == ClaimKind::Position {
             let best = pages.entry(claim.page_id).or_default();
             *best = (*best).max(relevance);
         }
@@ -235,11 +237,7 @@ fn overview(
 ) -> KbResult<ViewpointOverview> {
     let mut positions = Vec::new();
     for claim in wiki_repo::claims_of_page(db, page)? {
-        let live = matches!(
-            claim.status,
-            ClaimStatus::Integrated | ClaimStatus::Disagreeing
-        );
-        if live && claim.kind == ClaimKind::Position {
+        if claim.is_live() && claim.kind == ClaimKind::Position {
             positions.push(where_from(db, env, actor, claim.id)?);
         }
     }

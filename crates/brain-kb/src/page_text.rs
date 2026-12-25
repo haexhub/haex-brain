@@ -12,7 +12,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use brain_core::actor::Actor;
-use brain_core::claim::ClaimStatus;
 use brain_core::ids::{ClaimId, PageId, PageVersionId};
 use brain_core::lang::SentenceRules;
 use brain_core::page_text::{parse, ParsedText, Property};
@@ -269,7 +268,7 @@ fn mark_of(claims: &[ClaimId], states: &BTreeMap<ClaimId, ReferenceState>) -> Ma
         matches!(
             &states[id],
             ReferenceState::Present(view)
-                if matches!(view.claim.status, ClaimStatus::Integrated | ClaimStatus::Disagreeing)
+                if view.claim.is_live()
         )
     };
     if claims.iter().any(verifies) {

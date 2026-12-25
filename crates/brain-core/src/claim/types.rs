@@ -154,12 +154,17 @@ impl Claim {
         self.restate(ClaimStatus::Integrated, supported);
     }
 
-    /// Only a live claim changes, and a superseded fact stays superseded.
-    fn restate(&mut self, status: ClaimStatus, evidence: EvidenceStatus) {
-        if !matches!(
+    /// Neither proposed nor retired: part of what the wiki says.
+    pub fn is_live(&self) -> bool {
+        matches!(
             self.status,
             ClaimStatus::Integrated | ClaimStatus::Disagreeing
-        ) {
+        )
+    }
+
+    /// Only a live claim changes, and a superseded fact stays superseded.
+    fn restate(&mut self, status: ClaimStatus, evidence: EvidenceStatus) {
+        if !self.is_live() {
             return;
         }
         self.status = status;
