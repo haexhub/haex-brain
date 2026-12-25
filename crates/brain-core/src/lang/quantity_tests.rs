@@ -174,3 +174,30 @@ fn a_long_text_without_punctuation_is_scanned_quickly() {
     let text = "1 kg m ".repeat(5_000);
     assert_eq!(scan("en", &text).len(), 5_000);
 }
+
+#[test]
+fn an_uncertainty_in_an_unknown_unit_is_not_one_in_the_unit_of_the_value() {
+    let found = scan("en", "The mass is 1.50 kg ± 20 oz.");
+    assert_eq!(found[0].uncertainty, None);
+    assert_eq!(found[1].unknown_unit_text.as_deref(), Some("oz"));
+    for text in [
+        "1.50 kg ± 0.02.",
+        "1.50 kg ± 0.02 kg",
+        "1.50 kg ± 0.02, dry",
+        "1.50 kg ± 0.02 at sea level",
+        "1.50 kg ± 0.02 in air",
+    ] {
+        assert_eq!(scan("en", text)[0].uncertainty, Some(0.02), "{text}");
+    }
+    let german = scan("de", "1,50 kg ± 0,02 bei Raumtemperatur");
+    assert_eq!(german[0].uncertainty, Some(0.02));
+}
+
+#[test]
+fn a_word_that_is_also_a_unit_symbol_starts_a_spaced_compound_unit() {
+    for text in ["5 in / s", "5 in * s", "5 in/s"] {
+        let unit = scan("en", text)[0].unit_text.clone();
+        assert!(unit.is_some_and(|unit| unit.ends_with('s')), "{text}");
+    }
+    assert_eq!(scan("en", "5 in 2019")[0].unit_text, None);
+}

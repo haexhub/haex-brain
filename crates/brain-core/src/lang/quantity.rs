@@ -67,11 +67,14 @@ impl Vocabulary {
         let mut after = *end;
         let uncertainty = read_uncertainty(&data.numbers, text, &mut after)?;
         let mut after_unit = after;
-        if let (Some(repeated), _) = read_unit(self.units(), data, text, &mut after_unit) {
-            if self.units().parse(&repeated) != self.units().parse(unit) {
-                return None;
+        match read_unit(self.units(), data, text, &mut after_unit) {
+            (Some(repeated), _) if self.units().parse(&repeated) == self.units().parse(unit) => {
+                after = after_unit;
             }
-            after = after_unit;
+            (None, None) => {}
+            (None, Some(word)) if data.numbers.words_after_number.contains(&word) => {}
+            // Another unit, or a word that may be one: `± 20 oz` is not `± 20 kg`.
+            _ => return None,
         }
         *end = after;
         Some(uncertainty)
@@ -167,7 +170,10 @@ fn unit_stretch<'a>(text: &'a str, homographs: &[String]) -> &'a str {
             }];
         }
         let after = end + word.len();
-        let next = text[after..].find(|c: char| c.is_alphanumeric() || ends_unit(c));
+        // `in / s` goes on as a unit.
+        let joins_units = |c: char| matches!(c, '/' | '·' | '⋅' | '*');
+        let next =
+            text[after..].find(|c: char| c.is_alphanumeric() || ends_unit(c) || joins_units(c));
         let word_follows =
             next.is_some_and(|at| text[after + at..].starts_with(char::is_alphanumeric));
         let is_word = word_follows && homographs.iter().any(|h| h == word.trim_end());
