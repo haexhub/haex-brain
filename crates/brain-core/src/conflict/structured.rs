@@ -99,7 +99,10 @@ enum Overlap {
 /// Why the two claims cannot both hold; `None` when they can.
 fn conflict(units: &UnitTable, a: &StructuredValue, b: &StructuredValue) -> Option<Reason> {
     let (stated, denied) = match (a.polarity, b.polarity) {
-        (Polarity::Negated, Polarity::Negated) => return None,
+        (Polarity::Negated, Polarity::Negated) => {
+            let (a, b) = (denied_bound(a)?, denied_bound(b)?);
+            return conflict(units, &a, &b);
+        }
         (Polarity::Affirmed, Polarity::Affirmed) => {
             return match overlap(units, a, b) {
                 Overlap::Apart => Some(Reason::DifferentValues),
@@ -112,10 +115,30 @@ fn conflict(units: &UnitTable, a: &StructuredValue, b: &StructuredValue) -> Opti
     };
     match overlap(units, stated, denied) {
         Overlap::Within => Some(Reason::OppositeStatements),
-        Overlap::Partial => Some(Reason::Unclear),
+        Overlap::Partial | Overlap::Unknown => Some(Reason::Unclear),
         // Denying one thing says nothing about another.
-        Overlap::Apart | Overlap::Independent | Overlap::Unknown => None,
+        Overlap::Apart | Overlap::Independent => None,
     }
+}
+
+/// What a denied bound states: "not below 5" is "at least 5". `None` for any other denial, which
+/// rules a value out without naming one.
+fn denied_bound(claim: &StructuredValue) -> Option<StructuredValue> {
+    let mut bounds = claim.bound_qualifiers.iter();
+    let (Some(bound), None) = (bounds.next(), bounds.next()) else {
+        return None;
+    };
+    let opposite = match bound {
+        BoundRelation::LessThan => BoundRelation::AtLeast,
+        BoundRelation::AtMost => BoundRelation::GreaterThan,
+        BoundRelation::GreaterThan => BoundRelation::AtMost,
+        BoundRelation::AtLeast => BoundRelation::LessThan,
+    };
+    Some(StructuredValue {
+        polarity: Polarity::Affirmed,
+        bound_qualifiers: [opposite].into(),
+        ..claim.clone()
+    })
 }
 
 fn overlap(units: &UnitTable, a: &StructuredValue, b: &StructuredValue) -> Overlap {

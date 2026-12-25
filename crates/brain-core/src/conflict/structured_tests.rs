@@ -161,6 +161,34 @@ fn a_denial_contradicts_only_what_it_denies() {
 }
 
 #[test]
+fn two_denied_bounds_contradict_when_they_leave_no_value() {
+    let not = |n, value, bound| negated(bounded(n, value, bound));
+    let not_below = not(1, 100.0, BoundRelation::LessThan);
+    assert_eq!(
+        check(&not_below, &not(2, 100.0, BoundRelation::AtLeast)),
+        DIFFERENT
+    );
+    // "Not below 100" and "not above 100" leave exactly 100.
+    assert_eq!(
+        check(&not_below, &not(2, 100.0, BoundRelation::GreaterThan)),
+        Comparison::Compatible
+    );
+    assert_eq!(
+        check(&not_below, &negated(celsius(2, 100.0))),
+        Comparison::Compatible
+    );
+}
+
+#[test]
+fn a_denial_in_other_words_is_only_possibly_in_conflict() {
+    let text = |n, t: &str| boiling(n, Value::Text(t.into()));
+    assert_eq!(
+        check(&text(1, "very high"), &negated(text(2, "sehr hoch"))),
+        UNCLEAR
+    );
+}
+
+#[test]
 fn a_coarse_date_agrees_with_a_finer_one() {
     let on = |n, value| boiling(n, value);
     assert_eq!(
