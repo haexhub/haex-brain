@@ -441,7 +441,17 @@ pub fn record(
     n: u128,
     proposal: &Proposal,
 ) -> Result<wiki_repo::Recorded, brain_store::StoreError> {
-    let evidence = evidence(proposal);
+    record_in(test, n, proposal, SOURCE_TEXT)
+}
+
+/// [`record`] for quotes accepted from `source_text`.
+pub fn record_in(
+    test: &TestDb,
+    n: u128,
+    proposal: &Proposal,
+    source_text: &str,
+) -> Result<wiki_repo::Recorded, brain_store::StoreError> {
+    let evidence = evidence_in(source_text, proposal);
     test.write(|tx| {
         wiki_repo::record_decision(
             tx,
