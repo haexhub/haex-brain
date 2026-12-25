@@ -1,7 +1,7 @@
 //! Hedges that stand outside the clause of the value or are written as a sign, and ranges whose
 //! ends are no value.
 
-use crate::claim::{ClaimType, StructuredValue};
+use crate::claim::{ClaimType, Polarity, StructuredValue};
 use crate::lang::{BoundRelation, HedgeKind};
 use crate::validate::test_helpers_tests::*;
 use crate::validate::{Validated, ValidationFailure};
@@ -79,6 +79,18 @@ fn may_hedges_as_a_verb_and_not_as_a_month() {
     assert_eq!(dropped("The mass may be 5 kg.", "en"), HedgeKind::Epistemic);
     run("The mass was 5 kg in May 2020.", "en").unwrap();
     run("Last May the mass was 5 kg.", "en").unwrap();
+    run("The mass was 5 kg in MAY 2020.", "en").unwrap();
+    assert_eq!(dropped("The mass MAY be 5 kg.", "en"), HedgeKind::Epistemic);
+}
+
+#[test]
+fn mightnt_negates_and_hedges() {
+    let quote = "The mass mightn't be 5 kg.";
+    let mut claim = mass(5.0);
+    claim.polarity = Polarity::Negated;
+    assert!(run_claim(&claim, quote, "en").is_err(), "the doubt is lost");
+    claim.qualification.insert(HedgeKind::Epistemic);
+    run_claim(&claim, quote, "en").unwrap();
 }
 
 #[test]
@@ -117,4 +129,6 @@ fn an_end_of_a_range_is_not_the_value() {
     }
     assert!(run("The mass is 5–7 kg.", "en").is_err());
     run("The mass is 5 kg - as expected.", "en").unwrap();
+    run("The mass is 5 kg – 20% of the total.", "en").unwrap();
+    assert!(run("The mass is 5 kg – 7000 g.", "en").is_err());
 }
