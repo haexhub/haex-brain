@@ -1,6 +1,6 @@
 use brain_core::actor::{AccessLevel, Actor};
 use brain_core::ids::ClaimId;
-use brain_core::intake::Stage;
+use brain_core::intake::{Check, Stage};
 use brain_store::db::Transactions;
 use uuid::Uuid;
 
@@ -16,6 +16,7 @@ fn each_check_is_named_by_its_state() {
         validation: Check::NotRun,
         duplicate: Check::NotApplicable,
         frame: Check::UserReleased,
+        contradiction: Check::Raised,
         verified_quotes: Vec::new(),
     };
     assert_eq!(
@@ -23,6 +24,7 @@ fn each_check_is_named_by_its_state() {
         json!({
             "source": "passed", "quote": "failed", "validation": "not_run",
             "duplicate": "not_applicable", "frame": "user_released",
+            "contradiction": "raised",
         })
     );
 }
@@ -71,11 +73,13 @@ fn a_proposal_carries_its_stage_checks_quotes_and_claim() {
             "checks": {
                 "source": "passed", "quote": "passed", "validation": "passed",
                 "duplicate": "passed", "frame": "passed",
+                "contradiction": "passed",
             },
             "rejection": null,
             "not_integrated": null,
             "recorded": { "kind": "new_claim", "claim": id.to_string() },
             "quotes": [outcome.quotes[0].to_string()],
+            "findings": [],
             "claim": claim_json(&claim),
         })
     );

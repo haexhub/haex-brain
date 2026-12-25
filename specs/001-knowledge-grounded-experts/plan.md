@@ -204,7 +204,7 @@ crates/
 ├── brain-store/                   # SQLite repositories over the haex-crdt transaction or read view the host passes in
 │   ├── schema/                    # shipped to the vault; numbers follow build order and are final once merged
 │   │   ├── 0000_base.sql  0001_wiki.sql  0002_sources.sql
-│   │   └── 0003_disagreements.sql  0004_frames.sql  0005_runs.sql
+│   │   └── 0010_disagreements.sql  then frames and runs with the next free numbers
 │   │   # as built, 0003 is `0003_page_link_immutability.sql`; Story 10 adds the next free number, `page_text` (page versions and their derived rows)
 │   └── src/{lib,db,migrate,wiki_repo,disagreement_repo,source_repo,run_repo,fts,history_removal,archive_report}.rs   # wiki_repo: quotes with excerpts and checks; source_repo: fingerprints, full copies
 │   # Story 10 additions: `wiki_repo/page_text.rs` (versions, heads, derived rows in one savepoint), `wiki_repo/page_graph.rs` (backlinks, unlinked mentions, tag and property filter, graph edges), `page_fts.rs` (device-local prose index beside `fts.rs`)

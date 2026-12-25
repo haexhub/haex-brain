@@ -2,11 +2,11 @@
 //! recorded, the accepted quotes and the claim it became or supports; and the list of recorded
 //! proposals that `brain_proposals` returns.
 
-use brain_core::intake::{Check, Checks};
+use brain_core::intake::Checks;
 use brain_store::wiki_repo::{Recorded, StoredProposal};
 use serde_json::{json, Value};
 
-use super::{claim_json, time};
+use super::{claim_json, finding_json, time};
 use crate::propose::ProposalOutcome;
 use crate::view::ClaimView;
 
@@ -14,23 +14,14 @@ use crate::view::ClaimView;
 #[path = "proposal_tests.rs"]
 mod tests;
 
-fn check_name(check: Check) -> &'static str {
-    match check {
-        Check::NotRun => "not_run",
-        Check::Passed => "passed",
-        Check::Failed => "failed",
-        Check::NotApplicable => "not_applicable",
-        Check::UserReleased => "user_released",
-    }
-}
-
 pub fn checks_json(checks: &Checks) -> Value {
     json!({
-        "source": check_name(checks.source),
-        "quote": check_name(checks.quote),
-        "validation": check_name(checks.validation),
-        "duplicate": check_name(checks.duplicate),
-        "frame": check_name(checks.frame),
+        "source": checks.source.as_str(),
+        "quote": checks.quote.as_str(),
+        "validation": checks.validation.as_str(),
+        "duplicate": checks.duplicate.as_str(),
+        "frame": checks.frame.as_str(),
+        "contradiction": checks.contradiction.as_str(),
     })
 }
 
@@ -58,6 +49,7 @@ pub fn proposal_json(outcome: &ProposalOutcome, claim: Option<&ClaimView>) -> Va
         "not_integrated": outcome.not_integrated,
         "recorded": recorded_json(&outcome.recorded),
         "quotes": outcome.quotes.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        "findings": outcome.findings.iter().map(finding_json).collect::<Vec<_>>(),
         "claim": claim.map(claim_json),
     })
 }

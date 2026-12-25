@@ -105,10 +105,13 @@ pub fn context<'a>(
     sources: &'a [SourceMaterial<'a>],
     existing: &'a [ExistingClaim],
 ) -> Context<'a> {
+    static NO_FRAMES: BTreeSet<PageId> = BTreeSet::new();
     Context {
         vocabulary: vocabulary(),
         sources,
         existing,
+        compared: &[],
+        confirmed_frames: &NO_FRAMES,
         now: now(),
         device: "device-a",
     }

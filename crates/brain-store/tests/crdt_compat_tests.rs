@@ -25,6 +25,23 @@ const MUTABLE: &[(&str, &[&str])] = &[
             "recheck",
         ],
     ),
+    // While haex-crdt applies another device's rows, as here; see `disagreement_repo_tests.rs` for
+    // what holds locally.
+    (
+        "disagreement",
+        &[
+            "reason",
+            "explanation",
+            "certainty",
+            "detector",
+            "detected_at",
+            "status",
+            "decision",
+            "decision_ref",
+            "decision_reason",
+            "settled_at",
+        ],
+    ),
     (
         "proposal",
         &["stage", "check_results", "rejection_reason", "claim_id"],

@@ -169,3 +169,44 @@ fn evidence_status_exists_for_facts_only() {
         .unwrap();
     assert_eq!(fact.evidence_status, Some(EvidenceStatus::Corroborated));
 }
+
+fn live(kind: ClaimKind, ty: ClaimType) -> Claim {
+    let mut claim = claim(ClaimClass::Structured, ty, kind, FactRelease::None).unwrap();
+    claim.status = ClaimStatus::Integrated;
+    claim
+}
+
+#[test]
+fn a_disputed_fact_is_contested_until_it_is_settled() {
+    let mut fact = live(ClaimKind::Fact, ClaimType::Formula);
+    fact.dispute();
+    assert_eq!(fact.status, ClaimStatus::Disagreeing);
+    assert_eq!(fact.evidence_status, Some(EvidenceStatus::Contested));
+    fact.settle(EvidenceStatus::Corroborated);
+    assert_eq!(fact.status, ClaimStatus::Integrated);
+    assert_eq!(fact.evidence_status, Some(EvidenceStatus::Corroborated));
+}
+
+#[test]
+fn a_disputed_position_gets_no_evidence_status() {
+    let mut position = live(ClaimKind::Position, ClaimType::Opinion);
+    position.dispute();
+    assert_eq!(position.status, ClaimStatus::Disagreeing);
+    position.settle(EvidenceStatus::SingleSource);
+    assert_eq!(position.status, ClaimStatus::Integrated);
+    assert_eq!(position.evidence_status, None);
+}
+
+#[test]
+fn a_disagreement_neither_revives_a_retired_claim_nor_hides_that_it_was_superseded() {
+    let mut fact = live(ClaimKind::Fact, ClaimType::Formula);
+    fact.status = ClaimStatus::Retired;
+    fact.evidence_status = Some(EvidenceStatus::Superseded);
+    for change in [Claim::dispute, |claim: &mut Claim| {
+        claim.settle(EvidenceStatus::SingleSource)
+    }] {
+        change(&mut fact);
+        assert_eq!(fact.status, ClaimStatus::Retired);
+        assert_eq!(fact.evidence_status, Some(EvidenceStatus::Superseded));
+    }
+}

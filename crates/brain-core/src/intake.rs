@@ -1,10 +1,12 @@
 //! Intake: the stages a proposed claim passes before it is part of a wiki (FR-003 to FR-005,
-//! FR-047, FR-058, FR-068). `proposed -> checked -> integrated`, or `rejected` with a reason.
+//! FR-014, FR-047, FR-058, FR-068). `proposed -> checked -> integrated`, or `rejected` with a
+//! reason.
 //!
 //! The checks run in a fixed order, source, quote, type validation, duplicate, frame, and the
-//! first failure rejects. Everything is decided by code; no model is called, and the outcome
-//! does not depend on who proposed (only a release as a fact, and integration, are limited to
-//! some actors). A proposal reaches `checked` only through the checks.
+//! first failure rejects. Last, a new claim is compared with the claims of the wiki: a
+//! contradiction never rejects it, both claims stay and are marked as disagreeing (FR-015).
+//! Everything is decided by code; no model is called, and the outcome does not depend on who
+//! proposed (only a release as a fact, and integration, are limited to some actors). A proposal reaches `checked` only through the checks.
 
 mod checks;
 mod types;
@@ -13,6 +15,7 @@ use std::collections::BTreeSet;
 
 use crate::actor::Actor;
 use crate::claim::{Claim, ClaimKind, ClaimStatus, ClaimType, FactRelease, Position};
+use crate::conflict::Finding;
 use crate::error::{IntakeError, QuoteError};
 use crate::ids::{ClaimId, QuoteId, SourceExtractionId, SourceVersionId};
 use crate::ports::Timestamp;
@@ -65,6 +68,21 @@ pub enum Check {
     NotApplicable,
     /// The check failed or is unavailable and the user released the claim as a fact.
     UserReleased,
+    /// The check found something for the user to look at; this rejects nothing.
+    Raised,
+}
+
+impl Check {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Check::NotRun => "not_run",
+            Check::Passed => "passed",
+            Check::Failed => "failed",
+            Check::NotApplicable => "not_applicable",
+            Check::UserReleased => "user_released",
+            Check::Raised => "raised",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -74,6 +92,9 @@ pub struct Checks {
     pub validation: Check,
     pub duplicate: Check,
     pub frame: Check,
+    /// Only for a new structured claim: code cannot compare free text, and a repeat of an
+    /// existing claim adds no statement.
+    pub contradiction: Check,
     /// Quote-verification results retained even when a later check rejects the proposal.
     pub verified_quotes: Vec<AcceptedQuote>,
 }
@@ -156,6 +177,17 @@ pub struct Checked {
     pub flags: Vec<ValidationFlag>,
     /// The failed checks over which the user released the claim as a fact; they stay on record.
     pub released_over: Vec<Vec<ValidationFailure>>,
+    /// The disagreements with claims of the wiki, and the claims it differs from only by frame,
+    /// time or scope (FR-014, FR-018).
+    pub findings: Vec<Finding>,
+}
+
+impl Checked {
+    fn disagrees(&self) -> bool {
+        self.findings
+            .iter()
+            .any(|finding| matches!(finding, Finding::Disagreement(_)))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -237,7 +269,8 @@ impl Proposal {
     }
 
     /// `checked -> integrated`. The user and the assistant may integrate; another agent never
-    /// does (FR-090). A new claim becomes `integrated` and is recorded at `at`.
+    /// does (FR-090). A new claim becomes `integrated`, or `disagreeing` when it contradicts an
+    /// existing one, and is recorded at `at`.
     pub fn integrate(&mut self, by: &Actor, at: Timestamp) -> Result<&Checked, IntakeError> {
         if self.stage != Stage::Checked {
             return Err(self.transition_error(Stage::Integrated));
@@ -257,8 +290,12 @@ impl Proposal {
             .checked
             .as_mut()
             .expect("a checked proposal has results");
+        let disagrees = checked.disagrees();
         if let Disposition::NewClaim(claim) = &mut checked.disposition {
             claim.status = ClaimStatus::Integrated;
+            if disagrees {
+                claim.dispute();
+            }
             claim.recorded_at = Some(at);
         }
         self.stage = Stage::Integrated;
@@ -330,11 +367,21 @@ fn evaluate(ctx: &Context<'_>, draft: &Draft, checks: &mut Checks) -> Result<Che
         Some(to) => Disposition::AttachSupport { to },
         None => checks::new_claim(draft, kind, release)?,
     };
+    let findings = match &disposition {
+        Disposition::NewClaim(claim) => checks::contradictions(ctx, draft, claim),
+        Disposition::AttachSupport { .. } | Disposition::ReleaseExisting { .. } => None,
+    };
+    checks.contradiction = match &findings {
+        None => Check::NotApplicable,
+        Some(found) if found.is_empty() => Check::Passed,
+        Some(_) => Check::Raised,
+    };
     Ok(Checked {
         disposition,
         quotes: checks::accept(draft, verified, keep.as_deref()),
         flags,
         released_over,
+        findings: findings.unwrap_or_default(),
     })
 }
 
@@ -348,6 +395,8 @@ fn step<T>(result: Result<T, Rejection>, slot: &mut Check) -> Result<T, Rejectio
     result
 }
 
+#[cfg(test)]
+mod contradiction_tests;
 #[cfg(test)]
 mod duplicate_frame_tests;
 #[cfg(test)]

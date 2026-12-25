@@ -3,13 +3,16 @@
 
 use std::collections::BTreeSet;
 
+use serde::{Deserialize, Serialize};
+
 use super::{Certainty, Difference, Reason};
 use crate::actor::Actor;
 use crate::error::ConflictError;
 use crate::ids::{ClaimId, DisagreementId};
 use crate::ports::Timestamp;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Detector {
     StructuredRule,
     CandidateModel,
@@ -149,6 +152,10 @@ pub struct ScopedProposal {
 }
 
 impl ScopedProposal {
+    pub fn reason(&self) -> &Reason {
+        &self.reason
+    }
+
     pub(super) fn new(
         mut claims: [ClaimId; 2],
         by: Difference,
