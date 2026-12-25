@@ -3,7 +3,7 @@
 
 use super::{Certainty, ComparedClaim, Comparison, Difference, Reason, Rules};
 use crate::claim::{
-    atom_key, atoms_key, value_key, ClaimKind, Measure, Polarity, StructuredValue, Value,
+    atom_key, atoms_key, fold, value_key, ClaimKind, Measure, Polarity, StructuredValue, Value,
 };
 use crate::lang::{BoundRelation, HedgeKind, UnitTable};
 
@@ -54,14 +54,23 @@ fn is_hedged(claim: &StructuredValue) -> bool {
 
 fn difference(rules: &Rules<'_>, (a, left): Side<'_>, (b, right): Side<'_>) -> Option<Difference> {
     let units = rules.units;
+    frame_or_period(rules, a, b).or_else(|| {
+        (atoms_key(units, &left.scope) != atoms_key(units, &right.scope)
+            || atoms_key(units, &left.qualifiers) != atoms_key(units, &right.qualifiers))
+        .then_some(Difference::Scope)
+    })
+}
+
+/// What keeps two claims apart whatever they say, so it applies to free text as well.
+pub(super) fn frame_or_period(
+    rules: &Rules<'_>,
+    a: &ComparedClaim,
+    b: &ComparedClaim,
+) -> Option<Difference> {
     if different_frames(rules, a, b) {
         Some(Difference::Frame)
     } else if ends_before(a, b) || ends_before(b, a) {
         Some(Difference::Time)
-    } else if atoms_key(units, &left.scope) != atoms_key(units, &right.scope)
-        || atoms_key(units, &left.qualifiers) != atoms_key(units, &right.qualifiers)
-    {
-        Some(Difference::Scope)
     } else {
         None
     }
@@ -89,10 +98,10 @@ fn ends_before(a: &ComparedClaim, b: &ComparedClaim) -> bool {
 enum Overlap {
     /// Every value of the first is one of the second.
     Within,
+    /// Both can hold: some value satisfies the two, or they speak of different things, such as
+    /// orders to different events.
     Partial,
     Apart,
-    /// Both can hold whatever they say, such as two orders to different events.
-    Independent,
     Unknown,
 }
 
@@ -107,7 +116,7 @@ fn conflict(units: &UnitTable, a: &StructuredValue, b: &StructuredValue) -> Opti
             return match overlap(units, a, b) {
                 Overlap::Apart => Some(Reason::DifferentValues),
                 Overlap::Unknown => Some(Reason::Unclear),
-                Overlap::Within | Overlap::Partial | Overlap::Independent => None,
+                Overlap::Within | Overlap::Partial => None,
             }
         }
         (Polarity::Affirmed, Polarity::Negated) => (a, b),
@@ -115,9 +124,9 @@ fn conflict(units: &UnitTable, a: &StructuredValue, b: &StructuredValue) -> Opti
     };
     match overlap(units, stated, denied) {
         Overlap::Within => Some(Reason::OppositeStatements),
-        Overlap::Partial | Overlap::Unknown => Some(Reason::Unclear),
-        // Denying one thing says nothing about another.
-        Overlap::Apart | Overlap::Independent => None,
+        Overlap::Unknown => Some(Reason::Unclear),
+        // The denial leaves room for the statement.
+        Overlap::Partial | Overlap::Apart => None,
     }
 }
 
@@ -158,7 +167,7 @@ fn overlap(units: &UnitTable, a: &StructuredValue, b: &StructuredValue) -> Overl
         {
             Overlap::Apart
         }
-        (Value::Order { .. }, _) | (_, Value::Order { .. }) => Overlap::Independent,
+        (Value::Order { .. }, _) | (_, Value::Order { .. }) => Overlap::Partial,
         _ => Overlap::Unknown,
     }
 }
@@ -184,7 +193,7 @@ fn spans(units: &UnitTable, (a, x): Measured<'_>, (b, y): Measured<'_>) -> Optio
                 Span::of(b, y, |v| q.to_si(v)),
             )
         }),
-        (None, None) if x.unit.trim() == y.unit.trim() => {
+        (None, None) if fold(&x.unit) == fold(&y.unit) => {
             Some((Span::of(a, x, |v| v), Span::of(b, y, |v| v)))
         }
         _ => None,

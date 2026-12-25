@@ -7,7 +7,7 @@ mod structured;
 mod types;
 
 pub use class::{ClaimClass, ClaimKind, FactRelease};
-pub(crate) use key::{atom_key, atoms_key, value_key};
+pub(crate) use key::{atom_key, atoms_key, fold, value_key};
 pub use key::{duplicate_key, free_text_key};
 pub use structured::{
     Atom, Measure, OrderRelation, PartialDate, Polarity, Position, StructuredValue, Value,

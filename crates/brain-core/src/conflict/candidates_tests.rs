@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
 
 use super::super::test_helpers_tests::*;
-use super::super::{Certainty, Detector, Finding, Reason};
+use super::super::{Certainty, ComparedClaim, Detector, Difference, Finding, Reason};
 use super::{settle, Candidate};
-use crate::claim::{ClaimType, Value};
+use crate::actor::Actor;
+use crate::claim::{ClaimKind, ClaimType, Value};
 
 fn candidate() -> Candidate {
     Candidate {
@@ -35,18 +36,54 @@ fn a_suggested_conflict_code_cannot_prove_stays_possible() {
 }
 
 #[test]
-fn a_suggestion_about_agreeing_facts_is_not_confirmed() {
+fn a_suggestion_about_facts_that_code_proves_compatible_is_dropped() {
     let none = BTreeSet::new();
     let same = boiling(2, measure(373.15, "K"));
-    let found = settle(
-        &rules(&none),
+    assert_eq!(
+        settle(
+            &rules(&none),
+            &candidate(),
+            &celsius(1, 100.0),
+            &same,
+            at(5)
+        ),
+        None
+    );
+}
+
+#[test]
+fn a_suggestion_about_free_text_in_another_frame_or_period_is_a_scoped_claim() {
+    let released = || ComparedClaim {
+        kind: ClaimKind::Fact,
+        ..free_text(2, ClaimType::MeasuredValue)
+    };
+    let confirmed = frames(&[10, 20]);
+    let suggested = |a: &ComparedClaim, b: &ComparedClaim| match settle(
+        &rules(&confirmed),
         &candidate(),
-        &celsius(1, 100.0),
-        &same,
+        a,
+        b,
         at(5),
-    )
-    .unwrap();
-    assert_eq!(disagreement(found).certainty, Certainty::Possible);
+    ) {
+        Some(Finding::Scoped(proposal)) => proposal,
+        other => panic!("expected a scoped proposal, got {other:?}"),
+    };
+    let framed = |claim, id| ComparedClaim {
+        frames: frames(&[id]),
+        ..claim
+    };
+    let by_frame = suggested(&framed(celsius(1, 100.0), 10), &framed(released(), 20));
+    assert_eq!(by_frame.by, Difference::Frame);
+    let from = |claim, start| ComparedClaim {
+        valid_from: Some(at(start)),
+        ..claim
+    };
+    let by_time = suggested(&from(celsius(1, 100.0), 0), &from(released(), 9));
+    assert_eq!(by_time.by, Difference::Time);
+    // Overruled, it is still only what a model suggested.
+    let overruled = by_time.overrule(&Actor::User, at(7)).unwrap();
+    assert_eq!(overruled.detector, Detector::CandidateModel);
+    assert_eq!(overruled.certainty, Certainty::Possible);
 }
 
 #[test]

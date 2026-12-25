@@ -145,6 +145,7 @@ pub struct ScopedProposal {
     pub by: Difference,
     reason: Reason,
     certainty: Certainty,
+    detector: Detector,
 }
 
 impl ScopedProposal {
@@ -153,6 +154,7 @@ impl ScopedProposal {
         by: Difference,
         reason: Reason,
         certainty: Certainty,
+        detector: Detector,
     ) -> Self {
         claims.sort();
         Self {
@@ -160,6 +162,7 @@ impl ScopedProposal {
             by,
             reason,
             certainty,
+            detector,
         }
     }
 
@@ -170,7 +173,7 @@ impl ScopedProposal {
             self.claims,
             self.reason,
             self.certainty,
-            Detector::StructuredRule,
+            self.detector,
             at,
         ))
     }

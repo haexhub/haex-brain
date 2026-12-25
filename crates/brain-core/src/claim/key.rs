@@ -12,7 +12,7 @@ use crate::validate::canonical_expression;
 const SI_DIGITS: usize = 8;
 
 /// Lower case, NFKC and single spaces.
-fn fold(text: &str) -> String {
+pub(crate) fn fold(text: &str) -> String {
     let folded: String = text.nfkc().collect::<String>().to_lowercase();
     folded.split_whitespace().collect::<Vec<_>>().join(" ")
 }

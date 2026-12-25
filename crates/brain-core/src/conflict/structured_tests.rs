@@ -161,6 +161,29 @@ fn a_denial_contradicts_only_what_it_denies() {
 }
 
 #[test]
+fn a_denial_that_leaves_room_for_the_statement_is_compatible() {
+    let at_least = |n, value| bounded(n, value, BoundRelation::AtLeast);
+    assert_eq!(
+        check(&at_least(1, 5.0), &negated(celsius(2, 10.0))),
+        Comparison::Compatible
+    );
+    assert_eq!(
+        check(
+            &at_least(1, 30.0),
+            &negated(bounded(2, 40.0, BoundRelation::LessThan))
+        ),
+        Comparison::Compatible
+    );
+    assert_eq!(
+        check(
+            &boiling(1, date(1969, None)),
+            &negated(boiling(2, date(1969, Some(7))))
+        ),
+        Comparison::Compatible
+    );
+}
+
+#[test]
 fn two_denied_bounds_contradict_when_they_leave_no_value() {
     let not = |n, value, bound| negated(bounded(n, value, bound));
     let not_below = not(1, 100.0, BoundRelation::LessThan);
@@ -247,6 +270,8 @@ fn values_code_cannot_compare_are_only_possibly_in_conflict() {
     // An unknown unit is compared only with itself.
     let foo = |n, v| boiling(n, measure(v, "foo"));
     assert_eq!(check(&foo(1, 1.0), &foo(2, 2.0)), DIFFERENT);
+    let spelled = boiling(2, measure(1.0, " FOO "));
+    assert_eq!(check(&foo(1, 1.0), &spelled), Comparison::Compatible);
     assert_eq!(check(&foo(1, 1.0), &celsius(2, 1.0)), UNCLEAR);
 }
 

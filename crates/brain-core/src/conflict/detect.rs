@@ -26,6 +26,7 @@ pub(super) fn by_rule(
             by,
             reason,
             certainty,
+            Detector::StructuredRule,
         ))),
         Comparison::Contradiction { reason, certainty } => {
             Some(Finding::Disagreement(Disagreement::open(
@@ -62,7 +63,8 @@ pub fn detect(
 }
 
 /// How many of `disagreements` the user dismissed as false alarms, per 100 of the `new_claims`
-/// whose check raised them. `None` without new claims.
+/// whose check raised them. Confirmed ones count too, which is stricter than SC-017 asks. `None`
+/// without new claims.
 pub fn false_alarms_per_hundred(disagreements: &[Disagreement], new_claims: u32) -> Option<f64> {
     let dismissed = disagreements
         .iter()
