@@ -8,8 +8,8 @@
 use uuid::Uuid;
 
 use super::{
-    derive_id, BlobId, ClaimId, PageId, PageVersionId, QuoteId, SourceExtractionId, SourceId,
-    SourceVersionId,
+    derive_id, BlobId, ClaimId, DisagreementId, PageId, PageVersionId, QuoteId, SourceExtractionId,
+    SourceId, SourceVersionId,
 };
 
 #[cfg(test)]
@@ -44,6 +44,11 @@ pub fn derive_claim_frame_id(claim: ClaimId, frame: PageId) -> Uuid {
 /// `claim_derivation (claim_id, from_claim_id)`.
 pub fn derive_claim_derivation_id(claim: ClaimId, from: ClaimId) -> Uuid {
     row_id("claim_derivation", &[&claim.to_string(), &from.to_string()])
+}
+
+/// `disagreement_settlement (disagreement_id)`.
+pub fn derive_disagreement_settlement_id(disagreement: DisagreementId) -> Uuid {
+    row_id("disagreement_settlement", &[&disagreement.to_string()])
 }
 
 /// `user_position_claim (user_position_id, claim_id)`.

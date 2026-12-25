@@ -2,10 +2,13 @@
 //! `brain-core` finds and settles a disagreement; the store records it and never touches the
 //! content of the claims. A listing comes oldest first.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use brain_core::conflict::{Decision, Disagreement, Reason, Status};
-use brain_core::ids::{derive_user_position_claim_id, ClaimId, DisagreementId, PageId};
+use brain_core::ids::{
+    derive_disagreement_settlement_id, derive_user_position_claim_id, ClaimId, DisagreementId,
+    PageId,
+};
 use brain_core::ports::Timestamp;
 use haex_crdt::CrdtTransaction;
 use rusqlite::{params, Row};
@@ -38,8 +41,8 @@ pub fn add_disagreement(tx: &mut CrdtTransaction<'_>, found: &Disagreement) -> S
     };
     tx.execute(
         "INSERT INTO disagreement (id, claim_a, claim_b, reason, explanation, certainty, detector,
-                                   detected_at, status)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'open')",
+                                   detected_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             found.id.to_string(),
             found.claims[0].to_string(),
@@ -59,7 +62,7 @@ pub fn add_disagreement(tx: &mut CrdtTransaction<'_>, found: &Disagreement) -> S
     Ok(())
 }
 
-/// Records how the user settled an open disagreement. The user's own words become a user position
+/// Records how the user settled an open disagreement; a settled one is refused. The user's own words become a user position
 /// with the id `position_id`, about both claims (FR-017). The claims' states are the caller's to
 /// restate, since they also follow from other disagreements and from the sources.
 pub fn save_settlement(
@@ -86,16 +89,20 @@ pub fn save_settlement(
             ("decided", Some(name), reference, Some(reason), at)
         }
     };
-    let id = settled.id.to_string();
-    let changed = tx.execute(
-        "UPDATE disagreement SET status = ?2, decision = ?3, decision_ref = ?4,
-                                 decision_reason = ?5, settled_at = ?6
-         WHERE id = ?1 AND status = 'open'",
-        params![id, status, decision, reference, reason, time::to_text(*at)],
+    tx.execute(
+        "INSERT INTO disagreement_settlement (id, disagreement_id, status, decision, decision_ref,
+                                              decision_reason, at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            derive_disagreement_settlement_id(settled.id).to_string(),
+            settled.id.to_string(),
+            status,
+            decision,
+            reference,
+            reason,
+            time::to_text(*at),
+        ],
     )?;
-    if changed == 0 {
-        return Err(not_found("open disagreement", id));
-    }
     Ok(())
 }
 
@@ -125,12 +132,14 @@ fn add_user_position(
 }
 
 const DISAGREEMENT_QUERY: &str = "SELECT d.id, d.claim_a, d.claim_b, d.reason, d.explanation,
-        d.certainty, d.detector, d.detected_at, d.status, d.decision, d.decision_ref,
-        d.decision_reason, d.settled_at, u.text
-     FROM disagreement d LEFT JOIN user_position u ON u.id = d.decision_ref";
+        d.certainty, d.detector, d.detected_at, s.status, s.decision, s.decision_ref,
+        s.decision_reason, s.at, u.text
+     FROM disagreement d
+     LEFT JOIN disagreement_settlement s ON s.disagreement_id = d.id
+     LEFT JOIN user_position u ON u.id = s.decision_ref";
 
 fn disagreement_from(row: &Row<'_>) -> rusqlite::Result<StoreResult<Disagreement>> {
-    let found: [String; 8] = [
+    let found: [String; 7] = [
         row.get(0)?,
         row.get(1)?,
         row.get(2)?,
@@ -138,8 +147,8 @@ fn disagreement_from(row: &Row<'_>) -> rusqlite::Result<StoreResult<Disagreement
         row.get(5)?,
         row.get(6)?,
         row.get(7)?,
-        row.get(8)?,
     ];
+    let status: Option<String> = row.get(8)?;
     let explanation: Option<String> = row.get(4)?;
     let settled: [Option<String>; 5] = [
         row.get(9)?,
@@ -149,7 +158,7 @@ fn disagreement_from(row: &Row<'_>) -> rusqlite::Result<StoreResult<Disagreement
         row.get(13)?,
     ];
     Ok((|| {
-        let [id, a, b, reason, certainty, detector, detected_at, status] = found;
+        let [id, a, b, reason, certainty, detector, detected_at] = found;
         let claim = |id: &str| uuid("claim id", id).map(ClaimId::from_uuid);
         Ok(Disagreement {
             id: DisagreementId::from_uuid(uuid("disagreement id", &id)?),
@@ -158,7 +167,10 @@ fn disagreement_from(row: &Row<'_>) -> rusqlite::Result<StoreResult<Disagreement
             certainty: parse_enum("certainty", &certainty)?,
             detector: parse_enum("detector", &detector)?,
             detected_at: timestamp("detected_at", &detected_at)?,
-            status: status_from(&status, settled)?,
+            status: match status {
+                None => Status::Open,
+                Some(status) => status_from(&status, settled)?,
+            },
         })
     })())
 }
@@ -178,11 +190,8 @@ fn status_from(
     name: &str,
     [decision, reference, reason, at, own_text]: [Option<String>; 5],
 ) -> StoreResult<Status> {
-    if name == "open" {
-        return Ok(Status::Open);
-    }
-    let at = at.ok_or_else(|| corrupt("settled_at", "missing"))?;
-    let at = timestamp("settled_at", &at)?;
+    let at = at.ok_or_else(|| corrupt("settlement time", "missing"))?;
+    let at = timestamp("settlement time", &at)?;
     match name {
         "dismissed_as_false_alarm" => Ok(Status::DismissedAsFalseAlarm { at }),
         "decided" => Ok(Status::Decided {
@@ -225,7 +234,7 @@ pub fn open_disagreements(
     db.query_map(
         &format!(
             "{DISAGREEMENT_QUERY}
-             WHERE d.status = 'open' AND (?1 IS NULL OR EXISTS (
+             WHERE s.id IS NULL AND (?1 IS NULL OR EXISTS (
                  SELECT 1 FROM claim c JOIN page p ON p.id = c.page_id
                  WHERE c.id IN (d.claim_a, d.claim_b) AND p.wiki_id = ?1))
              ORDER BY d.detected_at, d.id"
@@ -237,11 +246,22 @@ pub fn open_disagreements(
     .collect()
 }
 
+/// Every disagreement ever recorded, settled ones included, so that none is raised twice.
+pub fn known_disagreements(db: &mut impl Query) -> StoreResult<BTreeSet<DisagreementId>> {
+    db.query_map("SELECT id FROM disagreement", &[], |row| {
+        row.get::<_, String>(0)
+    })?
+    .iter()
+    .map(|id| uuid("disagreement id", id).map(DisagreementId::from_uuid))
+    .collect()
+}
+
 /// Whether an open disagreement names the claim.
 pub fn is_disputed(db: &mut impl Query, claim: ClaimId) -> StoreResult<bool> {
     exists(
         db,
-        "SELECT 1 FROM disagreement WHERE status = 'open' AND (claim_a = ?1 OR claim_b = ?1)",
+        "SELECT 1 FROM disagreement d WHERE (d.claim_a = ?1 OR d.claim_b = ?1) AND NOT EXISTS (
+             SELECT 1 FROM disagreement_settlement s WHERE s.disagreement_id = d.id)",
         &[&claim.to_string()],
     )
 }

@@ -13,8 +13,6 @@
 //! A new claim that contradicts others is integrated all the same; the disagreements are recorded
 //! with it (FR-014, FR-015).
 
-use std::collections::BTreeSet;
-
 use brain_core::actor::Actor;
 use brain_core::claim::{ClaimType, FactRelease, Position};
 use brain_core::conflict::Finding;
@@ -35,6 +33,7 @@ use crate::env::Env;
 use crate::error::{KbError, KbResult};
 use crate::recheck::recheck_against;
 use crate::sources::{fetch_and_record, FetchedSource, SourceRequest};
+use crate::standing::CONFIRMED_FRAMES;
 use crate::upkeep;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -124,8 +123,7 @@ pub fn propose(
             sources: &materials,
             existing: &existing,
             compared: &compared,
-            // Nothing records a confirmation yet (Story 3), so no frame keeps claims apart (FR-070).
-            confirmed_frames: &BTreeSet::new(),
+            confirmed_frames: &CONFIRMED_FRAMES,
             now,
             device: env.device,
         };

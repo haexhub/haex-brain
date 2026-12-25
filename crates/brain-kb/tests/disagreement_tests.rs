@@ -362,3 +362,61 @@ fn a_retired_position_the_index_still_holds_opens_no_overview() {
         .unwrap();
     assert!(overviews.is_empty(), "{overviews:?}");
 }
+
+/// Two contradicting claims whose disagreement nobody recorded, as from before the check existed.
+fn unchecked(test: &TestDb, world: &World) -> (ClaimId, ClaimId) {
+    let page = seed(test);
+    let first = integrate(test, world, pendulum(page));
+    let second = integrate(test, world, length(page));
+    revise_to_mass(test, second, 0.7);
+    (first, second)
+}
+
+fn revise_to_mass(test: &TestDb, claim: ClaimId, kg: f64) {
+    let parent = test
+        .read(|db| wiki_repo::current_revision(db, claim))
+        .unwrap()
+        .unwrap()
+        .id;
+    test.write(|tx| {
+        wiki_repo::append_revision(
+            tx,
+            vocabulary().units(),
+            &wiki_repo::NewRevision {
+                id: uuid::Uuid::new_v4(),
+                claim_id: claim,
+                parent: Some(parent),
+                content: &Content::Structured(mass(kg)),
+                position: None,
+                author: wiki_repo::Author::User,
+                reason: "Korrektur",
+                at: brain_core::ports::Timestamp::from_unix_seconds(START + 1),
+            },
+        )
+    })
+    .unwrap();
+}
+
+#[test]
+fn upkeep_finds_a_contradiction_no_intake_saw_and_raises_it_once() {
+    let (test, world) = (test_db(), World::new());
+    let (first, second) = unchecked(&test, &world);
+    assert_eq!(standing(&test, first), SINGLE);
+    let run = || test.write(|tx| upkeep::run(tx, &world.env())).unwrap();
+    run();
+    assert_eq!(standing(&test, first), CONTESTED);
+    assert_eq!(standing(&test, second), CONTESTED);
+    let open = || {
+        test.read(|db| disagreements(db, &world.env(), &Actor::User, None))
+            .unwrap()
+    };
+    let id = open()[0].disagreement.id;
+    run();
+    assert_eq!(open().len(), 1);
+
+    test.write(|tx| dismiss(tx, &world.env(), &Actor::User, id))
+        .unwrap();
+    run();
+    assert!(open().is_empty(), "a dismissed one does not come back");
+    assert_eq!(standing(&test, first), SINGLE);
+}

@@ -35,11 +35,16 @@ const MUTABLE: &[(&str, &[&str])] = &[
             "certainty",
             "detector",
             "detected_at",
+        ],
+    ),
+    (
+        "disagreement_settlement",
+        &[
             "status",
             "decision",
             "decision_ref",
             "decision_reason",
-            "settled_at",
+            "at",
         ],
     ),
     (
