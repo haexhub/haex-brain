@@ -82,8 +82,8 @@ built-in agent only until the rights group `knowledge` below exists:
 Every write goes through the vault's `Transactions`, so haex-crdt stamps and signs it. A fetch
 needs both the brain's `PermitPort` and the browser rights group of the built-in agent's profile
 (host-ports rule 3); a source refused by either is reported as not permitted, a local file needs
-no grant. Answers are the views of `brain_kb::json` (T063w), the
-list of `brain_proposals` included (T063y). Every answer counts as foreign content for the conversation.
+no grant. Answers are the views of `brain_kb::json` (T063w), the list of `brain_proposals`
+included (T063y). Every answer counts as foreign content for the conversation.
 Every quoted source carries its license in `source.license` (`known` with the name, or
 `unknown`). For an agent other than the assistant, a quote whose source has a known license that
 forbids quotation comes without its text and its evidence excerpt text, with a `withheld`
