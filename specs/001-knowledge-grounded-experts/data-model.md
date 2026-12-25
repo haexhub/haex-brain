@@ -52,7 +52,7 @@ State transitions of a claim: `proposed → integrated` (all intake checks passe
 
 | Entity | Key fields | Rules |
 |---|---|---|
-| **Disagreement** | `id`, `claim_ids[]`, `reason`, `detected_at`, `detector` (`structured_rule`, `candidate_model`), `status` (`open`, `decided`, `dismissed_as_false_alarm`), `decision`, `decided_at` | Raised for factual claims; for the opinion kind no decision is requested (FR-054). A model-suggested conflict is a candidate; code confirms or marks it "possible". |
+| **Disagreement** | `id` (derived from the two claim ids, so every device gives the pair the same one), `claim_ids[]` (two; a third contradicting claim makes further pairs, each decided on its own), `reason`, `certainty` (`confirmed`, `possible`), `detected_at`, `detector` (`structured_rule`, `candidate_model`), `status` (`open`, `decided`, `dismissed_as_false_alarm`), `decision`, `decided_at` | Raised for factual claims; for the opinion kind no decision is requested (FR-054). A model-suggested conflict is a candidate; code confirms or marks it "possible". |
 | **UserPosition** | `id`, `text`, `holder = user`, `at`, `about_claim_ids[]` | Never replaces source claims. |
 | **ViewpointOverview** | `page_id`, `question`, `positions[]` | Groups positions side by side without ranking; holder and date stay visible (FR-060). |
 

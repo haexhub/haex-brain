@@ -4,6 +4,7 @@
 use thiserror::Error;
 
 use crate::claim::ClaimType;
+use crate::ids::ClaimId;
 
 #[cfg(test)]
 #[path = "error_tests.rs"]
@@ -76,6 +77,21 @@ pub enum IntakeError {
     ClaimKind(ClaimKindError),
 }
 
+/// A disagreement that cannot be settled as asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum ConflictError {
+    #[error("only the user settles a disagreement")]
+    NotPermitted,
+    #[error("the disagreement is already settled")]
+    AlreadySettled,
+    #[error("claim {0} is not part of the disagreement")]
+    ClaimNotInvolved(ClaimId),
+    #[error("a decision needs a reason")]
+    MissingReason,
+    #[error("the user's own position has no text")]
+    EmptyPosition,
+}
+
 /// A failed call across a host port.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum PortError {
@@ -114,6 +130,8 @@ pub enum BrainError {
     Quote(#[from] QuoteError),
     #[error(transparent)]
     Intake(#[from] IntakeError),
+    #[error(transparent)]
+    Conflict(#[from] ConflictError),
     #[error(transparent)]
     Port(#[from] PortError),
     #[error(transparent)]

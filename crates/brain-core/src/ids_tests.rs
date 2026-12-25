@@ -232,9 +232,15 @@ fn derivation_is_pinned_to_fixed_vectors() {
 }
 
 #[test]
-fn claim_and_disagreement_ids_are_random_and_distinct() {
+fn claim_ids_are_random_and_a_disagreement_id_follows_from_its_claims() {
     assert_ne!(ClaimId::new_random(), ClaimId::new_random());
-    assert_ne!(DisagreementId::new_random(), DisagreementId::new_random());
+    let (a, b, c) = (
+        ClaimId::new_random(),
+        ClaimId::new_random(),
+        ClaimId::new_random(),
+    );
+    assert_eq!(DisagreementId::between(a, b), DisagreementId::between(b, a));
+    assert_ne!(DisagreementId::between(a, b), DisagreementId::between(a, c));
 }
 
 #[test]
