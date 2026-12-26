@@ -250,6 +250,8 @@ fn insert_marker_once(
     insert_marker(tx, request, id, kind).map(Some)
 }
 
+/// Empties what the proposal repeats of the removed content: its draft, and the failed checks and the
+/// reason of a rejection, which name words of the claim and of the quote.
 fn scrub_proposal_payload(
     tx: &mut CrdtTransaction<'_>,
     proposal_id: &str,
@@ -269,7 +271,10 @@ fn scrub_proposal_payload(
         )?;
     }
     tx.execute(
-        "UPDATE proposal SET claim_draft = '{}' WHERE id = ?1",
+        "UPDATE proposal SET claim_draft = '{}',
+                             check_results = json_remove(check_results, '$.released_over'),
+                             rejection_reason = iif(rejection_reason IS NULL, NULL, 'removed')
+         WHERE id = ?1",
         &[&proposal_id],
     )?;
     Ok(())

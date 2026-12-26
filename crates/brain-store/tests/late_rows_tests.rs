@@ -16,6 +16,7 @@ use brain_store::history_removal::{
 };
 use brain_store::source_repo;
 use brain_store::wiki_repo::{self, NewRendering, NewRevision, QuoteRef, Recorded};
+use brain_store::StoreError;
 use common::fixtures::*;
 use common::opinions::*;
 use common::replicas::{replica, sync};
@@ -234,4 +235,26 @@ fn a_late_draft_that_repeats_a_removed_revision_is_erased() {
         assert_eq!([1, 2, 3].map(|n| has_draft(test, n)), [false, false, true]);
         assert_eq!(test.rows("proposal_payload_removal"), 2);
     }
+}
+
+#[test]
+fn check_results_written_anew_after_the_removal_are_emptied_again() {
+    let (a, b, _) = removed_on_one();
+    b.write(|tx| {
+        tx.execute(
+            "UPDATE proposal SET check_results =
+                 json_set(check_results, '$.released_over', json('[[\"Schwerefeld\"]]'))",
+            &[],
+        )
+        .map_err(StoreError::from)
+    })
+    .unwrap();
+    sync(&b, &a);
+    let refilled = "SELECT count(*) FROM proposal WHERE check_results LIKE '%Schwerefeld%'";
+    assert_eq!(a.count(refilled, &[]), 1, "its text arrived");
+
+    apply(&a, &MemoryBlobs::new(), DEVICE);
+
+    assert_eq!(a.count(refilled, &[]), 0);
+    assert_nothing_left(&a);
 }

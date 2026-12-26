@@ -4,6 +4,7 @@
 mod common;
 
 use brain_core::actor::Actor;
+use brain_core::claim::FactRelease;
 use brain_core::intake::{Content, Stage};
 use brain_core::ports_fakes::MemoryBlobs;
 use brain_store::db::Transactions;
@@ -191,4 +192,31 @@ fn a_draft_that_names_a_removed_holder_goes_although_the_words_stay() {
     remove(&test, RemovalTarget::ClaimRevision(first));
 
     assert!(!has_draft(&test, 1));
+}
+
+#[test]
+fn the_failed_checks_of_a_proposal_go_with_its_draft() {
+    let (test, version) = seeded();
+    let mut released = draft(version, 100, Content::Structured(pendulum(0.6)));
+    released.release = FactRelease::UserReleased;
+    record(&test, 1, &integrated(version, released, &[])).unwrap();
+    let wrong = draft(version, 101, Content::Structured(pendulum(0.7)));
+    let rejected = check(version, wrong, &[]);
+    assert_eq!(rejected.stage(), Stage::Rejected);
+    record(&test, 2, &rejected).unwrap();
+    let before = [1, 2].map(|n| identity(&test, uuid(n)));
+    let checks = |n: u128| -> String {
+        test.one(
+            "SELECT check_results || coalesce(rejection_reason, '') FROM proposal WHERE id = ?1",
+            &[&uuid(n).to_string()],
+        )
+    };
+    assert!(checks(1).contains("0.6"), "precondition: {}", checks(1));
+    assert!(checks(2).contains("0.7"), "precondition: {}", checks(2));
+
+    remove(&test, RemovalTarget::SourceVersion(version));
+
+    assert!(!checks(1).contains("0.6"), "{}", checks(1));
+    assert!(!checks(2).contains("0.7"), "{}", checks(2));
+    assert_eq!([1, 2].map(|n| identity(&test, uuid(n))), before);
 }

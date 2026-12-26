@@ -54,6 +54,15 @@ const OUTPUTS_TO_REMOVE: &str = "
                 AND d.explanation <> ''))
     ORDER BY 1, 2";
 
+/// The scrubbed proposals that hold content again: another device decided on one before it knew of
+/// the removal, and wrote its check results anew.
+const REFILLED_PROPOSALS: &str = "
+    SELECT p.id, min(removal.removed_content_id) FROM proposal p
+    JOIN proposal_payload_removal removal ON removal.proposal_id = p.id
+    WHERE p.claim_draft <> '{}' OR p.rejection_reason <> 'removed'
+       OR json_type(p.check_results, '$.released_over') IS NOT NULL
+    GROUP BY p.id ORDER BY p.id";
+
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Late {
     versions: Vec<String>,
@@ -85,6 +94,7 @@ fn find(db: &mut impl Query) -> StoreResult<Late> {
         }
     }
     proposals.extend(drafts_of_removed_revisions(db)?);
+    proposals.extend(db.query_map(REFILLED_PROPOSALS, &[], pair)?);
     Ok(Late {
         versions: db.query_map(VERSIONS_WITH_ROWS, &[], id)?,
         quotes: db.query_map(QUOTES_OF_REMOVED_EXTRACTIONS, &[], pair)?,
