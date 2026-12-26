@@ -12,6 +12,7 @@ use common::{synced_rows, DEVICE, KNOWN_DEVICES};
 use haex_crdt::{run_migrations, MigrationName, StaticMigrationSource};
 use rusqlite::types::Value;
 use rusqlite::Connection;
+use uuid::Uuid;
 
 /// The last migration that shipped with inline UNIQUE rules.
 const LAST_INLINE: u32 = 4;
@@ -218,6 +219,29 @@ fn a_store_with_the_inline_rules_opens_after_the_upgrade() {
             .unwrap();
         assert!(triggers > 0, "{table} has its haex-crdt triggers");
     }
+}
+
+/// A suggestion stored before 0013 names no output. It stays as it is.
+#[test]
+fn a_suggested_disagreement_keeps_its_content_without_an_output() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    run_migrations(&mut conn, &source_up_to(12)).unwrap();
+    conn.pragma_update(None, "foreign_keys", false).unwrap();
+    let ids = [1, 2, 3].map(|n| Uuid::from_u128(n).to_string());
+    conn.execute(
+        "INSERT INTO disagreement (id, claim_a, claim_b, reason, explanation, certainty, detector,
+                                   detected_at)
+         VALUES (?1, ?2, ?3, 'suggested', 'Zwei Massen.', 'possible', 'candidate_model',
+                 '2026-12-01T00:00:00Z')",
+        &ids.each_ref().map(|id| id as &dyn rusqlite::ToSql)[..],
+    )
+    .unwrap();
+    let mut expected = rows(&conn, "disagreement", &[]);
+    expected[0].insert("model_record_id".to_owned(), format!("{:?}", Value::Null));
+
+    run_migrations(&mut conn, &source_up_to(u32::MAX)).unwrap();
+
+    assert_eq!(rows(&conn, "disagreement", &[]), expected);
 }
 
 /// A vault records the digest of each migration it applied and refuses to open once the content

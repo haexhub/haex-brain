@@ -148,21 +148,42 @@ fn an_invented_number_is_refused() {
 }
 
 #[test]
-fn a_negation_in_the_words_of_the_claim_may_come_back() {
-    let mut claim = mass(0.5);
-    claim.scope = vec![Atom::Surface("ohne Aufhängung".into())];
-    let text = "Without its suspension the pendulum has a mass of 0.5 kg.";
-    assert_eq!(check(&claim, text, "en"), Ok(()));
+fn a_negation_in_the_value_comes_back_and_no_other() {
+    let mut claim = with_value(Value::Text("löst sich nicht".into()));
+    claim.subject = Atom::Surface("Der Stoff".into());
+    let not = "The substance does not dissolve.";
+    assert_eq!(check(&claim, not, "en"), Ok(()));
     for wrong in [
-        "Without its suspension the pendulum does not have a mass of 0.5 kg.",
-        "With its suspension the pendulum has a mass of 0.5 kg.",
-        "Without its suspension the pendulum has a mass of about 0.5 kg.",
+        "The substance dissolves.",
+        "The substance does not dissolve and is not light.",
     ] {
         assert!(check(&claim, wrong, "en").is_err(), "{wrong}");
     }
     claim.polarity = Polarity::Negated;
-    let text = "Without its suspension the pendulum does not have a mass of 0.5 kg.";
+    assert!(check(&claim, not, "en").is_err(), "one negation of two");
+}
+
+/// Both wordings have one negation, and only a person sees what it negates.
+#[test]
+fn a_claim_with_a_negation_in_a_name_or_condition_gets_no_wording() {
+    let mut claim = mass(0.5);
+    claim.scope = vec![Atom::Surface("ohne Aufhängung".into())];
+    for text in [
+        "Without its suspension the pendulum has a mass of 0.5 kg.",
+        "With its suspension the pendulum does not have a mass of 0.5 kg.",
+    ] {
+        assert!(check(&claim, text, "en").is_err(), "{text}");
+    }
+}
+
+#[test]
+fn a_bound_in_the_words_of_the_claim_allows_no_other_bound() {
+    let mut claim = mass(0.5);
+    claim.scope = vec![Atom::Surface("ab mindestens 20 m Höhe".into())];
+    let text = "At a height of at least 20 m the pendulum has a mass of 0.5 kg.";
     assert_eq!(check(&claim, text, "en"), Ok(()));
+    let wrong = "At a height of at least 20 m the pendulum has a mass of at most 0.5 kg.";
+    assert!(check(&claim, wrong, "en").is_err());
 }
 
 #[test]
@@ -206,7 +227,12 @@ fn a_number_of_a_name_is_not_that_of_a_date_or_measure() {
     landed.subject = Atom::Surface("Apollo 20".into());
     let right = "Apollo 20 landed on 20 July 1969.";
     assert_eq!(check(&landed, right, "en"), Ok(()));
-    assert!(check(&landed, "Apollo landed on 20 July 1969.", "en").is_err());
+    for wrong in [
+        "Apollo landed on 20 July 1969.",
+        "Apollo landed on 20 July 1969, on 20 July 1969.",
+    ] {
+        assert!(check(&landed, wrong, "en").is_err(), "{wrong}");
+    }
 
     let mut weighed = mass(0.5);
     weighed.subject = Atom::Surface("0,5 kg Pendel".into());

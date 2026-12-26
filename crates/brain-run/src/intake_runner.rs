@@ -236,8 +236,8 @@ impl<D: Transactions> IntakeRunner<'_, D> {
         ))
     }
 
-    /// The question about conflicts and the claims it numbers with their revisions, or `None` when there is nothing code
-    /// cannot compare itself: structured claims are compared by rule (FR-041).
+    /// The question about conflicts and the claims it numbers with their revisions, or `None` when
+    /// there is nothing code cannot compare itself: structured claims are compared by rule (FR-041).
     fn conflict_request(
         &self,
         input: &ProposalInput,

@@ -2,7 +2,7 @@
 //! languages, so only what code can compare is checked: numbers with their units, dates, versions,
 //! negation and reservations. A wording that fails is not stored, so a doubt costs only a wording.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use super::failure::{Part, ValidationFailure};
@@ -58,7 +58,8 @@ pub fn check_rendering(
             });
         }
         numeric_value = found.first().cloned();
-        spans.add(found);
+        spans.taken.extend(found.iter().cloned());
+        spans.known.extend(found);
     }
     let whole = Anchors {
         region: 0..view.text.len(),
@@ -72,12 +73,17 @@ pub fn check_rendering(
     let words = words(claim);
     let mut figure_failures = Vec::new();
     let mut own = Cues::default();
+    let mut name_negates = false;
     for code in vocabulary.language_codes() {
         let texts = words
             .iter()
-            .map(|text| QuoteView::new(vocabulary, code, text))
+            .map(|(_, text)| QuoteView::new(vocabulary, code, text))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|failure| vec![failure])?;
+        name_negates |= words
+            .iter()
+            .zip(&texts)
+            .any(|((part, _), text)| *part != Part::Value && negations(text) > 0);
         figure_failures
             .push(compare_figures(&texts, &view, &spans).map_err(|failure| vec![failure])?);
         own.raise_to(&Cues::of(&texts));
@@ -90,6 +96,11 @@ pub fn check_rendering(
     );
     let modality = modality::check(&view, claim, &whole).0;
     failures.extend(compare_cues(claim, own, &view, modality));
+    if name_negates {
+        // `with its suspension it does not …` has as many negations as `without its suspension it
+        // does …`: nothing tells which part of the wording is negated.
+        failures.push(ValidationFailure::NegationUnsupported);
+    }
     if failures.is_empty() {
         Ok(())
     } else {
@@ -101,8 +112,8 @@ pub fn check_rendering(
 #[derive(Default)]
 struct Spans {
     known: Vec<Range<usize>>,
-    /// The first of each. A number in a name must stand elsewhere: the 20 of `Apollo 20` is not
-    /// that of `20 July`.
+    /// Every date and the first of each other. A number in a name must stand elsewhere: the 20 of
+    /// `Apollo 20` is not that of `20 July`.
     taken: Vec<Range<usize>>,
 }
 
@@ -234,7 +245,7 @@ impl Cues {
         let mut cues = Self::default();
         for view in texts {
             let (text, rules) = (&view.text, &view.language.sentences);
-            cues.negations += view.language.negation.find(text, rules).len();
+            cues.negations += negations(view);
             let signs = view
                 .quantities
                 .iter()
@@ -261,8 +272,14 @@ impl Cues {
     }
 }
 
-/// The failures of the negation and hedge check. A cue in the claim's own words, such as `without
-/// friction`, comes back in words that cannot be matched, so for its kind the cues are counted.
+fn negations(view: &QuoteView<'_>) -> usize {
+    let language = view.language;
+    let found = language.negation.find(&view.text, &language.sentences);
+    found.len()
+}
+
+/// The failures of the negation and hedge check. A cue in the claim's own words, such as `is not
+/// soluble`, comes back in words that cannot be matched, so for its kind the cues are counted.
 fn compare_cues(
     claim: &StructuredValue,
     own: Cues,
@@ -282,15 +299,25 @@ fn compare_cues(
             failures.push(ValidationFailure::NegationUnsupported);
         }
     }
-    for ((kind, bound), count) in own.hedges {
+    let kinds: BTreeSet<HedgeKind> = own.hedges.keys().map(|(kind, _)| *kind).collect();
+    for kind in kinds {
         failures.retain(|failure| {
             !matches!(failure, ValidationFailure::HedgeDropped { kind: found, .. } if *found == kind)
         });
-        let claimed = match &bound {
-            Some(bound) => claim.bound_qualifiers.contains(bound),
-            None => claim.qualification.contains(&kind),
+        let of_kind = |hedges: &BTreeMap<Hedge, usize>| -> BTreeMap<Hedge, usize> {
+            let hedges = hedges.iter().filter(|((found, _), _)| *found == kind);
+            hedges.map(|(hedge, count)| (*hedge, *count)).collect()
         };
-        if given.hedges.get(&(kind, bound)) != Some(&(count + usize::from(claimed))) {
+        let mut expected = of_kind(&own.hedges);
+        if claim.qualification.contains(&kind) && kind != HedgeKind::Bound {
+            *expected.entry((kind, None)).or_default() += 1;
+        }
+        if kind == HedgeKind::Bound {
+            for bound in &claim.bound_qualifiers {
+                *expected.entry((kind, Some(*bound))).or_default() += 1;
+            }
+        }
+        if of_kind(&given.hedges) != expected {
             failures.push(ValidationFailure::HedgeUnsupported(kind));
         }
     }
@@ -317,17 +344,17 @@ fn atoms(claim: &StructuredValue) -> Vec<(Part, Atom)> {
 }
 
 /// The parts of the claim that are written out in the language of its quote.
-fn words(claim: &StructuredValue) -> Vec<String> {
-    let mut words: Vec<String> = atoms(claim)
+fn words(claim: &StructuredValue) -> Vec<(Part, String)> {
+    let mut words: Vec<(Part, String)> = atoms(claim)
         .into_iter()
-        .filter_map(|(_, atom)| match atom {
-            Atom::Surface(text) => Some(text),
+        .filter_map(|(part, atom)| match atom {
+            Atom::Surface(text) => Some((part, text)),
             _ => None,
         })
         .collect();
     match &claim.value {
-        Value::Text(text) | Value::Expression(text) => words.push(text.clone()),
-        Value::Steps(steps) => words.extend(steps.iter().cloned()),
+        Value::Text(text) | Value::Expression(text) => words.push((Part::Value, text.clone())),
+        Value::Steps(steps) => words.extend(steps.iter().map(|step| (Part::Value, step.clone()))),
         _ => {}
     }
     words
