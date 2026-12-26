@@ -1,5 +1,6 @@
 //! Rows that arrive after their source version was removed. A device that did not know of the
-//! removal yet can cite the version, extract it again, copy it or propose from it; its rows then
+//! removal yet can cite the version, extract it again, copy it, propose from it or give it to a
+//! model; its rows then
 //! reach the others by synchronisation, behind the removal that would have deleted them. They are
 //! removed here as the removal itself would have done, under its reason and time, so that every
 //! device that does it writes the same records.
@@ -7,8 +8,8 @@
 use haex_crdt::CrdtTransaction;
 
 use super::{
-    insert_marker_once, removal_marker, remove_version_rows, scrub_proposal_payload, OwnerRemoval,
-    RemovedKind,
+    insert_marker_once, model_output::remove_output, removal_marker, remove_version_rows,
+    scrub_proposal_payload, OwnerRemoval, RemovedKind,
 };
 use crate::codec::from_json;
 use crate::db::{Query, Transactions};
@@ -38,6 +39,16 @@ const RENDERINGS_OF_REMOVED_REVISIONS: &str = "
      AND removed.kind = 'claim_revision'
     ORDER BY r.id";
 
+/// Each with the removed content the model was given.
+const OUTPUTS_MADE_FROM_REMOVED_CONTENT: &str = "
+    SELECT r.id, removed.id FROM model_record r
+    JOIN model_record_input i ON i.model_record_id = r.id
+    JOIN removed_content removed ON removed.id = i.content_id AND removed.kind = i.kind
+    WHERE r.output <> ''
+       OR NOT EXISTS (SELECT 1 FROM removed_content own WHERE own.id = r.id)
+       OR EXISTS (SELECT 1 FROM rendering WHERE rendering.model_record_id = r.id)
+    ORDER BY r.id, removed.id";
+
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Late {
     versions: Vec<String>,
@@ -46,6 +57,7 @@ struct Late {
     renderings: Vec<String>,
     /// Each with the removed version it was drawn from.
     proposals: Vec<(String, String)>,
+    outputs: Vec<(String, String)>,
 }
 
 fn find(db: &mut impl Query) -> StoreResult<Late> {
@@ -71,6 +83,7 @@ fn find(db: &mut impl Query) -> StoreResult<Late> {
         quotes: db.query_map(QUOTES_OF_REMOVED_EXTRACTIONS, &[], pair)?,
         renderings: db.query_map(RENDERINGS_OF_REMOVED_REVISIONS, &[], id)?,
         proposals,
+        outputs: db.query_map(OUTPUTS_MADE_FROM_REMOVED_CONTENT, &[], pair)?,
     })
 }
 
@@ -98,6 +111,11 @@ pub(super) fn remove_late_rows(db: &impl Transactions) -> StoreResult<()> {
         }
         for (proposal, version) in &late.proposals {
             scrub_proposal_payload(tx, proposal, version)?;
+        }
+        for (record, content) in &late.outputs {
+            as_removed(tx, content, |tx, request| {
+                remove_output(tx, request, record).map(|_| ())
+            })?;
         }
         Ok(())
     })

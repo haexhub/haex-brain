@@ -231,20 +231,25 @@ fn every_writer_stamps_the_rows_it_writes_to_a_synchronised_table() {
                 .unwrap()
         },
     ));
-    covered.extend(stamps(&test, &["model_identity", "model_record"], || {
-        let record = model_repo::ModelRecord {
-            id: uuid(9_170),
-            actor: Actor::User,
-            purpose: "read_structure".into(),
-            identity: ModelIdentity::new("qwen", "3-8b", "f", "s").unwrap(),
-            settings: serde_json::json!({}),
-            input_fingerprint: BlobId::of(b"input"),
-            output: "x".into(),
-            at: at(2_000_170),
-        };
-        test.write(|tx| model_repo::add_model_record(tx, &record))
-            .unwrap()
-    }));
+    covered.extend(stamps(
+        &test,
+        &["model_identity", "model_record", "model_record_input"],
+        || {
+            let record = model_repo::ModelRecord {
+                id: uuid(9_170),
+                actor: Actor::User,
+                purpose: "read_structure".into(),
+                identity: ModelIdentity::new("qwen", "3-8b", "f", "s").unwrap(),
+                settings: serde_json::json!({}),
+                input_fingerprint: BlobId::of(b"input"),
+                made_from: [RemovalTarget::ClaimRevision(uuid(9_000))].into(),
+                output: "x".into(),
+                at: at(2_000_170),
+            };
+            test.write(|tx| model_repo::add_model_record(tx, &record))
+                .unwrap()
+        },
+    ));
     covered.extend(stamps(&test, &["quote_check"], || {
         let quote = match test
             .read(|db| wiki_repo::quotes_of_claim(db, first))

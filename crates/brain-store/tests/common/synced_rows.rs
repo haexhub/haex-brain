@@ -163,6 +163,11 @@ pub const ROWS: &[(&str, &str, &str)] = &[
         "'mr1', 'user', 'read_structure', 'mi1', '{}', '$A', 'x', 't'",
     ),
     (
+        "model_record_input",
+        "id, model_record_id, kind, content_id",
+        "'mri1', 'mr1', 'claim_revision', 'r1'",
+    ),
+    (
         "proposal",
         "id, actor_kind, claim_draft, source_ref, stage, check_results, proposed_at",
         "'pr1', 'user', '{}', '[]', 'proposed', '[]', 't'",

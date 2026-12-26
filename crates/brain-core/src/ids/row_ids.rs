@@ -64,6 +64,11 @@ pub fn derive_proposal_payload_removal_id(proposal: &str, removed_content: &str)
     row_id("proposal_payload_removal", &[proposal, removed_content])
 }
 
+/// `model_record_input (model_record_id, content_id)`.
+pub fn derive_model_record_input_id(record: &str, content: &str) -> Uuid {
+    row_id("model_record_input", &[record, content])
+}
+
 /// `removed_content_blob (removed_content_id, sha256)`.
 pub fn derive_removed_content_blob_id(removed_content: &str, sha256: &BlobId) -> Uuid {
     row_id("removed_content_blob", &[removed_content, sha256.as_str()])

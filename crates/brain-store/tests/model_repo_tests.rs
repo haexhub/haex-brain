@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::collections::BTreeSet;
+
 use brain_core::actor::{AccessLevel, Actor};
 use brain_core::ids::BlobId;
 use brain_core::model_identity::ModelIdentity;
@@ -21,6 +23,7 @@ fn record(n: u128, identity: ModelIdentity) -> ModelRecord {
         identity,
         settings: json!({ "temperature": 0.2, "seed": 7 }),
         input_fingerprint: BlobId::of(b"input"),
+        made_from: BTreeSet::new(),
         output: "{\"wert\": \"0,50 kg\"}\n".into(),
         at: at(2_000_000),
     }
@@ -105,7 +108,13 @@ fn the_schema_changes_and_deletes_nothing() {
     assert!(common::synced_rows::insert_all(&conn, &[]).is_empty());
     for (sql, reason) in [
         ("UPDATE model_record SET output = 'y'", "append-only"),
+        ("UPDATE model_record SET output = ''", "append-only"),
         ("DELETE FROM model_record", "no routine deletion"),
+        (
+            "UPDATE model_record_input SET content_id = 'y'",
+            "append-only",
+        ),
+        ("DELETE FROM model_record_input", "no routine deletion"),
         ("UPDATE model_identity SET version = '4'", "append-only"),
         ("DELETE FROM model_identity", "no routine deletion"),
     ] {

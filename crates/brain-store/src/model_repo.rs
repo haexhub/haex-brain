@@ -1,17 +1,20 @@
 //! Recorded model outputs with the identity of the model that gave them (FR-043, FR-083). They
-//! are written once and only read again.
+//! are written once and only read again; an output goes with the content it was made from (FR-061).
+
+use std::collections::BTreeSet;
 
 use brain_core::actor::Actor;
-use brain_core::ids::BlobId;
+use brain_core::ids::{derive_model_record_input_id, BlobId, PageVersionId, SourceVersionId};
 use brain_core::model_identity::ModelIdentity;
 use brain_core::ports::Timestamp;
 use haex_crdt::CrdtTransaction;
 use rusqlite::params;
 use uuid::Uuid;
 
-use crate::codec::{actor_columns, actor_from, exists, from_json, timestamp, to_json};
+use crate::codec::{actor_columns, actor_from, exists, from_json, timestamp, to_json, uuid};
 use crate::db::Query;
 use crate::error::{not_found, StoreError, StoreResult};
+use crate::history_removal::{removal_marker, resolve, Reference, RemovalTarget, RemovedKind};
 use crate::time;
 
 /// One answered model call.
@@ -27,11 +30,23 @@ pub struct ModelRecord {
     pub settings: serde_json::Value,
     /// The sha256 of everything the model was given.
     pub input_fingerprint: BlobId,
+    /// The content whose text the model was given; the output goes when one of them is removed.
+    pub made_from: BTreeSet<RemovalTarget>,
     pub output: String,
     pub at: Timestamp,
 }
 
+/// Refused when content the output was made from was removed while the model worked.
 pub fn add_model_record(tx: &mut CrdtTransaction<'_>, record: &ModelRecord) -> StoreResult<()> {
+    for content in &record.made_from {
+        let id = content.id().to_string();
+        if let Reference::Removed(_) = resolve(tx, content.kind(), &id)? {
+            return Err(StoreError::Removed {
+                what: "content given to the model",
+                id,
+            });
+        }
+    }
     let identity = &record.identity;
     let identity_id = identity.id().to_string();
     if !exists(
@@ -72,17 +87,67 @@ pub fn add_model_record(tx: &mut CrdtTransaction<'_>, record: &ModelRecord) -> S
             time::to_text(record.at),
         ],
     )?;
+    let record_id = record.id.to_string();
+    for content in &record.made_from {
+        let content_id = content.id().to_string();
+        tx.execute(
+            "INSERT INTO model_record_input (id, model_record_id, kind, content_id)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                derive_model_record_input_id(&record_id, &content_id).to_string(),
+                record_id,
+                content.kind().as_str(),
+                content_id,
+            ],
+        )?;
+    }
     Ok(())
 }
 
+/// The content the model was given for the record `id`.
+fn made_from(db: &mut impl Query, id: &str) -> StoreResult<BTreeSet<RemovalTarget>> {
+    let rows: Vec<(String, String)> = db.query_map(
+        "SELECT kind, content_id FROM model_record_input WHERE model_record_id = ?1",
+        &[&id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    rows.into_iter()
+        .map(|(kind, content)| {
+            let content = uuid("model input", &content)?;
+            match kind.as_str() {
+                "source_version" => Ok(RemovalTarget::SourceVersion(SourceVersionId::from_uuid(
+                    content,
+                ))),
+                "claim_revision" => Ok(RemovalTarget::ClaimRevision(content)),
+                "page_version" => Ok(RemovalTarget::PageVersion(PageVersionId::from_uuid(
+                    content,
+                ))),
+                _ => Err(StoreError::Corrupt {
+                    field: "model input kind",
+                    reason: kind,
+                }),
+            }
+        })
+        .collect()
+}
+
+/// A record without its output is an error: a replay must not take it for an empty answer.
 pub fn model_record(db: &mut impl Query, id: Uuid) -> StoreResult<ModelRecord> {
+    let id_text = id.to_string();
+    if removal_marker(db, &id_text)?.is_some_and(|m| m.kind == RemovedKind::ModelRecord.as_str()) {
+        return Err(StoreError::Removed {
+            what: "model record",
+            id: id_text,
+        });
+    }
+    let made_from = made_from(db, &id_text)?;
     db.query_row(
         "SELECT r.actor_kind, r.actor_ref, r.actor_level, r.purpose, r.settings,
                 r.input_fingerprint, r.output, r.at, m.name, m.version, m.adapter_name,
                 m.adapter_version, m.weights_fingerprint, m.settings_hash
          FROM model_record r JOIN model_identity m ON m.id = r.model_identity_id
          WHERE r.id = ?1",
-        &[&id.to_string()],
+        &[&id_text],
         |row| {
             let actor: (String, Option<String>, Option<String>) =
                 (row.get(0)?, row.get(1)?, row.get(2)?);
@@ -118,6 +183,7 @@ pub fn model_record(db: &mut impl Query, id: Uuid) -> StoreResult<ModelRecord> {
                     reason: error.to_string(),
                 }
             })?,
+            made_from,
             output,
             at: timestamp("model record time", &at)?,
         })

@@ -1,6 +1,7 @@
 use brain_core::model_identity::ModelIdentity;
 use brain_core::ports::Timestamp;
 use brain_core::ports_fakes::FixedClock;
+use brain_store::history_removal::RemovalTarget;
 use brain_store::model_repo::model_record;
 use brain_store::StoreError;
 use serde_json::json;
@@ -50,7 +51,7 @@ fn request(text: &str) -> ModelRequest {
     ModelRequest {
         purpose: "read_structure",
         instructions: "Read the claim in `source` into structure.",
-        data: vec![Framed::new("source", text)],
+        data: vec![Framed::new("source", text, [])],
         settings: ModelSettings {
             temperature: 0.2,
             seed: Some(7),
@@ -77,6 +78,30 @@ fn every_output_is_stored_with_identity_settings_and_input_fingerprint() {
     assert_eq!(record.at, world.clock.now());
     let stored = world.db.read(|db| model_record(db, record.id)).unwrap();
     assert_eq!(stored, record);
+}
+
+#[test]
+fn a_record_names_everything_its_input_was_made_from() {
+    let world = World::new();
+    world.model.respond("nichts");
+    let [first, second] = [1, 2].map(|n| RemovalTarget::ClaimRevision(Uuid::from_u128(n)));
+    let mut with_origin = request("Text.");
+    with_origin.data = vec![
+        Framed::new("source", "Text.", [second, first]),
+        Framed::new("claim", "Aussage.", [second]),
+        Framed::new("question", "Frage?", []),
+    ];
+    let record = world.recording().complete(&with_origin).unwrap();
+    assert_eq!(record.made_from, [first, second].into());
+    let stored = world.db.read(|db| model_record(db, record.id)).unwrap();
+    assert_eq!(stored, record);
+    let mut elsewhere = request("Text.");
+    elsewhere.data = vec![Framed::new("source", "Text.", [first])];
+    assert_eq!(
+        elsewhere.fingerprint().unwrap(),
+        request("Text.").fingerprint().unwrap(),
+        "the same input, wherever it comes from"
+    );
 }
 
 #[test]
