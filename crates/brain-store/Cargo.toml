@@ -13,7 +13,7 @@ workspace = true
 brain-core.workspace = true
 # The vault's database: brain reads and writes through its transactions (research R17), at the
 # tag haex-vault locks (FR-100).
-haex-crdt = { git = "https://github.com/haexmas/haex-crdt", tag = "v0.9.1" }
+haex-crdt = { git = "https://github.com/haexmas/haex-crdt", tag = "v0.11.1" }
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -23,4 +23,4 @@ uuid.workspace = true
 # The test signer and the raw connection of haex-crdt, for tests only: tests open haex-crdt
 # databases as the vault does (T141l, research R17).
 [dev-dependencies]
-haex-crdt = { git = "https://github.com/haexmas/haex-crdt", tag = "v0.9.1", features = ["raw-connection", "test-support"] }
+haex-crdt = { git = "https://github.com/haexmas/haex-crdt", tag = "v0.11.1", features = ["raw-connection", "test-support"] }
