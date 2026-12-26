@@ -14,6 +14,7 @@ use super::draft::draft_from;
 use crate::codec::{actor_from, from_json, timestamp, uuid};
 use crate::db::Query;
 use crate::error::{not_found, StoreError, StoreResult};
+use crate::history_removal::removal_marker;
 
 /// Whose proposals a listing holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,7 +105,17 @@ pub fn recorded_intake(db: &mut impl Query, id: Uuid) -> StoreResult<RecordedInt
             reason: error.to_string(),
         }
     })?;
-    let (draft, read_from) = draft_from(&draft, proposal.actor.clone())?.unzip();
+    let mut draft = draft_from(&draft, proposal.actor.clone())?;
+    if let Some((given, _)) = &draft {
+        // One that arrives behind the removal of its source keeps its text until the host next
+        // applies the pending removals.
+        let mut is_removed = false;
+        for quote in &given.quotes {
+            is_removed |= removal_marker(db, &quote.source_version.to_string())?.is_some();
+        }
+        draft = draft.filter(|_| !is_removed);
+    }
+    let (draft, read_from) = draft.unzip();
     Ok(RecordedIntake {
         proposal,
         draft,

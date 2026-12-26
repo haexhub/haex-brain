@@ -94,10 +94,7 @@ pub fn replay_intake(
     let intake = wiki_repo::recorded_intake(db, proposal)?;
     let mut outputs = Vec::new();
     for id in &intake.model_records {
-        outputs.push(match removal_marker(db, &id.to_string())? {
-            Some(marker) => Replayed::Removed(marker),
-            None => Replayed::Present(Box::new(output(model_record(db, *id)?, &intake)?)),
-        });
+        outputs.push(output(db, *id, &intake)?);
     }
     let mut sources = Vec::new();
     for id in &intake.extractions {
@@ -140,8 +137,22 @@ fn source(db: &mut impl Query, id: SourceExtractionId) -> RunResult<Replayed<Che
     })
 }
 
-/// Reads an output again, as at the intake.
-fn output(record: ModelRecord, intake: &RecordedIntake) -> RunResult<ModelOutput> {
+/// Reads an output again, as at the intake. One that arrives behind the removal of content it was
+/// made from has no marker of its own yet.
+fn output(
+    db: &mut impl Query,
+    id: Uuid,
+    intake: &RecordedIntake,
+) -> RunResult<Replayed<ModelOutput>> {
+    if let Some(marker) = removal_marker(db, &id.to_string())? {
+        return Ok(Replayed::Removed(marker));
+    }
+    let record = model_record(db, id)?;
+    for content in &record.made_from {
+        if let Some(marker) = removal_marker(db, &content.id().to_string())? {
+            return Ok(Replayed::Removed(marker));
+        }
+    }
     let said = if record.purpose == prompts::STRUCTURE.purpose {
         let structure = answers::structure(&record.output);
         let gives = structure.as_ref().ok().and_then(Option::as_ref);
@@ -152,10 +163,10 @@ fn output(record: ModelRecord, intake: &RecordedIntake) -> RunResult<ModelOutput
     } else {
         answers::conflicts(&record.output).map(Said::Conflicts)
     };
-    Ok(ModelOutput {
+    Ok(Replayed::Present(Box::new(ModelOutput {
         said: said.unwrap_or(Said::Unusable),
         record,
-    })
+    })))
 }
 
 /// Whether the recorded draft has the content a model gave, and that of the caller when it gave

@@ -226,11 +226,33 @@ fn removed_content_reads_removed_in_the_next_replay() {
     same(&lab, &outcome);
     let version: String = lab.test.one("SELECT id FROM source_version", &[]);
     lab.remove(version.parse().unwrap());
-    let replay = replayed(&lab, outcome.proposal_id).unwrap();
+    all_removed(&lab, &outcome);
+}
+
+/// The rows came from another device after the removal, which was not applied to them yet.
+#[test]
+fn content_that_arrives_behind_its_removal_reads_removed_too() {
+    let lab = Lab::new();
+    let outcome = with_models(&lab).proposal;
+    lab.test
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO removed_content (id, kind, removed_at, reason)
+                 SELECT id, 'source_version', retrieved_at, 'asked' FROM source_version",
+                &[],
+            )
+            .map_err(StoreError::from)
+        })
+        .unwrap();
+    all_removed(&lab, &outcome);
+}
+
+fn all_removed(lab: &Lab, outcome: &ProposalOutcome) {
+    let replay = replayed(lab, outcome.proposal_id).unwrap();
     assert_eq!(replay.intake.draft, None);
     assert_eq!(replay.intake.read_from, None);
     assert_eq!(replay.recorded, None);
-    assert_eq!(replay.intake.proposal.claim_id, Some(new_claim(&outcome)));
+    assert_eq!(replay.intake.proposal.claim_id, Some(new_claim(outcome)));
     assert_eq!(replay.outputs.len(), 2);
     let is_removed = |removed: bool| assert!(removed);
     for output in &replay.outputs {
