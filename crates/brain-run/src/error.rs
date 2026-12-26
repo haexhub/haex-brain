@@ -11,6 +11,9 @@ pub enum RunError {
     Port(#[from] PortError),
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// JSON has no form for it, so the record and the fingerprint could not tell it from others.
+    #[error("the temperature {0} is not a finite number")]
+    Temperature(f64),
     /// A replay never calls a model, so a request nobody recorded has no answer.
     #[error("the replay holds no unused output for {purpose} with input {fingerprint}")]
     NotRecorded {

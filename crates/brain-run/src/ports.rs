@@ -6,6 +6,7 @@ use brain_core::model_identity::ModelIdentity;
 use brain_core::ports::PortResult;
 use serde::Serialize;
 
+use crate::error::{RunError, RunResult};
 use crate::untrusted::Framed;
 
 /// What of a call affects its output, next to the model itself.
@@ -36,8 +37,13 @@ impl ModelRequest {
     }
 
     /// The sha256 of the whole request: equal for equal requests, different for any difference.
-    pub fn fingerprint(&self) -> BlobId {
-        BlobId::of(&serde_json::to_vec(self).expect("a request has a JSON form"))
+    pub fn fingerprint(&self) -> RunResult<BlobId> {
+        let temperature = self.settings.temperature;
+        if !temperature.is_finite() {
+            return Err(RunError::Temperature(temperature));
+        }
+        let request = serde_json::to_vec(self).expect("a request has a JSON form");
+        Ok(BlobId::of(&request))
     }
 }
 

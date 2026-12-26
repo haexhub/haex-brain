@@ -58,8 +58,8 @@ const SPEAKERS: &[&str] = &[
     "instruction",
 ];
 
-/// The longest inside of a `<|…|>`, in bytes. Without a limit, brackets nested in brackets would be
-/// read again and again.
+/// The longest inside of a `<|…|>` or `[…]`, in bytes, and the most characters of a tag that are
+/// looked at for its name. Without a limit, the same text would be read again and again.
 const TOKEN_LIMIT: usize = 128;
 
 /// The longest beginning of a line, in bytes, that is looked at for a speaker.
@@ -92,6 +92,8 @@ fn clean(text: &str) -> String {
     let mut lines = vec![0];
     let mut angles: Vec<usize> = Vec::new();
     let mut squares: Vec<usize> = Vec::new();
+    // The closed brackets: end, start and whether it is an angle.
+    let mut closed: Vec<(usize, usize, bool)> = Vec::new();
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         let c = match c {
@@ -115,10 +117,14 @@ fn clean(text: &str) -> String {
                 squares.push(at);
                 None
             }
-            '>' => angles.pop().filter(|start| is_tag(&clean[start + 1..at])),
-            ']' => squares
-                .pop()
-                .filter(|start| is_bracket(&clean[start + 1..at])),
+            '>' => angles.pop().filter(|start| {
+                closed.push((at, *start, true));
+                is_tag(&clean[start + 1..at])
+            }),
+            ']' => squares.pop().filter(|start| {
+                closed.push((at, *start, false));
+                is_bracket(&clean[start + 1..at])
+            }),
             ':' => lines
                 .last()
                 .copied()
@@ -129,6 +135,12 @@ fn clean(text: &str) -> String {
             clean.truncate(start);
             for positions in [&mut lines, &mut angles, &mut squares] {
                 positions.truncate(positions.partition_point(|position| *position <= start));
+            }
+            // A bracket whose end was taken out is open again.
+            while let Some((_, open, is_angle)) = closed.pop_if(|(end, ..)| *end >= start) {
+                if open < start {
+                    if is_angle { &mut angles } else { &mut squares }.push(open);
+                }
             }
         }
     }
@@ -142,7 +154,13 @@ fn is_tag(inner: &str) -> bool {
         && inner.starts_with(is_bar)
         && inner.ends_with(is_bar)
         && !inner.contains(char::is_whitespace);
-    let name = inner.trim_start_matches(|c: char| c == '/' || c.is_whitespace());
+    let gap = head(inner);
+    let after_gap = gap.trim_start_matches(|c: char| c == '/' || c.is_whitespace());
+    if after_gap.is_empty() && gap.len() < inner.len() {
+        // The name comes too late to be looked at, so it counts as one of the tags.
+        return true;
+    }
+    let name = head(&inner[gap.len() - after_gap.len()..]);
     let end = name
         .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '-' | ':')))
         .unwrap_or(name.len());
@@ -150,14 +168,24 @@ fn is_tag(inner: &str) -> bool {
     is_token || TAGS.iter().any(|tag| name.eq_ignore_ascii_case(tag))
 }
 
+/// The beginning of `text`, at most [`TOKEN_LIMIT`] characters.
+fn head(text: &str) -> &str {
+    text.char_indices()
+        .nth(TOKEN_LIMIT)
+        .map_or(text, |(end, _)| &text[..end])
+}
+
 fn is_bracket(inner: &str) -> bool {
-    BRACKETS.contains(&inner.trim_start_matches('/'))
+    inner.len() <= TOKEN_LIMIT && BRACKETS.contains(&inner.trim_start_matches('/'))
 }
 
 /// A line that begins with a speaker, also as a heading, a quotation or in bold.
 fn is_speaker(line: &str) -> bool {
+    if line.len() > SPEAKER_LIMIT {
+        return false;
+    }
     let name = line.trim_matches(|c: char| c.is_whitespace() || matches!(c, '#' | '*' | '>'));
-    line.len() <= SPEAKER_LIMIT && SPEAKERS.iter().any(|s| name.eq_ignore_ascii_case(s))
+    SPEAKERS.iter().any(|s| name.eq_ignore_ascii_case(s))
 }
 
 /// Characters that show nothing or change the direction of the text around them. A model reads

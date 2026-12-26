@@ -73,7 +73,7 @@ fn every_output_is_stored_with_identity_settings_and_input_fingerprint() {
         record.settings,
         json!({ "temperature": 0.2, "seed": 7, "max_output_tokens": 512 })
     );
-    assert_eq!(record.input_fingerprint, request.fingerprint());
+    assert_eq!(record.input_fingerprint, request.fingerprint().unwrap());
     assert_eq!(record.at, world.clock.now());
     let stored = world.db.read(|db| model_record(db, record.id)).unwrap();
     assert_eq!(stored, record);
@@ -107,7 +107,10 @@ fn an_output_that_cannot_be_stored_is_not_returned() {
 #[test]
 fn the_fingerprint_changes_with_every_part_of_the_request() {
     let base = request("Text.");
-    assert_eq!(base.fingerprint(), request("Text.").fingerprint());
+    assert_eq!(
+        base.fingerprint().unwrap(),
+        request("Text.").fingerprint().unwrap()
+    );
     let mut others = vec![request("Text!"); 4];
     others[1] = ModelRequest {
         purpose: "render",
@@ -120,8 +123,32 @@ fn the_fingerprint_changes_with_every_part_of_the_request() {
     others[3].data = base.data.clone();
     others[3].settings.seed = None;
     for other in others {
-        assert_ne!(other.fingerprint(), base.fingerprint(), "{other:?}");
+        assert_ne!(
+            other.fingerprint().unwrap(),
+            base.fingerprint().unwrap(),
+            "{other:?}"
+        );
     }
+}
+
+#[test]
+fn a_temperature_that_is_no_number_is_refused_before_the_model_is_called() {
+    let world = World::new();
+    let replay = Replay::new(Vec::new());
+    for temperature in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let mut request = request("Text.");
+        request.settings.temperature = temperature;
+        for refused in [
+            world.recording().complete(&request),
+            replay.complete(&request),
+        ] {
+            assert!(
+                matches!(refused, Err(RunError::Temperature(_))),
+                "{refused:?}"
+            );
+        }
+    }
+    assert!(world.model.requests().is_empty());
 }
 
 #[test]
@@ -160,7 +187,7 @@ fn a_replay_refuses_a_request_nobody_recorded_or_that_is_used_up() {
         let error = replay.complete(&request(text)).unwrap_err();
         assert!(
             matches!(error, RunError::NotRecorded { ref fingerprint, .. }
-                if *fingerprint == request(text).fingerprint()),
+                if *fingerprint == request(text).fingerprint().unwrap()),
             "{error}"
         );
     };

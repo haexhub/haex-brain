@@ -34,6 +34,7 @@ pub struct Recording<'a, D> {
 impl<D: Transactions> RecordedModel for Recording<'_, D> {
     /// An output that could not be stored is an error and not returned.
     fn complete(&self, request: &ModelRequest) -> RunResult<ModelRecord> {
+        let input_fingerprint = request.fingerprint()?;
         let answer = self.model.complete(request)?;
         let record = ModelRecord {
             id: Uuid::new_v4(),
@@ -41,7 +42,7 @@ impl<D: Transactions> RecordedModel for Recording<'_, D> {
             purpose: request.purpose.to_owned(),
             identity: answer.identity,
             settings: serde_json::to_value(request.settings).expect("settings have a JSON form"),
-            input_fingerprint: request.fingerprint(),
+            input_fingerprint,
             output: answer.text,
             at: self.clock.now(),
         };
@@ -65,7 +66,7 @@ impl RecordedModel for Replay {
     /// The first unused output for exactly this request: a model may answer the same request
     /// differently each time.
     fn complete(&self, request: &ModelRequest) -> RunResult<ModelRecord> {
-        let fingerprint = request.fingerprint();
+        let fingerprint = request.fingerprint()?;
         let mut records = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         match records
             .iter()
