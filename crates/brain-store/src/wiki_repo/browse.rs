@@ -4,10 +4,11 @@
 
 use brain_core::claim::Claim;
 use brain_core::ids::{ClaimId, PageId, QuoteId};
-use brain_core::intake::{FrameBasis, FrameLink};
+use brain_core::intake::FrameLink;
 use rusqlite::{params, Row};
 use uuid::Uuid;
 
+use super::draft::basis_from;
 use super::quotes::{quote_ref, QuoteRef};
 use super::{claim_from, PageKind, CLAIM_COLUMNS};
 use crate::codec::{parse_enum, uuid};
@@ -137,19 +138,9 @@ pub fn frames_of_claim(db: &mut impl Query, claim: ClaimId) -> StoreResult<Vec<F
     )?;
     rows.into_iter()
         .map(|(frame, basis)| {
-            let basis = match basis.as_str() {
-                "stated_by_source" => FrameBasis::StatedBySource,
-                "inferred" => FrameBasis::Inferred,
-                other => {
-                    return Err(StoreError::Corrupt {
-                        field: "claim_frame.basis",
-                        reason: format!("{other:?} is no frame basis"),
-                    })
-                }
-            };
             Ok(FrameLink {
                 frame: PageId::from_uuid(uuid("frame id", &frame)?),
-                basis,
+                basis: basis_from(&basis)?,
             })
         })
         .collect()

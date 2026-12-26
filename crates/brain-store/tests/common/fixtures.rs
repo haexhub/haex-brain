@@ -405,6 +405,7 @@ fn record_integrated(test: &TestDb, version: SourceVersionId, draft: Draft, n: u
                 proposal: &proposal,
                 evidence: &evidence,
                 extractions: &[],
+                model: Default::default(),
                 at: now(),
             },
         )
@@ -467,6 +468,7 @@ pub fn record_in(
                 proposal,
                 evidence: &evidence,
                 extractions: &[],
+                model: Default::default(),
                 at: now(),
             },
         )

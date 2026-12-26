@@ -41,6 +41,7 @@ fn write(test: &TestDb, proposal: &Proposal, evidence: &[QuoteEvidence]) -> Resu
         proposal,
         evidence,
         extractions: &[],
+        model: Default::default(),
         at: now(),
     };
     test.write(|tx| wiki_repo::record_decision(tx, units(), &record))

@@ -218,6 +218,7 @@ crates/
 │       ├── lib.rs  ports.rs  ports_fakes.rs   # ModelPort and its scripted fake; shared ports are in brain-core
 │       ├── recording.rs           # model output recording and replay (FR-043)
 │       ├── intake_runner.rs       # wires model proposals into brain-core intake
+│       ├── intake_replay.rs       # shows an intake again from its records (SC-014)
 │       ├── untrusted.rs           # external text reaches a model only as framed data (FR-029)
 │       ├── answer.rs              # answers follow retrieved knowledge, state gaps and disagreements (FR-023 to FR-025)
 │       ├── solve.rs               # brain_solve entry point: retrieve, produce, record, store run

@@ -7,6 +7,7 @@
 //! transaction (research R17).
 
 mod browse;
+mod draft;
 mod intake;
 mod page_graph;
 mod page_text;
@@ -34,7 +35,7 @@ pub use browse::{
     claims_citing_quote, claims_of_page, experts, find_expert, frames_of_claim, inbound_links,
     page, pages_of_wiki, quote, StoredExpert, StoredPage,
 };
-pub use intake::{record_decision, IntakeRecord, Recorded};
+pub use intake::{record_decision, FromModel, IntakeRecord, Recorded};
 pub use page_graph::{
     backlinks, graph_edges, links_of_version, pages_by_property, pages_by_tag, unlinked_mentions,
     Backlink, ClaimEdge, PageEdge, PageGraph, StoredLink,
@@ -43,7 +44,7 @@ pub use page_text::{
     append_page_version, current_text, heads, page_version, page_versions, NewPageVersion,
     StoredPageVersion,
 };
-pub use proposals::{proposals, MadeBy, StoredProposal};
+pub use proposals::{proposals, recorded_intake, MadeBy, RecordedIntake, StoredProposal};
 pub use quote_checks::{add_quote_check, quote_checks, NewQuoteCheck, StoredQuoteCheck};
 pub use quotes::{
     quotes_of_claim, quotes_of_source, QuoteEvidence, QuoteRef, StoredExcerpt, StoredQuote,

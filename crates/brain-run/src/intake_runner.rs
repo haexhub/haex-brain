@@ -8,8 +8,8 @@
 //! out and named in the outcome. A failed call is an error, and nothing is proposed then. The
 //! sources are fetched before the first call, so that every output names them.
 
-mod answers;
-mod prompts;
+pub(crate) mod answers;
+pub(crate) mod prompts;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
