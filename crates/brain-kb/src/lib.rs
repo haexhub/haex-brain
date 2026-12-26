@@ -4,6 +4,7 @@
 
 pub mod access;
 pub mod actor;
+pub mod decide;
 pub mod env;
 pub mod error;
 pub mod full_copy;
@@ -18,6 +19,7 @@ pub mod read;
 pub mod recheck;
 pub mod removal;
 pub mod sources;
+mod standing;
 pub mod upkeep;
 pub mod view;
 

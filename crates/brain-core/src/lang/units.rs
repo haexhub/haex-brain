@@ -168,10 +168,14 @@ impl UnitTable {
             return false;
         }
         let (a, b) = (a_unit.to_si(a), b_unit.to_si(b));
-        if !a.is_finite() || !b.is_finite() {
-            return false;
-        }
-        (a - b).abs() <= SAME_QUANTITY_TOLERANCE * a.abs().max(b.abs())
+        Self::same_si_amount(a, b)
+    }
+
+    /// [`Self::same_quantity`] for two amounts already in the same coherent SI unit.
+    pub fn same_si_amount(a: f64, b: f64) -> bool {
+        a.is_finite()
+            && b.is_finite()
+            && (a - b).abs() <= SAME_QUANTITY_TOLERANCE * a.abs().max(b.abs())
     }
 
     /// The unit a symbol names, with or without a prefix. `None` when unknown or ambiguous.

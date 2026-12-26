@@ -1,6 +1,6 @@
 use super::*;
 use crate::credibility::Level;
-use crate::ids::{ClaimId, DisagreementId};
+use crate::ids::ClaimId;
 use uuid::Uuid;
 
 fn id(n: u128) -> ClaimId {
@@ -13,12 +13,16 @@ fn hit(n: u128, relevance: u32, credibility: Level, expired: bool) -> Candidate 
         relevance,
         credibility,
         expired,
-        disagreement: None,
     }
 }
 
 fn order(candidates: &[Candidate]) -> Vec<u128> {
-    rank(candidates)
+    order_disputed(candidates, &[])
+}
+
+fn order_disputed(candidates: &[Candidate], disputes: &[[u128; 2]]) -> Vec<u128> {
+    let disputes: Vec<[ClaimId; 2]> = disputes.iter().map(|pair| pair.map(id)).collect();
+    rank(candidates, &disputes)
         .iter()
         .map(|c| c.as_uuid().as_u128())
         .collect()
@@ -97,66 +101,43 @@ fn a_claim_listed_twice_appears_once() {
     assert_eq!(order(&differing), vec![1, 2], "the better entry decides");
 }
 
+/// Claims 1, 2, 3, … from the most to the least relevant.
+fn falling(count: u32) -> Vec<Candidate> {
+    (1..=count)
+        .map(|n| hit(n.into(), 100 - n, Level::Low, false))
+        .collect()
+}
+
 #[test]
 fn the_sides_of_a_disagreement_stay_together_at_the_place_of_the_best_one() {
-    let dispute = DisagreementId::from_uuid(Uuid::from_u128(77));
-    let side = |n, relevance| Candidate {
-        disagreement: Some(dispute),
-        ..hit(n, relevance, Level::Medium, false)
-    };
-    let hits = [
-        hit(1, 90, Level::Low, false),
-        side(2, 80),
-        hit(3, 70, Level::Low, false),
-        side(4, 10),
-        hit(5, 5, Level::Low, false),
-    ];
-    assert_eq!(order(&hits), vec![1, 2, 4, 3, 5]);
+    assert_eq!(order_disputed(&falling(5), &[[2, 4]]), vec![1, 2, 4, 3, 5]);
+    assert_eq!(order_disputed(&falling(5), &[[4, 2]]), vec![1, 2, 4, 3, 5]);
 }
 
 #[test]
 fn two_disagreements_do_not_interleave() {
-    let a = DisagreementId::from_uuid(Uuid::from_u128(1));
-    let b = DisagreementId::from_uuid(Uuid::from_u128(2));
-    let in_group = |n, relevance, group| Candidate {
-        disagreement: Some(group),
-        ..hit(n, relevance, Level::Low, false)
-    };
-    let hits = [
-        in_group(1, 90, a),
-        in_group(2, 80, b),
-        in_group(3, 70, a),
-        in_group(4, 60, b),
-    ];
-    assert_eq!(order(&hits), vec![1, 3, 2, 4]);
+    let disputes = [[2, 4], [1, 3]];
+    assert_eq!(order_disputed(&falling(4), &disputes), vec![1, 3, 2, 4]);
+}
+
+#[test]
+fn a_claim_in_several_disagreements_keeps_all_their_sides_together() {
+    // 5 disagrees with 2 and with 6, and 6 with 4.
+    let mut disputes = [[2, 5], [5, 6], [4, 6]];
+    let mut hits = falling(7);
+    for _ in 0..hits.len() {
+        hits.rotate_left(1);
+        disputes.rotate_left(1);
+        assert_eq!(order_disputed(&hits, &disputes), vec![1, 2, 4, 5, 6, 3, 7]);
+    }
+}
+
+#[test]
+fn a_disagreement_with_a_claim_that_is_no_candidate_adds_nothing() {
+    assert_eq!(order_disputed(&falling(3), &[[3, 9]]), vec![1, 2, 3]);
 }
 
 #[test]
 fn nothing_ranks_to_nothing() {
-    assert!(rank(&[]).is_empty());
-}
-
-#[test]
-fn duplicate_entries_with_equal_keys_give_the_same_order_whatever_their_arrival() {
-    let dispute = DisagreementId::from_uuid(Uuid::from_u128(900));
-    let plain = hit(1, 90, Level::High, false);
-    let disputed = Candidate {
-        disagreement: Some(dispute),
-        ..plain
-    };
-    let second = hit(2, 80, Level::High, false);
-    let third = Candidate {
-        disagreement: Some(dispute),
-        ..hit(3, 10, Level::High, false)
-    };
-    let forward = order(&[plain, disputed, second, third]);
-    let backward = order(&[disputed, plain, third, second]);
-    let mixed = order(&[third, plain, second, disputed]);
-    assert_eq!(forward, backward);
-    assert_eq!(forward, mixed);
-    assert_eq!(
-        forward,
-        vec![1, 3, 2],
-        "a known disagreement is kept together"
-    );
+    assert!(rank(&[], &[[id(1), id(2)]]).is_empty());
 }

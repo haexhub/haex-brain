@@ -10,14 +10,16 @@ mod browse;
 mod intake;
 mod page_graph;
 mod page_text;
+mod proposals;
 mod quote_checks;
 mod quotes;
 mod renderings;
 mod revisions;
 
 use brain_core::claim::{Claim, ClaimKind, ClaimStatus, ClaimType, EvidenceStatus, FactRelease};
+use brain_core::conflict::ComparedClaim;
 use brain_core::ids::{derive_page_link_id, ClaimId, PageId};
-use brain_core::intake::ExistingClaim;
+use brain_core::intake::{Content, ExistingClaim};
 use haex_crdt::CrdtTransaction;
 use rusqlite::{params, Row, ToSql};
 use serde::{Deserialize, Serialize};
@@ -32,7 +34,7 @@ pub use browse::{
     claims_citing_quote, claims_of_page, experts, find_expert, frames_of_claim, inbound_links,
     page, pages_of_wiki, quote, StoredExpert, StoredPage,
 };
-pub use intake::{proposals, record_decision, IntakeRecord, MadeBy, Recorded, StoredProposal};
+pub use intake::{record_decision, IntakeRecord, Recorded};
 pub use page_graph::{
     backlinks, graph_edges, links_of_version, pages_by_property, pages_by_tag, unlinked_mentions,
     Backlink, ClaimEdge, PageEdge, PageGraph, StoredLink,
@@ -41,6 +43,7 @@ pub use page_text::{
     append_page_version, current_text, heads, page_version, page_versions, NewPageVersion,
     StoredPageVersion,
 };
+pub use proposals::{proposals, MadeBy, StoredProposal};
 pub use quote_checks::{add_quote_check, quote_checks, NewQuoteCheck, StoredQuoteCheck};
 pub use quotes::{
     quotes_of_claim, quotes_of_source, QuoteEvidence, QuoteRef, StoredExcerpt, StoredQuote,
@@ -300,6 +303,22 @@ pub fn set_evidence_status(
     update_claim(tx, id, &[("evidence_status", &enum_text(&status))])
 }
 
+/// Writes the status and the evidence status `brain-core` worked out on the header; a claim that
+/// already has them is left alone.
+pub fn set_standing(tx: &mut CrdtTransaction<'_>, claim: &Claim) -> StoreResult<()> {
+    update_claim(
+        tx,
+        claim.id,
+        &[
+            ("status", &enum_text(&claim.status)),
+            (
+                "evidence_status",
+                &claim.evidence_status.map(|status| enum_text(&status)),
+            ),
+        ],
+    )
+}
+
 pub fn set_recheck(tx: &mut CrdtTransaction<'_>, id: ClaimId, recheck: bool) -> StoreResult<()> {
     update_claim(tx, id, &[("recheck", &recheck)])
 }
@@ -350,6 +369,42 @@ pub fn existing_claims(db: &mut impl Query, wiki_id: Uuid) -> StoreResult<Vec<Ex
                     .iter()
                     .map(|frame| uuid("frame id", frame).map(PageId::from_uuid))
                     .collect::<StoreResult<_>>()?,
+            })
+        })
+        .collect()
+}
+
+/// The live structured facts of a wiki, reduced to what the contradiction check compares; code
+/// cannot compare free text and never compares opinions.
+pub fn compared_claims(db: &mut impl Query, wiki_id: Uuid) -> StoreResult<Vec<ComparedClaim>> {
+    let claims = db.query_map(
+        &format!(
+            "SELECT {CLAIM_COLUMNS} FROM claim
+             WHERE page_id IN (SELECT id FROM page WHERE wiki_id = ?1)
+               AND class = 'structured' AND kind = 'fact'
+               AND status IN ('integrated', 'disagreeing')
+             ORDER BY id"
+        ),
+        &[&wiki_id.to_string()],
+        claim_from,
+    )?;
+    claims
+        .into_iter()
+        .map(|claim| {
+            let claim = claim?;
+            let value = match current_revision(db, claim.id)?.map(|r| r.content) {
+                Some(Content::Structured(value)) => Some(value),
+                Some(Content::FreeText(_)) | None => None,
+            };
+            let frames = frames_of_claim(db, claim.id)?;
+            Ok(ComparedClaim {
+                id: claim.id,
+                ty: claim.ty,
+                kind: claim.kind,
+                value,
+                frames: frames.iter().map(|link| link.frame).collect(),
+                valid_from: claim.valid_from,
+                valid_to: claim.valid_to,
             })
         })
         .collect()

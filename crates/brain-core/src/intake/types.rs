@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use crate::actor::Actor;
 use crate::claim::{ClaimClass, ClaimType, FactRelease, Position, StructuredValue};
+use crate::conflict::ComparedClaim;
 use crate::ids::{ClaimId, PageId, SourceExtractionId, SourceVersionId};
 use crate::lang::Vocabulary;
 use crate::ports::Timestamp;
@@ -119,6 +120,10 @@ pub struct Context<'a> {
     pub vocabulary: &'a Vocabulary,
     pub sources: &'a [SourceMaterial<'a>],
     pub existing: &'a [ExistingClaim],
+    /// The live claims of the wiki that code can compare for contradictions.
+    pub compared: &'a [ComparedClaim],
+    /// See [`crate::conflict::Rules::confirmed_frames`].
+    pub confirmed_frames: &'a BTreeSet<PageId>,
     pub now: Timestamp,
     pub device: &'a str,
 }

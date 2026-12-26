@@ -6,10 +6,12 @@
 pub mod archive_report;
 mod codec;
 pub mod db;
+pub mod disagreement_repo;
 pub mod error;
 pub mod fts;
 pub mod history_removal;
 pub mod migrate;
+pub mod model_repo;
 pub mod page_fts;
 pub mod source_repo;
 pub mod time;

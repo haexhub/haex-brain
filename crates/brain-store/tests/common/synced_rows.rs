@@ -133,6 +133,41 @@ pub const ROWS: &[(&str, &str, &str)] = &[
         "'cd1', 'c2', 'c1'",
     ),
     (
+        "disagreement",
+        "id, claim_a, claim_b, reason, certainty, detector, detected_at",
+        "'dg1', 'c1', 'c2', 'unclear', 'possible', 'structured_rule', 't'",
+    ),
+    (
+        "disagreement_settlement",
+        "id, disagreement_id, status, at",
+        "'ds1', 'dg1', 'dismissed_as_false_alarm', 't'",
+    ),
+    (
+        "user_position",
+        "id, text, holder, at",
+        "'up1', 'Beides gilt.', 'user', 't'",
+    ),
+    (
+        "user_position_claim",
+        "id, user_position_id, claim_id",
+        "'upc1', 'up1', 'c1'",
+    ),
+    (
+        "model_identity",
+        "id, name, version, adapter_name, adapter_version, weights_fingerprint, settings_hash",
+        "'mi1', 'qwen', '3-8b', '', '', 'f', 's'",
+    ),
+    (
+        "model_record",
+        "id, actor_kind, purpose, model_identity_id, settings, input_fingerprint, output, at",
+        "'mr1', 'user', 'read_structure', 'mi1', '{}', '$A', 'x', 't'",
+    ),
+    (
+        "model_record_input",
+        "id, model_record_id, kind, content_id",
+        "'mri1', 'mr1', 'claim_revision', 'r1'",
+    ),
+    (
         "proposal",
         "id, actor_kind, claim_draft, source_ref, stage, check_results, proposed_at",
         "'pr1', 'user', '{}', '[]', 'proposed', '[]', 't'",

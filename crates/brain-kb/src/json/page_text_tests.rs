@@ -1,7 +1,7 @@
 use brain_core::actor::Actor;
 use brain_core::ids::{ClaimId, PageId, PageVersionId};
 use brain_store::db::Transactions;
-use brain_store::wiki_repo::PageKind;
+use brain_store::wiki_repo::{PageKind, Recorded};
 
 use super::*;
 use crate::json::fixture::*;
@@ -160,6 +160,35 @@ fn an_embedded_claim_is_the_claim_card_never_bare_text() {
     assert!(card["quotes"][0]["source"].is_object());
     assert!(card["credibility"]["level"].is_string());
     assert!(card["freshness"].is_object());
+}
+
+#[test]
+fn the_card_of_a_disputed_claim_names_the_other_side() {
+    let fixture = fixture();
+    let id = fixture.claim.claim.id;
+    let quote = "Das Pendel hat die Masse m = 0,70 kg.";
+    fixture.world.serve(&format!("{SOURCE}\n\n{quote}"));
+    let outcome = fixture
+        .world
+        .propose_mass(&fixture.test, fixture.page, 0.7, quote);
+    let Recorded::NewClaim(other) = outcome.recorded else {
+        panic!("no new claim: {:?}", outcome.rejection);
+    };
+    fixture.save(
+        &format!("Siehe ![[claim:{id}]] und {{{{claim:{other}}}}}\n"),
+        None,
+    );
+    let head = &fixture.open()["heads"][0];
+    let named = |n: usize| &head["references"][n]["claim"]["disagreements"];
+    assert_eq!(
+        keys(&named(0)[0]),
+        set(&["id", "other_claim", "reason", "certainty", "detected_at"])
+    );
+    assert_eq!(named(0)[0]["other_claim"], other.to_string());
+    assert_eq!(named(1)[0]["other_claim"], id.to_string());
+    assert_eq!(named(0)[0]["id"], named(1)[0]["id"]);
+    assert_eq!(named(0)[0]["certainty"], "confirmed");
+    assert_eq!(named(0).as_array().unwrap().len(), 1);
 }
 
 #[test]

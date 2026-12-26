@@ -10,9 +10,12 @@
 //! recorded for offline replay (SC-014); upkeep runs after every intake (FR-048), in a write of
 //! its own. The checks of the known sources' quotes, the intake and the decision are one write
 //! after every fetch, so the decision rests on the claims as they are at that write (research R17).
+//! A new claim that contradicts others is integrated all the same; the disagreements are recorded
+//! with it (FR-014, FR-015).
 
 use brain_core::actor::Actor;
 use brain_core::claim::{ClaimType, FactRelease, Position};
+use brain_core::conflict::Finding;
 use brain_core::ids::{ClaimId, PageId, QuoteId, SourceExtractionId};
 use brain_core::intake::{
     intake, AcceptedQuote, Checks, Content, Context, Draft, FrameLink, QuoteDraft, SourceMaterial,
@@ -30,6 +33,7 @@ use crate::env::Env;
 use crate::error::{KbError, KbResult};
 use crate::recheck::recheck_against;
 use crate::sources::{fetch_and_record, FetchedSource, SourceRequest};
+use crate::standing::CONFIRMED_FRAMES;
 use crate::upkeep;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -69,6 +73,11 @@ pub struct ProposalOutcome {
     pub not_integrated: Option<String>,
     /// The quotes the checks accepted, in proposal order.
     pub quotes: Vec<QuoteId>,
+    /// What the claim contradicts, or differs from only by frame, time or scope (FR-016, FR-018).
+    pub findings: Vec<Finding>,
+    /// Why the upkeep after the intake failed; what is recorded above stands, and the next upkeep
+    /// makes up for it.
+    pub upkeep_failed: Option<String>,
 }
 
 /// Runs a proposal through intake and records the decision.
@@ -111,10 +120,13 @@ pub fn propose(
             recheck_against(tx, env, &c.source)?;
         }
         let existing = wiki_repo::existing_claims(tx, page.wiki_id)?;
+        let compared = wiki_repo::compared_claims(tx, page.wiki_id)?;
         let ctx = Context {
             vocabulary: env.vocabulary,
             sources: &materials,
             existing: &existing,
+            compared: &compared,
+            confirmed_frames: &CONFIRMED_FRAMES,
             now,
             device: env.device,
         };
@@ -152,7 +164,11 @@ pub fn propose(
         }
         Ok((proposal, not_integrated, accepted, recorded))
     })?;
-    db.write(|tx| upkeep::run(tx, env))?;
+    // The proposal is recorded: an error here would tell the caller to offer it again.
+    let upkeep_failed = db
+        .write(|tx| upkeep::run(tx, env))
+        .err()
+        .map(|error| error.to_string());
     Ok(ProposalOutcome {
         proposal_id,
         stage: proposal.stage(),
@@ -161,6 +177,11 @@ pub fn propose(
         rejection: proposal.rejection().map(|rejection| rejection.describe()),
         not_integrated,
         quotes: accepted.iter().map(|quote| quote.id).collect(),
+        findings: proposal
+            .checked()
+            .map(|checked| checked.findings.clone())
+            .unwrap_or_default(),
+        upkeep_failed,
     })
 }
 

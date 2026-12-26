@@ -16,6 +16,17 @@ use rusqlite::Connection;
 /// The last migration that shipped with inline UNIQUE rules.
 const LAST_INLINE: u32 = 4;
 
+/// Synchronised tables that later migrations add; an upgrade has nothing to keep in them.
+const ADDED: [&str; 7] = [
+    "disagreement",
+    "disagreement_settlement",
+    "model_identity",
+    "model_record",
+    "model_record_input",
+    "user_position",
+    "user_position_claim",
+];
+
 /// The vault's migration source with the brain migrations up to `last`.
 fn source_up_to(last: u32) -> StaticMigrationSource {
     let mut migrations = BTreeMap::from([(
@@ -58,6 +69,7 @@ type Contents = BTreeMap<String, Vec<BTreeMap<String, String>>>;
 fn contents(conn: &Connection, skip: &[&str]) -> Contents {
     crdt::synced_tables()
         .into_iter()
+        .filter(|table| !ADDED.contains(&table.as_str()))
         .map(|table| {
             let rows = rows(conn, &table, skip);
             (table, rows)
@@ -115,7 +127,7 @@ fn merge_rules(conn: &Connection) -> BTreeMap<String, BTreeSet<Vec<String>>> {
     unique_rules(conn, |name, _| name.ends_with("_merge"))
 }
 
-/// Registers the test device and writes a row into every synchronised table.
+/// Registers the test device and writes a row into every synchronised table that exists yet.
 fn fill(conn: &Connection) {
     conn.execute(
         "INSERT INTO known_devices (vault_device_uuid) VALUES (?1)",
@@ -127,7 +139,8 @@ fn fill(conn: &Connection) {
         (COLUMN_HLCS, "{\"c\":\"column-clock\"}"),
         (COLUMN_SIGS, "{\"c\":\"signature\"}"),
     ];
-    let failures = synced_rows::insert_all(conn, &metadata);
+    let mut failures = synced_rows::insert_all(conn, &metadata);
+    failures.retain(|(table, _)| !ADDED.contains(&table.as_str()));
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
@@ -160,9 +173,10 @@ fn an_upgrade_keeps_every_row_with_its_clocks_and_signatures() {
 
     assert_eq!(contents(&conn, &[]), with_added_columns(before));
     assert_eq!(tables_with_inline_unique(&conn), Vec::<String>::new());
+    let mut merge = merge_rules(&conn);
+    merge.retain(|table, _| !ADDED.contains(&table.as_str()));
     assert_eq!(
-        merge_rules(&conn),
-        inline,
+        merge, inline,
         "each inline rule is a merge index over the same columns"
     );
 }
@@ -250,6 +264,18 @@ fn shipped_migrations_keep_their_content() {
         (
             "0009_free_text_position.sql",
             "2a2afb803a59c5ad0b1d3537c15d37ef5f96d09e2b1c28d838a33c085908e19d",
+        ),
+        (
+            "0010_disagreements.sql",
+            "d7ab022786790386b62ca0df6860ca409459f8d76dbad3d977249802c7f9e234",
+        ),
+        (
+            "0011_model_records.sql",
+            "a5b53b58148d1828215affb54c37cd93518fc5ef64943ad5569e6574c86856a4",
+        ),
+        (
+            "0012_model_record_removal.sql",
+            "ed359411ee7129809d1cea245ca33cadd5c0d3a676354a0ea7041a5d2a0281cb",
         ),
     ];
     let mut conn = Connection::open_in_memory().unwrap();

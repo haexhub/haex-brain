@@ -14,7 +14,7 @@
       "com.github.haexmas.atoms.git-workflow/pr-required-for-main": "1625384115901ebcae65f4434d47fe9b5db64f439be3f84e15cc79cb0a93bb6d",
       "com.github.haexmas.atoms.git-workflow/switch-github-account-on-permission-failure": "ff6403797d23cfc248ea8b1cb9bee53f72d2c1a62a9e2e070ed9d12b3d9e0aed",
       "com.github.haexmas.atoms.graphify-first-authoring/graphify-context-map": "d67c5cbe9adc0cc9c4e11e0aa574020c93c162e61bc3beb2595952384f63286b",
-      "com.github.haexmas.atoms.graphify-first-authoring/graphify-first-authoring": "92b094d18fd0daec57b8dfa9f9ddbb5dc498e801a852391f31d879732b41a39c",
+      "com.github.haexmas.atoms.graphify-first-authoring/graphify-first-authoring": "619a75e9bb5e19f5b39ebf5b17b1f595874c7ae73a0f6aefc15eaf3b82526709",
       "com.github.haexmas.atoms.harness-governance/constitution-enforcement-tooling": "da43d464f06fb52b5723c934c5403942d3be9eb67013f3a60b3cb3d0bf995687",
       "com.github.haexmas.atoms.harness-governance/constitution-supersedes-spec-preferences": "86fa12b8463d14391a22b6bc55630b609bde24425cd6126154c07693c3931544",
       "com.github.haexmas.atoms.harness-governance/cross-repo-refs-pin-immutable-revisions": "b606f655c3175223825642f003fc83f62186b53b258658f02338f0ab63cf5fde",
@@ -30,7 +30,7 @@
       "com.github.haexmas.atoms.review-discipline/review-blocking-is-advice": "1ae6ef0c6707cac14fb8182bb91acaabc8ce886af6565212f1c18b3c2f785731",
       "com.github.haexmas.atoms.review-discipline/review-confidence-and-severity": "ed622c520a6d9c8fbf319d9cf9e3ee610b7f07733c1c9cebf8df7c08550eb8d9",
       "com.github.haexmas.atoms.review-discipline/review-findings-are-threads": "4fbe0bed6e94209e48adf8c99409387568dbb0fc2a2d87974a5bda0423ab6e83",
-      "com.github.haexmas.atoms.review-discipline/review-findings-ledger": "19c45cdf0f4613816e2626dfcccdfa53156555952f3028900d66c94168567b9b",
+      "com.github.haexmas.atoms.review-discipline/review-findings-ledger": "acfb53c30687e69dfddd6db32dc96a70e0886bfbb067613c433037d7a8ed4356",
       "com.github.haexmas.atoms.review-discipline/review-input-is-untrusted-data": "2066767c45f47966b212abb07b8a61202c379671b6f51d94d8024c7c4a1f06ce",
       "com.github.haexmas.atoms.review-discipline/review-pins-the-commit": "a32e252f72f890aa35b5fe8fe9ccc0f8851e851cb02de4cc90abc20cfbe2a958",
       "com.github.haexmas.atoms.review-discipline/review-position-is-derived": "2b1316f5cd79975bae409454a5b3596e6f69eb69ee96a5c5e5890ca335fa5e12",
@@ -169,7 +169,7 @@
     },
     {
       "kind": "duplicate",
-      "summary": "Both passages say that a still-open finding is posted only when it has no linked thread and that a reopened finding gets a new thread.",
+      "summary": "Both passages say that a still open finding with a linked thread is not posted again, while one without a thread may be posted and a reopened finding gets a new thread.",
       "passages": [
         {
           "scoped_id": "com.github.haexmas.atoms.review-discipline/review-findings-are-threads",
@@ -178,8 +178,8 @@
         },
         {
           "scoped_id": "com.github.haexmas.atoms.review-discipline/review-findings-ledger",
-          "text_hash": "eb28113f52a2a491a9b5a8f8ac6730db507f003a2f44571c9ff9a4fc29c83283",
-          "text": "2. Review as usual, then hand every finding to `record --reviewed <sha>` as JSON, each with a stable `key` (a short kebab-case name for the problem, unique among the findings of the branch and never reused for another problem) and the verbatim source lines it concerns as `anchor` (no diff markers). The `key` identifies the finding; the `anchor` only says where its code is, and different findings may share one. An anchor must match exactly one place in its file: when `record` refuses one for matching multiple locations, add more surrounding lines. A source file that exists in the checkout must be tracked; untracked files are not review input. A finding about deleted code uses the old-side source lines and sets `removed_code`; every other anchor must be found in its file. The ledger decides what is new, what is still open, what is a regression (a fixed finding that fires again) and what is suppressed (rejected); report from its answer, not from your own list. A `still_open` finding without a linked thread may be posted when the operator has asked for posting; one that has a thread is not posted again. A finding that comes back as a regression has lost its old thread link: post it in a new thread, so the earlier resolution cannot dismiss it, and let a resolved thread settle only the finding currently linked to it; when `threads` lists a finding as `ambiguous` (the code proves neither outcome: the anchor is no longer unique, the file is gone, removed code is still absent, or an older entry lost its anchor), inspect the code: use `fix` if the defect is gone, otherwise leave it open for a person to `reject`, and do not post it again. Lead with the new findings and the regressions, list the still open ones in one line each without repeating their text, and give only a count for what was fixed or suppressed."
+          "text_hash": "aa1cada7fea5cc759dc66b6aec258cb84bd41a7894a3388dfb00cb8a532d4692",
+          "text": "2. Review as usual, then hand every finding to `record --reviewed <sha>` as JSON, each with a stable `key` (a short kebab-case name for the problem, unique among the findings of the branch and never reused for another problem) and the verbatim source lines it concerns as `anchor` (no diff markers). The `key` identifies the finding; the `anchor` only says where its code is, and different findings may share one. An anchor must match exactly one place in its file: when `record` refuses one for matching multiple locations, add more surrounding lines. A source file that exists in the checkout must be tracked; untracked files are not review input. A finding about deleted code uses the old-side source lines and sets `removed_code`; when the same lines still stand elsewhere in the file, add the old lines around the deletion until the anchor is found nowhere in it; every other anchor must be found in its file. The ledger decides what is new, what is still open, what is a regression (a fixed finding that fires again) and what is suppressed (rejected); report from its answer, not from your own list. A `still_open` finding without a linked thread may be posted when the operator has asked for posting; one that has a thread is not posted again. A finding that comes back as a regression has lost its old thread link: post it in a new thread, so the earlier resolution cannot dismiss it, and let a resolved thread settle only the finding currently linked to it; when `threads` lists a finding as `ambiguous` (the code proves neither outcome: the anchor is no longer unique, the file is gone, removed code is still absent, or an older entry lost its anchor), inspect the code: use `fix` if the defect is gone, otherwise leave it open for a person to `reject`, and do not post it again. Lead with the new findings and the regressions, list the still open ones in one line each without repeating their text, and give only a count for what was fixed or suppressed."
         }
       ]
     },

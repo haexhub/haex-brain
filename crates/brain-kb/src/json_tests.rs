@@ -259,8 +259,10 @@ fn a_claim_carries_its_header_credibility_freshness_and_quotes() {
             "freshness",
             "warnings",
             "quotes",
+            "disagreements",
         ])
     );
+    assert_eq!(shown["disagreements"], json!([]));
     assert_eq!(shown["id"], view.claim.id.to_string());
     assert_eq!(shown["page"]["title"], "Pendel");
     assert_eq!(shown["type"], "measured_value");

@@ -14,3 +14,13 @@ brain-store.workspace = true
 brain-sources.workspace = true
 brain-kb.workspace = true
 rquickjs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+# The haex-crdt test database of the brain-store tests (research R17): the test signer and the
+# raw connection, for tests only.
+[dev-dependencies]
+haex-crdt = { git = "https://github.com/haexmas/haex-crdt", tag = "v0.11.1", features = ["raw-connection", "test-support"] }
+rusqlite.workspace = true

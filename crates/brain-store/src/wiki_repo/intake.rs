@@ -1,15 +1,13 @@
 //! Persists one intake decision of `brain-core` in the caller's transaction: the proposal with its
 //! checks and, when it was integrated, the claim with its first revision, quotes, frames and
 //! derivation (FR-005, FR-091). The store records what the checks decided; it decides nothing itself.
-//! The recorded proposals are read back with their stage and check results, filtered by actor
-//! and stage.
 
-use brain_core::actor::Actor;
 use brain_core::claim::{duplicate_key, free_text_key};
+use brain_core::conflict::Finding;
 use brain_core::ids::{
     derive_claim_derivation_id, derive_claim_frame_id, ClaimId, SourceExtractionId,
 };
-use brain_core::intake::{Check, Checked, Content, Disposition, FrameBasis, Proposal, Stage};
+use brain_core::intake::{Checked, Content, Disposition, FrameBasis, Proposal, Stage};
 use brain_core::lang::UnitTable;
 use brain_core::ports::Timestamp;
 use haex_crdt::CrdtTransaction;
@@ -20,8 +18,9 @@ use uuid::Uuid;
 use super::quotes::{insert_accepted, link_quote, QuoteEvidence};
 use super::revisions::{append_revision, current_key, Author, NewRevision};
 use super::{claim, insert_claim, release_as_fact};
-use crate::codec::{actor_columns, actor_from, from_json, timestamp, to_json, uuid};
+use crate::codec::{actor_columns, to_json};
 use crate::db::Query;
+use crate::disagreement_repo::add_disagreement;
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::time;
 
@@ -129,6 +128,11 @@ fn integrate(
                     ],
                 )?;
             }
+            for finding in &checked.findings {
+                if let Finding::Disagreement(found) = finding {
+                    add_disagreement(tx, found)?;
+                }
+            }
             Recorded::NewClaim(new.id)
         }
         Disposition::AttachSupport { to } => {
@@ -213,16 +217,6 @@ fn basis_text(basis: FrameBasis) -> &'static str {
     }
 }
 
-fn check_text(check: Check) -> &'static str {
-    match check {
-        Check::NotRun => "not_run",
-        Check::Passed => "passed",
-        Check::Failed => "failed",
-        Check::NotApplicable => "not_applicable",
-        Check::UserReleased => "user_released",
-    }
-}
-
 fn content_json(content: &Content) -> Value {
     match content {
         Content::Structured(value) => json!({ "structured": value }),
@@ -267,15 +261,21 @@ fn draft_json(proposal: &Proposal) -> String {
 fn check_results_json(proposal: &Proposal, extractions: &[SourceExtractionId]) -> String {
     let checks = proposal.checks();
     let mut results = json!({
-        "source": check_text(checks.source),
-        "quote": check_text(checks.quote),
-        "validation": check_text(checks.validation),
-        "duplicate": check_text(checks.duplicate),
-        "frame": check_text(checks.frame),
+        "source": checks.source.as_str(),
+        "quote": checks.quote.as_str(),
+        "validation": checks.validation.as_str(),
+        "duplicate": checks.duplicate.as_str(),
+        "frame": checks.frame.as_str(),
+        "contradiction": checks.contradiction.as_str(),
         "extractions": extractions,
         "quotes": verified_quotes_json(proposal),
     });
     if let Some(checked) = proposal.checked() {
+        results["findings"] = json!(checked
+            .findings
+            .iter()
+            .map(finding_json)
+            .collect::<Vec<_>>());
         results["flags"] = json!(checked
             .flags
             .iter()
@@ -291,6 +291,25 @@ fn check_results_json(proposal: &Proposal, extractions: &[SourceExtractionId]) -
         results["rejected_by"] = json!(format!("{:?}", rejection.check));
     }
     to_json(&results)
+}
+
+/// A finding of the contradiction check. A disagreement has its own row once the claim exists; this
+/// also keeps what the check of a proposal that was never integrated found.
+fn finding_json(finding: &Finding) -> Value {
+    match finding {
+        Finding::Disagreement(found) => json!({
+            "kind": "disagreement",
+            "claims": found.claims,
+            "reason": found.reason.as_str(),
+            "certainty": found.certainty,
+        }),
+        Finding::Scoped(scoped) => json!({
+            "kind": "scoped",
+            "claims": scoped.claims,
+            "reason": scoped.reason().as_str(),
+            "by": scoped.by,
+        }),
+    }
 }
 
 /// The quotes the checks verified, with their extraction, span and verifier.
@@ -313,10 +332,10 @@ fn verified_quotes_json(proposal: &Proposal) -> Value {
         .collect::<Vec<_>>())
 }
 
-/// Inserts the proposal, or moves an existing one to its new stage. Only the stage columns
-/// change; the schema refuses a change of the draft, the actor or a backward stage.
 type ProposalIdentity = (String, Option<String>, Option<String>, String, String);
 
+/// Inserts the proposal, or moves an existing one to its new stage. Only the stage columns
+/// change; the schema refuses a change of the draft, the actor or a backward stage.
 fn upsert_proposal(
     tx: &mut CrdtTransaction<'_>,
     record: &IntakeRecord<'_>,
@@ -401,85 +420,4 @@ fn upsert_proposal(
         }
     }
     Ok(())
-}
-
-/// Whose proposals a listing holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MadeBy<'a> {
-    Anyone,
-    /// The assistant, with any model identity.
-    Assistant,
-    /// The agent with this name, at any level.
-    Agent(&'a str),
-}
-
-/// A recorded proposal with its stage and check results.
-#[derive(Debug, Clone, PartialEq)]
-pub struct StoredProposal {
-    pub id: Uuid,
-    pub actor: Actor,
-    pub stage: Stage,
-    pub check_results: Value,
-    pub rejection_reason: Option<String>,
-    pub claim_id: Option<ClaimId>,
-    pub proposed_at: Timestamp,
-}
-
-/// The proposals made by `made_by`, only those at `stage` when one is given, by id.
-pub fn proposals(
-    db: &mut impl Query,
-    made_by: MadeBy<'_>,
-    stage: Option<Stage>,
-) -> StoreResult<Vec<StoredProposal>> {
-    let (kind, name) = match made_by {
-        MadeBy::Anyone => (None, None),
-        MadeBy::Assistant => (Some("assistant"), None),
-        MadeBy::Agent(name) => (Some("agent"), Some(name)),
-    };
-    let rows = db.query_map(
-        "SELECT id, actor_kind, actor_ref, actor_level, stage, check_results, rejection_reason,
-                claim_id, proposed_at
-         FROM proposal
-         WHERE (?1 IS NULL OR actor_kind = ?1) AND (?2 IS NULL OR actor_ref = ?2)
-           AND (?3 IS NULL OR stage = ?3)
-         ORDER BY id",
-        params![kind, name, stage.map(|s| s.as_str())],
-        |row| {
-            Ok((
-                [
-                    row.get::<_, String>(0)?,
-                    row.get(1)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get(8)?,
-                ],
-                [
-                    row.get::<_, Option<String>>(2)?,
-                    row.get(3)?,
-                    row.get(6)?,
-                    row.get(7)?,
-                ],
-            ))
-        },
-    )?;
-    rows.into_iter()
-        .map(
-            |([id, kind, stage, checks, at], [reference, level, reason, claim])| {
-                Ok(StoredProposal {
-                    id: uuid("proposal id", &id)?,
-                    actor: actor_from(&kind, reference, level)?,
-                    stage: Stage::parse(&stage).ok_or_else(|| StoreError::Corrupt {
-                        field: "proposal stage",
-                        reason: stage.clone(),
-                    })?,
-                    check_results: from_json("check results", &checks)?,
-                    rejection_reason: reason,
-                    claim_id: claim
-                        .map(|c| uuid("claim id", &c).map(ClaimId::from_uuid))
-                        .transpose()?,
-                    proposed_at: timestamp("proposed_at", &at)?,
-                })
-            },
-        )
-        .collect()
 }

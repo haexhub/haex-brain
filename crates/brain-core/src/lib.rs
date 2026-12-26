@@ -2,6 +2,7 @@
 
 pub mod actor;
 pub mod claim;
+pub mod conflict;
 pub mod credibility;
 pub mod error;
 pub mod freshness;

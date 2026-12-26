@@ -117,7 +117,7 @@ pub(crate) fn validate_structured(value: &StructuredValue) -> StoreResult<()> {
     Ok(())
 }
 
-/// An actor as the `actor_kind`, `actor_ref` and `actor_level` columns of a proposal.
+/// An actor as the `actor_kind`, `actor_ref` and `actor_level` columns of a proposal or model record.
 pub(crate) fn actor_columns(actor: &Actor) -> (&'static str, Option<String>, Option<String>) {
     match actor {
         Actor::User => ("user", None, None),
@@ -145,7 +145,7 @@ pub(crate) fn actor_from(
         },
         (kind, ..) => {
             return Err(StoreError::Corrupt {
-                field: "proposal actor",
+                field: "actor",
                 reason: kind.to_owned(),
             })
         }

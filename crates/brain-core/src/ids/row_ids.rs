@@ -8,8 +8,8 @@
 use uuid::Uuid;
 
 use super::{
-    derive_id, BlobId, ClaimId, PageId, PageVersionId, QuoteId, SourceExtractionId, SourceId,
-    SourceVersionId,
+    derive_id, BlobId, ClaimId, DisagreementId, PageId, PageVersionId, QuoteId, SourceExtractionId,
+    SourceId, SourceVersionId,
 };
 
 #[cfg(test)]
@@ -46,9 +46,27 @@ pub fn derive_claim_derivation_id(claim: ClaimId, from: ClaimId) -> Uuid {
     row_id("claim_derivation", &[&claim.to_string(), &from.to_string()])
 }
 
+/// `disagreement_settlement (disagreement_id)`.
+pub fn derive_disagreement_settlement_id(disagreement: DisagreementId) -> Uuid {
+    row_id("disagreement_settlement", &[&disagreement.to_string()])
+}
+
+/// `user_position_claim (user_position_id, claim_id)`.
+pub fn derive_user_position_claim_id(position: Uuid, claim: ClaimId) -> Uuid {
+    row_id(
+        "user_position_claim",
+        &[&position.to_string(), &claim.to_string()],
+    )
+}
+
 /// `proposal_payload_removal (proposal_id, removed_content_id)`.
 pub fn derive_proposal_payload_removal_id(proposal: &str, removed_content: &str) -> Uuid {
     row_id("proposal_payload_removal", &[proposal, removed_content])
+}
+
+/// `model_record_input (model_record_id, content_id)`.
+pub fn derive_model_record_input_id(record: &str, content: &str) -> Uuid {
+    row_id("model_record_input", &[record, content])
 }
 
 /// `removed_content_blob (removed_content_id, sha256)`.

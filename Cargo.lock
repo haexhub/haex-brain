@@ -212,7 +212,13 @@ dependencies = [
  "brain-kb",
  "brain-sources",
  "brain-store",
+ "haex-crdt",
  "rquickjs",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "uuid",
 ]
 
 [[package]]

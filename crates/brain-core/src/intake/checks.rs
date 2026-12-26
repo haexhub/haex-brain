@@ -7,6 +7,7 @@ use super::types::{Content, Context, Draft, SourceMaterial, SourceOrigin};
 use super::{AcceptedQuote, CheckName, Disposition, Reason, Rejection};
 use crate::actor::Actor;
 use crate::claim::{duplicate_key, free_text_key, Claim, ClaimKind, FactRelease, StructuredValue};
+use crate::conflict::{detect, ComparedClaim, Finding, Rules};
 use crate::error::{ClaimKindError, IntakeError};
 use crate::ids::{ClaimId, PageId, QuoteId};
 use crate::quote::{
@@ -240,6 +241,32 @@ pub(super) fn new_claim(
     claim.frame_independent = draft.frame_independent;
     claim.derived = draft.derived;
     Ok(Disposition::NewClaim(Box::new(claim)))
+}
+
+/// What the new claim contradicts, or differs from only by frame, time or scope. `None` for free
+/// text, which code cannot compare.
+pub(super) fn contradictions(
+    ctx: &Context<'_>,
+    draft: &Draft,
+    claim: &Claim,
+) -> Option<Vec<Finding>> {
+    let Content::Structured(value) = &draft.content else {
+        return None;
+    };
+    let new = ComparedClaim {
+        id: claim.id,
+        ty: claim.ty,
+        kind: claim.kind,
+        value: Some(value.clone()),
+        frames: draft.frames.iter().map(|link| link.frame).collect(),
+        valid_from: claim.valid_from,
+        valid_to: claim.valid_to,
+    };
+    let rules = Rules {
+        units: ctx.vocabulary.units(),
+        confirmed_frames: ctx.confirmed_frames,
+    };
+    Some(detect(&rules, &new, ctx.compared, &[], ctx.now))
 }
 
 pub(super) fn accept(

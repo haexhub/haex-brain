@@ -23,11 +23,12 @@ mod row_ids;
 pub use extraction::{is_exact_commit_id, ExtractionFingerprint, RepositoryPath};
 pub use row_ids::{
     derive_archive_location_report_id, derive_claim_derivation_id, derive_claim_frame_id,
-    derive_claim_quote_id, derive_full_copy_extraction_id, derive_full_copy_id,
-    derive_page_link_id, derive_page_version_claim_ref_id, derive_page_version_link_id,
-    derive_page_version_parent_id, derive_page_version_property_id, derive_page_version_tag_id,
+    derive_claim_quote_id, derive_disagreement_settlement_id, derive_full_copy_extraction_id,
+    derive_full_copy_id, derive_model_record_input_id, derive_page_link_id,
+    derive_page_version_claim_ref_id, derive_page_version_link_id, derive_page_version_parent_id,
+    derive_page_version_property_id, derive_page_version_tag_id,
     derive_proposal_payload_removal_id, derive_relies_on_id, derive_removed_content_blob_id,
-    derive_structured_value_id,
+    derive_structured_value_id, derive_user_position_claim_id,
 };
 
 #[cfg(test)]
@@ -125,13 +126,17 @@ uuid_newtype!(
     PageVersionId
 );
 uuid_newtype!(
-    /// Random id of a disagreement between claims.
+    /// Derived from the two claims, so that every device gives their disagreement the same id.
     DisagreementId
 );
 
 impl DisagreementId {
-    pub fn new_random() -> Self {
-        Self(new_id())
+    /// The order of the claims does not matter.
+    pub fn between(a: ClaimId, b: ClaimId) -> Self {
+        Self(derive_id(
+            "disagreement",
+            &[a.min(b).0.as_bytes(), a.max(b).0.as_bytes()],
+        ))
     }
 }
 

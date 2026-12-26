@@ -7,6 +7,7 @@ use brain_core::actor::Actor;
 use brain_core::claim::{Atom, ClaimType, FactRelease, Measure, StructuredValue, Value as Claim};
 use brain_core::credibility::Rules;
 use brain_core::freshness::FreshnessPolicy;
+use brain_core::ids::PageId;
 use brain_core::intake::Content;
 use brain_core::lang::Vocabulary;
 use brain_core::ports::{FetchMetadata, Fetched, Timestamp};
@@ -125,6 +126,17 @@ impl World {
             .write(|tx| add_page(tx, &Actor::User, "Physik", "Pendel", PageKind::Concept))
             .unwrap()
             .id;
+        self.propose_mass(test, page, 0.5, QUOTE)
+    }
+
+    /// Proposes `kg` as the pendulum's mass on `page`, with `quote` from the served source.
+    pub fn propose_mass(
+        &self,
+        test: &TestDb,
+        page: PageId,
+        kg: f64,
+        quote: &str,
+    ) -> ProposalOutcome {
         let input = ProposalInput {
             page,
             ty: ClaimType::MeasuredValue,
@@ -132,7 +144,7 @@ impl World {
                 Atom::Surface("Pendel".into()),
                 Some(Atom::Term("mass".into())),
                 Claim::Measure(Measure {
-                    value: 0.5,
+                    value: kg,
                     unit: "kg".into(),
                     uncertainty: None,
                 }),
@@ -140,7 +152,7 @@ impl World {
             position: None,
             quotes: vec![QuoteInput {
                 source: request(),
-                text: QUOTE.to_owned(),
+                text: quote.to_owned(),
                 language: "de".to_owned(),
             }],
             frame_independent: true,
