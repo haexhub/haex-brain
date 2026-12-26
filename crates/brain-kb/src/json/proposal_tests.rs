@@ -80,6 +80,7 @@ fn a_proposal_carries_its_stage_checks_quotes_and_claim() {
             "recorded": { "kind": "new_claim", "claim": id.to_string() },
             "quotes": [outcome.quotes[0].to_string()],
             "findings": [],
+            "upkeep_failed": null,
             "claim": claim_json(&claim),
         })
     );

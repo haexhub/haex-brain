@@ -50,6 +50,7 @@ pub fn proposal_json(outcome: &ProposalOutcome, claim: Option<&ClaimView>) -> Va
         "recorded": recorded_json(&outcome.recorded),
         "quotes": outcome.quotes.iter().map(ToString::to_string).collect::<Vec<_>>(),
         "findings": outcome.findings.iter().map(finding_json).collect::<Vec<_>>(),
+        "upkeep_failed": outcome.upkeep_failed,
         "claim": claim.map(claim_json),
     })
 }

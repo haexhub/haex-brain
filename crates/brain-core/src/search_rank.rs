@@ -2,14 +2,16 @@
 //! whatever order they arrive in. No model takes part.
 //!
 //! Order: relevance (higher first), then credibility, then fresh before expired, then claim id.
-//! The sides of one disagreement are kept together at the place of the best-ranked side, so a
-//! reader never sees one side without the other (the caller lists every side as a candidate).
+//! The sides of a disagreement are kept together at the place of the best-ranked side, so a
+//! reader never sees one side without the other (the caller lists every side as a candidate). A
+//! claim in several disagreements keeps the sides of all of them together.
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::credibility::Level;
-use crate::ids::{ClaimId, DisagreementId};
+use crate::ids::ClaimId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Candidate {
@@ -18,7 +20,6 @@ pub struct Candidate {
     pub relevance: u32,
     pub credibility: Level,
     pub expired: bool,
-    pub disagreement: Option<DisagreementId>,
 }
 
 impl Candidate {
@@ -32,47 +33,32 @@ impl Candidate {
     }
 }
 
-/// The claim ids in result order.
-pub fn rank(candidates: &[Candidate]) -> Vec<ClaimId> {
+/// The claim ids in result order. `disputes` names the two claims of each disagreement.
+pub fn rank(candidates: &[Candidate], disputes: &[[ClaimId; 2]]) -> Vec<ClaimId> {
+    let mut sorted = candidates.to_vec();
+    sorted.sort_by_key(Candidate::key);
     // A claim listed more than once counts with its best entry.
-    let mut best: BTreeMap<ClaimId, Candidate> = BTreeMap::new();
-    for candidate in candidates {
-        best.entry(candidate.claim)
-            .and_modify(|entry| {
-                let disagreement = match (entry.disagreement, candidate.disagreement) {
-                    (Some(a), Some(b)) => Some(a.min(b)),
-                    (Some(a), None) | (None, Some(a)) => Some(a),
-                    (None, None) => None,
-                };
-                if candidate.key() < entry.key() {
-                    *entry = *candidate;
-                }
-                entry.disagreement = disagreement;
-            })
-            .or_insert(*candidate);
-    }
-    let mut sorted: Vec<Candidate> = best.into_values().collect();
-    sorted.sort_by_key(|c| c.key());
+    let mut listed = BTreeSet::new();
+    sorted.retain(|candidate| listed.insert(candidate.claim));
 
-    // Where each disagreement first appears is where all of its sides are placed.
-    let mut sides: BTreeMap<DisagreementId, Vec<ClaimId>> = BTreeMap::new();
-    for candidate in &sorted {
-        if let Some(dispute) = candidate.disagreement {
-            sides.entry(dispute).or_default().push(candidate.claim);
-        }
+    let mut sides: BTreeMap<ClaimId, Vec<ClaimId>> = BTreeMap::new();
+    for [a, b] in disputes {
+        sides.entry(*a).or_default().push(*b);
+        sides.entry(*b).or_default().push(*a);
     }
-    let mut result = Vec::with_capacity(sorted.len());
-    for candidate in sorted {
-        match candidate.disagreement {
-            None => result.push(candidate.claim),
-            Some(dispute) => {
-                if let Some(group) = sides.remove(&dispute) {
-                    result.extend(group);
-                }
+    // Every claim takes the place of the best one it is connected to by disagreements.
+    let mut places: BTreeMap<ClaimId, usize> = BTreeMap::new();
+    for (place, candidate) in sorted.iter().enumerate() {
+        let mut connected = vec![candidate.claim];
+        while let Some(claim) = connected.pop() {
+            if let Entry::Vacant(entry) = places.entry(claim) {
+                entry.insert(place);
+                connected.extend(sides.get(&claim).into_iter().flatten());
             }
         }
     }
-    result
+    sorted.sort_by_key(|candidate| places[&candidate.claim]);
+    sorted.iter().map(|candidate| candidate.claim).collect()
 }
 
 #[cfg(test)]

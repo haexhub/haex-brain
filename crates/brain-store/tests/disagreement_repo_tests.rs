@@ -73,6 +73,10 @@ fn standing(test: &TestDb, n: u128) -> (ClaimStatus, Option<EvidenceStatus>) {
     (claim.status, claim.evidence_status)
 }
 
+fn open_of(test: &TestDb, n: u128) -> Vec<Disagreement> {
+    read_both!(test, |db| open_disagreements_of(db, claim_id(n))).unwrap()
+}
+
 fn stored(test: &TestDb, found: &Disagreement) -> Disagreement {
     read_both!(test, |db| disagreement(db, found.id)).unwrap()
 }
@@ -88,7 +92,7 @@ fn a_found_disagreement_reads_back_and_marks_both_claims() {
             standing(&test, n),
             (ClaimStatus::Disagreeing, Some(EvidenceStatus::Contested))
         );
-        assert!(test.read(|db| is_disputed(db, claim_id(n))).unwrap());
+        assert_eq!(open_of(&test, n), std::slice::from_ref(&found));
     }
 }
 
@@ -141,7 +145,7 @@ fn every_settlement_reads_back_and_leaves_the_list() {
             test.read(|db| open_disagreements(db, None)).unwrap(),
             Vec::<Disagreement>::new()
         );
-        assert!(!test.read(|db| is_disputed(db, claim_id(100))).unwrap());
+        assert_eq!(open_of(&test, 100), []);
         assert!(
             test.write(|tx| save_settlement(tx, &found, uuid(9_001)))
                 .is_err(),

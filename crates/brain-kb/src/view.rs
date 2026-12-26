@@ -4,6 +4,7 @@
 
 use brain_core::actor::Actor;
 use brain_core::claim::{Atom, Claim, Position, Value};
+use brain_core::conflict::Disagreement;
 use brain_core::credibility::{claim_credibility, ClaimCredibility, RatedBy, Rating, SourceNode};
 use brain_core::freshness::{Basis, Freshness};
 use brain_core::ids::{BlobId, ClaimId, SourceId};
@@ -192,6 +193,8 @@ pub struct ClaimView {
     pub content_withheld: Option<Withheld>,
     pub frames: Vec<FrameLink>,
     pub quotes: Vec<QuoteView>,
+    /// The open ones that name this claim, oldest first (FR-110).
+    pub disagreements: Vec<Disagreement>,
     pub credibility: ClaimCredibility,
     pub freshness: Freshness,
     pub warnings: Vec<Warning>,
@@ -267,7 +270,7 @@ pub fn claim_view(db: &mut impl Query, env: &Env<'_>, id: ClaimId) -> KbResult<C
         });
     }
     let credibility = claim_credibility(env.rules, &nodes);
-    restate(db, env.rules, &mut claim, &nodes)?;
+    let disagreements = restate(db, env.rules, &mut claim, &nodes)?;
     let confirmed_at = confirmed_at(&claim, &quotes);
     let freshness = env.freshness.assess(
         env.settings,
@@ -291,6 +294,7 @@ pub fn claim_view(db: &mut impl Query, env: &Env<'_>, id: ClaimId) -> KbResult<C
         content_withheld: None,
         frames,
         quotes,
+        disagreements,
         credibility,
         freshness,
         warnings,

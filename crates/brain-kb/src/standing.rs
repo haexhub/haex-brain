@@ -5,11 +5,11 @@
 use std::collections::BTreeSet;
 
 use brain_core::claim::Claim;
-use brain_core::conflict::Rules;
+use brain_core::conflict::{Disagreement, Rules};
 use brain_core::credibility::{self, evidence_status, SourceNode};
 use brain_core::ids::PageId;
 use brain_store::db::Query;
-use brain_store::disagreement_repo::is_disputed;
+use brain_store::disagreement_repo::open_disagreements_of;
 use brain_store::source_repo::{self, StoredSourceVersion};
 
 use crate::env::Env;
@@ -28,19 +28,21 @@ pub(crate) fn conflict_rules<'a>(env: &Env<'a>) -> Rules<'a> {
     }
 }
 
-/// Sets the status and the evidence status of `claim` as they are now.
+/// Sets the status and the evidence status of `claim` as they are now, and returns its open
+/// disagreements.
 pub(crate) fn restate(
     db: &mut impl Query,
     rules: &credibility::Rules,
     claim: &mut Claim,
     sources: &[SourceNode],
-) -> KbResult<()> {
-    if is_disputed(db, claim.id)? {
-        claim.dispute();
-    } else {
+) -> KbResult<Vec<Disagreement>> {
+    let open = open_disagreements_of(db, claim.id)?;
+    if open.is_empty() {
         claim.settle(evidence_status(rules, sources));
+    } else {
+        claim.dispute();
     }
-    Ok(())
+    Ok(open)
 }
 
 /// The source of `version` with its current rating and the sources it repeats.

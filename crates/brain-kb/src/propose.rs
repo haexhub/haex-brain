@@ -75,6 +75,9 @@ pub struct ProposalOutcome {
     pub quotes: Vec<QuoteId>,
     /// What the claim contradicts, or differs from only by frame, time or scope (FR-016, FR-018).
     pub findings: Vec<Finding>,
+    /// Why the upkeep after the intake failed; what is recorded above stands, and the next upkeep
+    /// makes up for it.
+    pub upkeep_failed: Option<String>,
 }
 
 /// Runs a proposal through intake and records the decision.
@@ -161,7 +164,11 @@ pub fn propose(
         }
         Ok((proposal, not_integrated, accepted, recorded))
     })?;
-    db.write(|tx| upkeep::run(tx, env))?;
+    // The proposal is recorded: an error here would tell the caller to offer it again.
+    let upkeep_failed = db
+        .write(|tx| upkeep::run(tx, env))
+        .err()
+        .map(|error| error.to_string());
     Ok(ProposalOutcome {
         proposal_id,
         stage: proposal.stage(),
@@ -174,6 +181,7 @@ pub fn propose(
             .checked()
             .map(|checked| checked.findings.clone())
             .unwrap_or_default(),
+        upkeep_failed,
     })
 }
 

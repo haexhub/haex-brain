@@ -2,6 +2,7 @@
 //! and `brain_viewpoints`), and of what the contradiction check of a proposal found.
 
 use brain_core::conflict::{Decision, Disagreement, Finding, Reason, Status};
+use brain_core::ids::ClaimId;
 use serde_json::{json, Value};
 
 use super::{claim_json, name, time};
@@ -54,6 +55,18 @@ pub fn disagreement_json(disagreement: &Disagreement) -> Value {
         "decision": decision,
         "decision_reason": reason,
         "settled_at": at.map(|at| time(*at)),
+    })
+}
+
+/// An open disagreement on the card of `claim`: which claim says otherwise. The explanation of a
+/// model is left out, since it may repeat words of a quote the reader may not see (FR-076).
+pub(super) fn open_disagreement_json(disagreement: &Disagreement, claim: ClaimId) -> Value {
+    json!({
+        "id": disagreement.id.to_string(),
+        "other_claim": disagreement.other(claim).to_string(),
+        "reason": disagreement.reason.as_str(),
+        "certainty": name(&disagreement.certainty),
+        "detected_at": time(disagreement.detected_at),
     })
 }
 

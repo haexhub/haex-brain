@@ -211,6 +211,18 @@ pub fn cart(world: &World, page: PageId) -> ProposalInput {
     input
 }
 
+/// Another text that gives the mass of the same pendulum as `text` says, in kg.
+pub fn weighed(world: &World, page: PageId, locator: &str, text: &str, kg: f64) -> ProposalInput {
+    world.permit.allow(locator);
+    let quote = format!("Das Pendel hat die Masse m = {text} kg.");
+    world.serve(locator, &quote);
+    let mut input = pendulum(page);
+    input.content = Content::Structured(mass(kg));
+    input.quotes[0].source = text_source(locator);
+    input.quotes[0].text = quote;
+    input
+}
+
 /// Proposes as the user and returns the new claim.
 pub fn integrate(test: &TestDb, world: &World, input: ProposalInput) -> ClaimId {
     let outcome = propose(test, &world.env(), &Actor::User, input).unwrap();
