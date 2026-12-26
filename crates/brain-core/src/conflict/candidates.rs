@@ -58,7 +58,7 @@ fn suggested(
     let claims = [a.id, b.id];
     let reason = Reason::Suggested {
         explanation: candidate.explanation.clone(),
-        record: candidate.record,
+        record: Some(candidate.record),
     };
     let (certainty, detector) = (Certainty::Possible, Detector::CandidateModel);
     match frame_or_period(rules, a, b) {

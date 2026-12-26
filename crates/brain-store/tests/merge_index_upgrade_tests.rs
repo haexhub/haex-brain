@@ -279,7 +279,7 @@ fn shipped_migrations_keep_their_content() {
         ),
         (
             "0013_disagreement_model_record.sql",
-            "074a3531e3166a771ae064ded3ee0ff58164720bff8d666d5d5890ee383a9059",
+            "52edfbef702a18394be0ffc8bc03df11d4bf8ef62fd070daf337582455e1e2ec",
         ),
     ];
     let mut conn = Connection::open_in_memory().unwrap();

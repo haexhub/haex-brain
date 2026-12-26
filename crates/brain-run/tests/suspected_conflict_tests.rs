@@ -6,13 +6,18 @@ mod lab;
 use brain_core::actor::Actor;
 use brain_core::claim::{ClaimStatus, FactRelease};
 use brain_core::conflict::{Certainty, Detector, Finding, Reason};
+use brain_core::ids::ClaimId;
 use brain_core::intake::{Check, Stage};
 use brain_kb::json::disagreement_json;
 use brain_kb::read::disagreements;
+use brain_run::error::RunResult;
+use brain_run::intake_runner::IntakeOutcome;
+use brain_run::ports::ModelRequest;
+use brain_run::recording::{RecordedModel, Replay};
 use brain_store::db::Transactions;
 use brain_store::disagreement_repo::open_disagreements;
 use brain_store::history_removal::RemovalTarget;
-use brain_store::model_repo::model_record;
+use brain_store::model_repo::{add_model_record, model_record, ModelRecord};
 use brain_store::wiki_repo;
 use lab::common::*;
 use lab::*;
@@ -37,7 +42,7 @@ fn a_suspected_conflict_of_free_text_is_only_possible_and_names_its_output() {
         found.reason,
         Reason::Suggested {
             explanation: "Zwei Massen.".into(),
-            record: outcome.records[1]
+            record: Some(outcome.records[1])
         }
     );
     let stored = lab.test.read(|db| open_disagreements(db, None)).unwrap();
@@ -182,7 +187,7 @@ fn the_explanation_goes_with_either_claim_and_the_disagreement_stays() {
             stored[0].reason,
             Reason::Suggested {
                 explanation: String::new(),
-                record: outcome.records[1]
+                record: Some(outcome.records[1])
             }
         );
         let json = disagreement_json(&stored[0]);
@@ -205,4 +210,67 @@ fn an_output_goes_with_a_new_source_also_when_nothing_was_proposed() {
     );
     lab.remove(version.parse().unwrap());
     assert!(lab.is_removed(record.parse().unwrap()));
+}
+
+/// Answers from a record of an earlier question with the same text, and may change the wiki first.
+struct Answering<'a> {
+    replay: Replay,
+    before_conflicts: &'a dyn Fn(),
+}
+
+impl RecordedModel for Answering<'_> {
+    fn complete(&self, request: &ModelRequest) -> RunResult<ModelRecord> {
+        if request.purpose == "suggest_conflicts" {
+            (self.before_conflicts)();
+        }
+        self.replay.complete(request)
+    }
+}
+
+/// The outputs of one proposal, given again in `lab` for the same texts with other ids.
+fn replayed(lab: &Lab, before_conflicts: &dyn Fn(&Lab, ClaimId)) -> (ClaimId, IntakeOutcome) {
+    let known = integrate(&lab.test, &lab.world, pendulum(lab.page));
+    let earlier = Lab::new();
+    integrate(&earlier.test, &earlier.world, pendulum(earlier.page));
+    let input = earlier.text("Das Pendel wiegt zwei Kilo.");
+    let outcome = earlier
+        .propose(&Actor::User, input, &["null", CONFLICT])
+        .unwrap();
+    let mut records = Vec::new();
+    for id in outcome.records {
+        let record = earlier.test.read(|db| model_record(db, id)).unwrap();
+        lab.test.write(|tx| add_model_record(tx, &record)).unwrap();
+        records.push(record);
+    }
+    let model = Answering {
+        replay: Replay::new(records),
+        before_conflicts: &|| before_conflicts(lab, known),
+    };
+    let input = lab.text("Das Pendel wiegt zwei Kilo.");
+    let outcome = lab.run_with(&model, |runner| runner.propose(&Actor::User, input));
+    (known, outcome.unwrap())
+}
+
+#[test]
+fn a_replayed_explanation_goes_with_the_claim_it_is_about_now() {
+    let lab = Lab::new();
+    let (known, outcome) = replayed(&lab, &|_, _| ());
+    assert_eq!(outcome.proposal.findings.len(), 1);
+    lab.correct_and_remove_first(known);
+    assert!(lab.is_removed(outcome.records[1]));
+    assert!(
+        !lab.is_removed(outcome.records[0]),
+        "it did not hold the claim"
+    );
+    let stored = lab.test.read(|db| open_disagreements(db, None)).unwrap();
+    assert_eq!(disagreement_json(&stored[0])["explanation"], Value::Null);
+}
+
+#[test]
+fn a_claim_corrected_during_the_question_is_not_disputed() {
+    let lab = Lab::new();
+    let (known, outcome) = replayed(&lab, &|lab, known| lab.correct(known));
+    assert_eq!(outcome.proposal.findings, []);
+    let known = lab.test.read(|db| wiki_repo::claim(db, known)).unwrap();
+    assert_ne!(known.status, ClaimStatus::Disagreeing);
 }

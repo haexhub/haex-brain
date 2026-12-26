@@ -318,7 +318,7 @@ fn an_explanation_goes_with_its_output_and_also_when_it_arrives_later() {
             claims,
             reason: Reason::Suggested {
                 explanation: "Ausgabe 1".into(),
-                record: uuid(1),
+                record: Some(uuid(1)),
             },
             certainty: Certainty::Possible,
             detector: Detector::CandidateModel,

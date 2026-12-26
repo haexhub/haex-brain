@@ -34,7 +34,7 @@ fn a_suggested_conflict_code_cannot_prove_stays_possible() {
         found.reason,
         Reason::Suggested {
             explanation: "both speak about the same temperature".into(),
-            record: Uuid::from_u128(9),
+            record: Some(Uuid::from_u128(9)),
         }
     );
     assert_eq!(found.detected_at, at(5));

@@ -2,15 +2,17 @@
 //! languages, so only what code can compare is checked: numbers with their units, dates, versions,
 //! negation and reservations. A wording that fails is not stored, so a doubt costs only a wording.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use super::failure::{Part, ValidationFailure};
 use super::modality;
+use super::quantity::{compare, Comparison};
 use super::support::{require, Anchors};
 use super::view::QuoteView;
-use crate::claim::{Atom, StructuredValue, Value};
-use crate::lang::Vocabulary;
+use crate::claim::{Atom, Measure, Polarity, StructuredValue, Value};
+use crate::lang::numbers::superscript;
+use crate::lang::{BoundRelation, HedgeKind, Quantity, Vocabulary};
 
 #[cfg(test)]
 #[path = "rendering_tests.rs"]
@@ -26,7 +28,7 @@ pub fn check_rendering(
 ) -> Result<(), Vec<ValidationFailure>> {
     let view = QuoteView::new(vocabulary, language, text).map_err(|failure| vec![failure])?;
     let mut failures = Vec::new();
-    let mut known: Vec<Range<usize>> = Vec::new();
+    let mut spans = Spans::default();
     let mut numeric_value = None;
     for (part, atom) in atoms(claim) {
         if matches!(atom, Atom::Measure(_) | Atom::Version(_)) {
@@ -35,17 +37,18 @@ pub fn check_rendering(
                     if part == Part::Value {
                         numeric_value = found.first().cloned();
                     }
-                    known.extend(found);
+                    spans.add(found);
                 }
                 Err(failure) => failures.push(failure),
             }
         }
     }
     if let Value::Date(date) = &claim.value {
+        // A finer date would say more than the claim does.
         let found: Vec<_> = view
             .dates
             .iter()
-            .filter(|token| date.is_covered_by(&token.date))
+            .filter(|token| token.date == *date)
             .map(|token| token.start..token.end)
             .collect();
         if found.is_empty() {
@@ -55,59 +58,243 @@ pub fn check_rendering(
             });
         }
         numeric_value = found.first().cloned();
-        known.extend(found);
+        spans.add(found);
     }
-    let words = words(claim);
-    let expected: BTreeSet<&str> = words
-        .iter()
-        .flat_map(|text| numbers(text))
-        .map(|(_, number)| number)
-        .collect();
-    let mut given = BTreeSet::new();
-    for (span, number) in numbers(&view.text) {
-        given.insert(number);
-        let is_known = known
-            .iter()
-            .any(|known| known.start <= span.start && span.end <= known.end);
-        if !is_known && !expected.contains(number) {
-            failures.push(ValidationFailure::ValueMismatch {
-                claimed: "no such number".into(),
-                found: vec![number.to_owned()],
-            });
-        }
-    }
-    failures.extend(
-        expected
-            .difference(&given)
-            .map(|number| ValidationFailure::Unsupported {
-                part: Part::Value,
-                what: (*number).to_owned(),
-            }),
-    );
     let whole = Anchors {
         region: 0..view.text.len(),
         spans: std::iter::once(0..0).collect(),
         carried: Vec::new(),
         numeric_value,
     };
-    // A negation or hedge in the claim's own words, such as `without friction`, comes back in the
-    // wording in words that cannot be matched, so a cue there proves nothing.
-    let (negates, hedges) = cues(vocabulary, &words)?;
+    // The claim does not say in which language its words are, so they are read in each: `0,5` is
+    // one number in German and two in English. One reading must agree with the numbers in full; a
+    // cue counts when any reading has it.
+    let words = words(claim);
+    let mut figure_failures = Vec::new();
+    let mut own = Cues::default();
+    for code in vocabulary.language_codes() {
+        let texts = words
+            .iter()
+            .map(|text| QuoteView::new(vocabulary, code, text))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|failure| vec![failure])?;
+        figure_failures
+            .push(compare_figures(&texts, &view, &spans).map_err(|failure| vec![failure])?);
+        own.raise_to(&Cues::of(&texts));
+    }
     failures.extend(
-        modality::check(&view, claim, &whole)
-            .0
+        figure_failures
             .into_iter()
-            .filter(|failure| match failure {
-                ValidationFailure::NegationDropped { .. } => !negates,
-                ValidationFailure::HedgeDropped { .. } => !hedges,
-                _ => true,
-            }),
+            .min_by_key(Vec::len)
+            .unwrap_or_default(),
     );
+    let modality = modality::check(&view, claim, &whole).0;
+    failures.extend(compare_cues(claim, own, &view, modality));
     if failures.is_empty() {
         Ok(())
     } else {
         Err(failures)
     }
+}
+
+/// Where the wording has the measures, versions and dates of the claim.
+#[derive(Default)]
+struct Spans {
+    known: Vec<Range<usize>>,
+    /// The first of each. A number in a name must stand elsewhere: the 20 of `Apollo 20` is not
+    /// that of `20 July`.
+    taken: Vec<Range<usize>>,
+}
+
+impl Spans {
+    fn add(&mut self, found: Vec<Range<usize>>) {
+        self.taken.extend(found.first().cloned());
+        self.known.extend(found);
+    }
+}
+
+fn hold(spans: &[Range<usize>], position: usize) -> bool {
+    spans.iter().any(|span| span.contains(&position))
+}
+
+/// A number as it is written, with its place.
+enum Figure {
+    Amount(Quantity),
+    /// Digits that are no number of their own, such as in `CO2` or `x²`.
+    Digits(usize, String),
+}
+
+impl Figure {
+    fn start(&self) -> usize {
+        match self {
+            Self::Amount(quantity) => quantity.start,
+            Self::Digits(start, _) => *start,
+        }
+    }
+
+    fn describe(&self) -> String {
+        match self {
+            Self::Amount(quantity) => {
+                let unit = quantity.unit_text.as_deref().unwrap_or_default();
+                format!("{} {unit}", quantity.value).trim_end().to_owned()
+            }
+            Self::Digits(_, digits) => digits.clone(),
+        }
+    }
+
+    /// Whether the wording's `other` says the same. A word after a number that is no known unit
+    /// counts for nothing: it has another form in another language.
+    fn agrees(&self, other: &Self, view: &QuoteView<'_>) -> Result<bool, ValidationFailure> {
+        match (self, other) {
+            (Self::Amount(own), Self::Amount(other)) => {
+                let own = Measure {
+                    value: own.value,
+                    unit: own.unit_text.clone().unwrap_or_default(),
+                    uncertainty: own.uncertainty,
+                };
+                Ok(compare(view, &own, other)? == Comparison::Same)
+            }
+            (Self::Digits(_, own), Self::Digits(_, other)) => Ok(own == other),
+            _ => Ok(false),
+        }
+    }
+}
+
+fn figures(view: &QuoteView<'_>) -> Vec<Figure> {
+    let is_digit = |c: char| c.is_ascii_digit() || superscript(c).is_some();
+    let mut read = Vec::new();
+    let mut found = Vec::new();
+    for quantity in &view.quantities {
+        let word = quantity.unknown_unit_text.as_ref().map_or(0, String::len);
+        read.push(quantity.start..quantity.end - word);
+        found.push(Figure::Amount(Quantity {
+            unknown_unit_text: None,
+            ..quantity.clone()
+        }));
+    }
+    let mut digits = String::new();
+    for (at, c) in view.text.char_indices().chain([(view.text.len(), ' ')]) {
+        if is_digit(c) && !hold(&read, at) {
+            digits.push(c);
+        } else if !digits.is_empty() {
+            found.push(Figure::Digits(
+                at - digits.len(),
+                std::mem::take(&mut digits),
+            ));
+        }
+    }
+    found
+}
+
+/// The numbers in the claim's own words against those of the wording that are not known already.
+fn compare_figures(
+    texts: &[QuoteView<'_>],
+    view: &QuoteView<'_>,
+    spans: &Spans,
+) -> Result<Vec<ValidationFailure>, ValidationFailure> {
+    let expected: Vec<Figure> = texts.iter().flat_map(figures).collect();
+    let given = figures(view);
+    let mut has = vec![false; expected.len()];
+    let mut failures = Vec::new();
+    for figure in &given {
+        let mut agrees = false;
+        for (own, has) in expected.iter().zip(&mut has) {
+            if own.agrees(figure, view)? {
+                agrees = true;
+                *has |= !hold(&spans.taken, figure.start());
+            }
+        }
+        if !agrees && !hold(&spans.known, figure.start()) {
+            failures.push(ValidationFailure::ValueMismatch {
+                claimed: "no such number".into(),
+                found: vec![figure.describe()],
+            });
+        }
+    }
+    for (own, _) in expected.iter().zip(has).filter(|(_, has)| !has) {
+        failures.push(ValidationFailure::Unsupported {
+            part: Part::Value,
+            what: own.describe(),
+        });
+    }
+    Ok(failures)
+}
+
+type Hedge = (HedgeKind, Option<BoundRelation>);
+
+/// How often texts negate and hedge, in words and signs.
+#[derive(Default)]
+struct Cues {
+    negations: usize,
+    hedges: BTreeMap<Hedge, usize>,
+}
+
+impl Cues {
+    fn of(texts: &[QuoteView<'_>]) -> Self {
+        let mut cues = Self::default();
+        for view in texts {
+            let (text, rules) = (&view.text, &view.language.sentences);
+            cues.negations += view.language.negation.find(text, rules).len();
+            let signs = view
+                .quantities
+                .iter()
+                .filter_map(|number| modality::comparison_sign(text, &(number.start..number.end)));
+            for cue in view
+                .language
+                .hedges
+                .find(text, rules)
+                .into_iter()
+                .chain(signs)
+            {
+                *cues.hedges.entry((cue.kind, cue.bound)).or_default() += 1;
+            }
+        }
+        cues
+    }
+
+    fn raise_to(&mut self, other: &Self) {
+        self.negations = self.negations.max(other.negations);
+        for (hedge, count) in &other.hedges {
+            let own = self.hedges.entry(*hedge).or_default();
+            *own = (*own).max(*count);
+        }
+    }
+}
+
+/// The failures of the negation and hedge check. A cue in the claim's own words, such as `without
+/// friction`, comes back in words that cannot be matched, so for its kind the cues are counted.
+fn compare_cues(
+    claim: &StructuredValue,
+    own: Cues,
+    view: &QuoteView<'_>,
+    mut failures: Vec<ValidationFailure>,
+) -> Vec<ValidationFailure> {
+    let given = Cues::of(std::slice::from_ref(view));
+    if own.negations > 0 {
+        failures.retain(|failure| {
+            !matches!(
+                failure,
+                ValidationFailure::NegationDropped { .. } | ValidationFailure::NegationUnsupported
+            )
+        });
+        let expected = own.negations + usize::from(claim.polarity == Polarity::Negated);
+        if given.negations != expected {
+            failures.push(ValidationFailure::NegationUnsupported);
+        }
+    }
+    for ((kind, bound), count) in own.hedges {
+        failures.retain(|failure| {
+            !matches!(failure, ValidationFailure::HedgeDropped { kind: found, .. } if *found == kind)
+        });
+        let claimed = match &bound {
+            Some(bound) => claim.bound_qualifiers.contains(bound),
+            None => claim.qualification.contains(&kind),
+        };
+        if given.hedges.get(&(kind, bound)) != Some(&(count + usize::from(claimed))) {
+            failures.push(ValidationFailure::HedgeUnsupported(kind));
+        }
+    }
+    failures
 }
 
 /// Every atom of the claim; a measured value counts as one.
@@ -144,39 +331,4 @@ fn words(claim: &StructuredValue) -> Vec<String> {
         _ => {}
     }
     words
-}
-
-/// The runs of digits in `text`, without leading zeros.
-fn numbers(text: &str) -> Vec<(Range<usize>, &str)> {
-    let mut found = Vec::new();
-    let mut start = None;
-    for (at, c) in text.char_indices().chain([(text.len(), ' ')]) {
-        match (start, c.is_ascii_digit()) {
-            (None, true) => start = Some(at),
-            (Some(from), false) => {
-                let run = &text[from..at];
-                let number = run.trim_start_matches('0');
-                let zero = &run[run.len() - 1..];
-                found.push((from..at, if number.is_empty() { zero } else { number }));
-                start = None;
-            }
-            _ => {}
-        }
-    }
-    found
-}
-
-/// Whether `texts` negate and whether they hedge, in any language that is known.
-fn cues(vocabulary: &Vocabulary, texts: &[String]) -> Result<(bool, bool), Vec<ValidationFailure>> {
-    let (mut negates, mut hedges) = (false, false);
-    for code in vocabulary.language_codes() {
-        let language = vocabulary
-            .language(code)
-            .map_err(|error| vec![error.into()])?;
-        for text in texts {
-            negates |= !language.negation.find(text, &language.sentences).is_empty();
-            hedges |= !language.hedges.find(text, &language.sentences).is_empty();
-        }
-    }
-    Ok((negates, hedges))
 }

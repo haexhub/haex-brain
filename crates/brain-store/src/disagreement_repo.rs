@@ -39,7 +39,12 @@ pub fn add_disagreement(tx: &mut CrdtTransaction<'_>, found: &Disagreement) -> S
         Reason::Suggested {
             explanation,
             record,
-        } => (Some(explanation), Some(record.to_string())),
+        } => {
+            // Without it, removing what the explanation repeats could not reach the explanation.
+            let record =
+                record.ok_or_else(|| invalid("disagreement", "a suggestion names its output"))?;
+            (Some(explanation), Some(record.to_string()))
+        }
         Reason::DifferentValues | Reason::OppositeStatements | Reason::Unclear => (None, None),
     };
     tx.execute(
@@ -184,9 +189,11 @@ fn reason_from(name: &str, suggestion: [Option<String>; 2]) -> StoreResult<Reaso
         ("different_values", _) => Reason::DifferentValues,
         ("opposite_statements", _) => Reason::OppositeStatements,
         ("unclear", _) => Reason::Unclear,
-        ("suggested", [Some(explanation), Some(record)]) => Reason::Suggested {
+        ("suggested", [Some(explanation), record]) => Reason::Suggested {
             explanation,
-            record: uuid("model record id", &record)?,
+            record: record
+                .map(|record| uuid("model record id", &record))
+                .transpose()?,
         },
         _ => return Err(corrupt("disagreement reason", name)),
     })

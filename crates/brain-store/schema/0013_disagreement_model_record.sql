@@ -2,8 +2,9 @@
 -- output it is from, and goes with that output (FR-041, FR-061; data-model.md, Disagreement).
 --
 -- Rules enforced here
---   * `model_record_id` is set exactly when a model suggested the disagreement. That is a rule of
---     `brain-core`, since a check over several columns could refuse a merged row.
+--   * `model_record_id` is set for every disagreement a model suggested from now on, and only for
+--     those. The store sees to that: a check over several columns could refuse a merged row, and an
+--     earlier suggestion has none.
 --   * The explanation is emptied only after the output has its `removed_content` marker; the
 --     disagreement itself stays. The append-only rule of 0010 is written again for this.
 

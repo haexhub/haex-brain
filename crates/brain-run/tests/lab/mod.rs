@@ -16,7 +16,7 @@ use brain_run::error::RunResult;
 use brain_run::intake_runner::{IntakeOutcome, IntakeRunner};
 use brain_run::ports::ModelSettings;
 use brain_run::ports_fakes::ScriptedModel;
-use brain_run::recording::Recording;
+use brain_run::recording::{RecordedModel, Recording};
 use brain_store::db::Transactions;
 use brain_store::model_repo::model_record;
 use brain_store::wiki_repo::{self, Author, NewRevision};
@@ -62,17 +62,24 @@ impl Lab {
     }
 
     pub fn run<T>(&self, caller: &Actor, run: impl FnOnce(&IntakeRunner<'_, TestDb>) -> T) -> T {
-        let env = self.world.env();
         let recording = Recording {
             model: &self.model,
             db: &self.test,
             clock: &self.world.clock,
             actor: caller,
         };
+        self.run_with(&recording, run)
+    }
+
+    pub fn run_with<T>(
+        &self,
+        model: &dyn RecordedModel,
+        run: impl FnOnce(&IntakeRunner<'_, TestDb>) -> T,
+    ) -> T {
         run(&IntakeRunner {
             db: &self.test,
-            env: &env,
-            model: &recording,
+            env: &self.world.env(),
+            model,
             settings: ModelSettings {
                 temperature: 0.0,
                 seed: Some(1),
@@ -126,6 +133,12 @@ impl Lab {
     /// Corrects `claim`, so that its first revision can be removed, and removes that.
     pub fn correct_and_remove_first(&self, claim: ClaimId) {
         let first = self.revision(claim);
+        self.correct(claim);
+        self.remove(first);
+    }
+
+    pub fn correct(&self, claim: ClaimId) {
+        let first = self.revision(claim);
         let content = match self.content(claim) {
             Content::Structured(_) => Content::Structured(mass(0.6)),
             Content::FreeText(_) => Content::FreeText("Berichtigt.".into()),
@@ -144,7 +157,6 @@ impl Lab {
         self.test
             .write(|tx| wiki_repo::append_revision(tx, vocabulary().units(), &revision))
             .unwrap();
-        self.remove(first);
     }
 
     pub fn remove(&self, id: Uuid) {

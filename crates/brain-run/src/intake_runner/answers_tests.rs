@@ -50,6 +50,8 @@ fn conflicts_with_a_decision_in_them_are_unusable() {
         r#"{"conflicts":[{"number":1,"explanation":"x","certainty":"confirmed"}]}"#,
         r#"{"conflicts":[],"resolve":"trust"}"#,
         r#"{"conflicts":[{"number":-1,"explanation":"x"}]}"#,
+        r#"{"conflicts":[[1,"x"]]}"#,
+        r#"[[{"number":1,"explanation":"x"}]]"#,
         "[]",
         "keine",
     ] {

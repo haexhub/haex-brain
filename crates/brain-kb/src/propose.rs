@@ -28,7 +28,7 @@ use brain_core::intake::{
 };
 use brain_core::ports::PdfText;
 use brain_core::quote::{evidence_excerpt, repository_excerpt};
-use brain_store::db::{CrdtTransaction, Transactions};
+use brain_store::db::{CrdtTransaction, Query, Transactions};
 use brain_store::fts;
 use brain_store::history_removal::RemovalTarget;
 use brain_store::model_repo::add_model_record_inputs;
@@ -90,16 +90,27 @@ pub struct ProposalOutcome {
 /// What recorded model outputs contributed to a proposal.
 #[derive(Debug, Clone, Default)]
 pub struct ModelShare {
-    /// Every output given for the proposal. Each goes when the claim or a cited source is
-    /// permanently removed (FR-061).
-    pub records: Vec<Uuid>,
+    /// Every output given for the proposal.
+    pub outputs: Vec<ModelOutput>,
     /// Conflicts a model suspects between the proposed claim and others.
     pub conflicts: Vec<SuspectedConflict>,
+}
+
+/// An output goes when the claim, a cited source or what it was made from is permanently removed
+/// (FR-061).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelOutput {
+    pub record: Uuid,
+    /// The content the question held. The record of a replayed output names the content of the
+    /// earlier question, which had the same text.
+    pub made_from: BTreeSet<RemovalTarget>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SuspectedConflict {
     pub with: ClaimId,
+    /// The revision the model read. The suspicion is dropped when it is no longer the current one.
+    pub revision: Uuid,
     pub explanation: String,
     /// The record of the output it is from.
     pub record: Uuid,
@@ -181,15 +192,6 @@ pub fn propose_with(
             extractions.push(c.source.extraction.id);
         }
     }
-    let candidates: Vec<Candidate> = share
-        .conflicts
-        .iter()
-        .map(|conflict| Candidate {
-            claims: [draft.claim_id, conflict.with],
-            explanation: conflict.explanation.clone(),
-            record: conflict.record,
-        })
-        .collect();
     let now = env.clock.now();
     let proposal_id = Uuid::new_v4();
     // One write after the fetches: the earlier quotes of the known sources are checked, and the
@@ -201,6 +203,7 @@ pub fn propose_with(
         }
         let existing = wiki_repo::existing_claims(tx, page.wiki_id)?;
         let compared = wiki_repo::compared_claims(tx, page.wiki_id)?;
+        let candidates = candidates(tx, draft.claim_id, &share.conflicts)?;
         let ctx = Context {
             vocabulary: env.vocabulary,
             sources: &materials,
@@ -267,15 +270,35 @@ pub fn propose_with(
     })
 }
 
-/// Names the claim and the cited sources as content of every output in `share`: the claim was not
-/// stored yet when the model was called.
+/// The suspicions about claims that still say what the model read.
+fn candidates(
+    db: &mut impl Query,
+    claim: ClaimId,
+    conflicts: &[SuspectedConflict],
+) -> KbResult<Vec<Candidate>> {
+    let mut candidates = Vec::new();
+    for conflict in conflicts {
+        let current = wiki_repo::current_revision(db, conflict.with)?;
+        if current.is_some_and(|current| current.id == conflict.revision) {
+            candidates.push(Candidate {
+                claims: [claim, conflict.with],
+                explanation: conflict.explanation.clone(),
+                record: conflict.record,
+            });
+        }
+    }
+    Ok(candidates)
+}
+
+/// Names the claim, the cited sources and what the question held as content of every output in
+/// `share`: the claim was not stored yet when the model was called.
 fn name_origins(
     tx: &mut CrdtTransaction<'_>,
     share: &ModelShare,
     recorded: &Recorded,
     cited: &[Cited],
 ) -> KbResult<()> {
-    if share.records.is_empty() {
+    if share.outputs.is_empty() {
         return Ok(());
     }
     let mut contents: BTreeSet<RemovalTarget> = cited
@@ -292,8 +315,8 @@ fn name_origins(
         let revision = wiki_repo::current_revision(tx, claim)?;
         contents.extend(revision.map(|revision| RemovalTarget::ClaimRevision(revision.id)));
     }
-    for record in &share.records {
-        add_model_record_inputs(tx, *record, &contents)?;
+    for output in &share.outputs {
+        add_model_record_inputs(tx, output.record, &(&contents | &output.made_from))?;
     }
     Ok(())
 }

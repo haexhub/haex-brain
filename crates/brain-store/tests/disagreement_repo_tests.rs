@@ -126,10 +126,45 @@ fn a_suggestion_keeps_its_explanation_and_a_position_gets_no_evidence_status() {
         stored(&test, &found).reason,
         Reason::Suggested {
             explanation: "Der Text nennt eine andere Masse.".into(),
-            record: uuid(1),
+            record: Some(uuid(1)),
         }
     );
     assert_eq!(standing(&test, 101), (ClaimStatus::Disagreeing, None));
+}
+
+/// Before 0013 a suggestion was stored without its output.
+#[test]
+fn a_suggestion_from_before_the_records_is_read_and_settled_but_not_written() {
+    let test = common::test_db();
+    let mut found = contradicting(&test, Some("Eine andere Masse."));
+    let Reason::Suggested { record, .. } = &mut found.reason else {
+        panic!("a suggestion");
+    };
+    *record = None;
+    assert!(test.write(|tx| add_disagreement(tx, &found)).is_err());
+    test.write(|tx| {
+        tx.execute(
+            "INSERT INTO disagreement (id, claim_a, claim_b, reason, explanation, certainty,
+                                       detector, detected_at)
+             VALUES (?1, ?2, ?3, 'suggested', 'Eine andere Masse.', 'possible',
+                     'candidate_model', ?4)",
+            rusqlite::params![
+                found.id.to_string(),
+                found.claims[0].to_string(),
+                found.claims[1].to_string(),
+                brain_store::time::to_text(found.detected_at),
+            ],
+        )
+        .map(|_| ())
+        .map_err(brain_store::StoreError::from)
+    })
+    .unwrap();
+    let open = read_both!(test, |db| open_disagreements(db, None)).unwrap();
+    assert_eq!(open, std::slice::from_ref(&found));
+    found.dismiss(&Actor::User, at(2_000_000)).unwrap();
+    test.write(|tx| save_settlement(tx, &found, uuid(9_000)))
+        .unwrap();
+    assert_eq!(stored(&test, &found), found);
 }
 
 #[test]

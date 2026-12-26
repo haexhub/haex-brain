@@ -61,8 +61,8 @@ pub enum Reason {
         /// In the model's words; empty once they were permanently removed (FR-061), and for a
         /// reader who may not see them (FR-076).
         explanation: String,
-        /// The record of the model's output.
-        record: Uuid,
+        /// The record of the model's output. `None` only for one stored before records existed.
+        record: Option<Uuid>,
     },
 }
 

@@ -21,11 +21,13 @@ use brain_core::intake::Content;
 use brain_core::validate::check_rendering;
 use brain_kb::access::require_own;
 use brain_kb::propose::{
-    propose_with, FetchedProposal, ModelShare, ProposalInput, ProposalOutcome, SuspectedConflict,
+    propose_with, FetchedProposal, ModelOutput, ModelShare, ProposalInput, ProposalOutcome,
+    SuspectedConflict,
 };
 use brain_kb::{Env, KbError};
 use brain_store::db::{Query, Transactions};
 use brain_store::history_removal::RemovalTarget;
+use brain_store::model_repo::ModelRecord;
 use brain_store::wiki_repo::{self, NewRendering, StoredRevision};
 use brain_store::{source_repo, StoreError};
 use serde_json::{json, Value};
@@ -48,6 +50,9 @@ pub struct IntakeRunner<'a, D> {
     pub model: &'a dyn RecordedModel,
     pub settings: ModelSettings,
 }
+
+/// The claims a question numbers, each with the revision it shows.
+type Numbered = Vec<(ClaimId, Uuid)>;
 
 #[derive(Debug)]
 pub struct IntakeOutcome {
@@ -82,8 +87,9 @@ impl<D: Transactions> IntakeRunner<'_, D> {
         let mut unusable = Vec::new();
         let input = fetched.input();
         if let (Content::FreeText(text), FactRelease::None) = (&input.content, input.release) {
-            let record = self.model.complete(&self.structure_request(text, input)?)?;
-            share.records.push(record.id);
+            let request = self.structure_request(text, input)?;
+            let record = self.model.complete(&request)?;
+            share.outputs.push(output(&request, &record));
             match answers::structure(&record.output) {
                 Ok(Some(value)) => {
                     fetched.structure(value);
@@ -104,13 +110,15 @@ impl<D: Transactions> IntakeRunner<'_, D> {
         if !matches!(caller, Actor::Agent { .. }) && !input.ty.is_position_type() {
             if let Some((request, claims)) = self.conflict_request(input)? {
                 let record = self.model.complete(&request)?;
-                share.records.push(record.id);
+                share.outputs.push(output(&request, &record));
                 match answers::conflicts(&record.output) {
                     Ok(found) => share
                         .conflicts
                         .extend(found.into_iter().filter_map(|found| {
+                            let (with, revision) = *claims.get(found.number.checked_sub(1)?)?;
                             Some(SuspectedConflict {
-                                with: *claims.get(found.number.checked_sub(1)?)?,
+                                with,
+                                revision,
                                 explanation: found.explanation,
                                 record: record.id,
                             })
@@ -123,7 +131,7 @@ impl<D: Transactions> IntakeRunner<'_, D> {
         Ok(IntakeOutcome {
             proposal,
             structured,
-            records: share.records,
+            records: share.outputs.iter().map(|output| output.record).collect(),
             unusable,
         })
     }
@@ -228,12 +236,12 @@ impl<D: Transactions> IntakeRunner<'_, D> {
         ))
     }
 
-    /// The question about conflicts and the claims it numbers, or `None` when there is nothing code
+    /// The question about conflicts and the claims it numbers with their revisions, or `None` when there is nothing code
     /// cannot compare itself: structured claims are compared by rule (FR-041).
     fn conflict_request(
         &self,
         input: &ProposalInput,
-    ) -> RunResult<Option<(ModelRequest, Vec<ClaimId>)>> {
+    ) -> RunResult<Option<(ModelRequest, Numbered)>> {
         let is_fact = matches!(input.content, Content::Structured(_))
             || input.release == FactRelease::UserReleased;
         let candidates = self.db.read(|db| -> RunResult<_> {
@@ -303,8 +311,19 @@ impl<D: Transactions> IntakeRunner<'_, D> {
         );
         Ok(Some((
             request,
-            ranked.iter().map(|(_, id, ..)| *id).collect(),
+            ranked
+                .iter()
+                .map(|(_, id, revision, _)| (*id, *revision))
+                .collect(),
         )))
+    }
+}
+
+fn output(request: &ModelRequest, record: &ModelRecord) -> ModelOutput {
+    let made_from = request.data.iter().flat_map(Framed::made_from);
+    ModelOutput {
+        record: record.id,
+        made_from: made_from.copied().collect(),
     }
 }
 

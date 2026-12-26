@@ -4,6 +4,7 @@
 use brain_core::claim::StructuredValue;
 use brain_kb::json::structured_value;
 use brain_kb::KbError;
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -33,7 +34,7 @@ impl From<KbError> for Unusable {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Conflicts {
-    conflicts: Vec<Conflict>,
+    conflicts: Vec<Value>,
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize)]
@@ -51,6 +52,9 @@ pub(super) fn structure(output: &str) -> Result<Option<StructuredValue>, Unusabl
     if answer.is_null() {
         return Ok(None);
     }
+    if !answer.is_object() {
+        return Err(Unusable);
+    }
     let value = structured_value(&answer)?;
     if value.position.is_some() {
         return Err(Unusable);
@@ -59,17 +63,24 @@ pub(super) fn structure(output: &str) -> Result<Option<StructuredValue>, Unusabl
 }
 
 pub(super) fn conflicts(output: &str) -> Result<Vec<Conflict>, Unusable> {
-    let answer: Conflicts = serde_json::from_str(unfenced(output))?;
-    let shortened = answer.conflicts.into_iter().map(|conflict| Conflict {
-        explanation: conflict
-            .explanation
-            .trim()
-            .chars()
-            .take(EXPLANATION_LIMIT)
-            .collect(),
-        ..conflict
+    let answer: Conflicts = object(serde_json::from_str(unfenced(output))?)?;
+    let shortened = answer.conflicts.into_iter().map(|conflict| {
+        let conflict: Conflict = object(conflict)?;
+        let explanation = conflict.explanation.trim();
+        Ok(Conflict {
+            explanation: explanation.chars().take(EXPLANATION_LIMIT).collect(),
+            ..conflict
+        })
     });
-    Ok(shortened.collect())
+    shortened.collect()
+}
+
+/// `serde` would also take a list of the values without their names.
+fn object<T: DeserializeOwned>(value: Value) -> Result<T, Unusable> {
+    if !value.is_object() {
+        return Err(Unusable);
+    }
+    Ok(serde_json::from_value(value)?)
 }
 
 /// The answer without the code fence many models put around JSON.
