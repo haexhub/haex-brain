@@ -202,6 +202,11 @@ fn every_kind_of_decision_is_replayed() {
         Recorded::ReleasedExisting { .. }
     ));
     same(&lab, &released);
+
+    as_recorded_before(&lab);
+    for outcome in [new, attached, rejected, released] {
+        same(&lab, &outcome);
+    }
 }
 
 #[test]
@@ -361,10 +366,7 @@ fn a_draft_that_repeats_a_removed_revision_is_not_shown() {
 }
 
 /// As a proposal was recorded before its outputs, disposition and accepted quotes were named.
-#[test]
-fn an_earlier_proposal_is_replayed_without_its_outputs() {
-    let lab = Lab::new();
-    let outcome = with_models(&lab).proposal;
+fn as_recorded_before(lab: &Lab) {
     lab.test
         .write(|tx| {
             tx.execute(
@@ -375,6 +377,13 @@ fn an_earlier_proposal_is_replayed_without_its_outputs() {
             .map_err(StoreError::from)
         })
         .unwrap();
+}
+
+#[test]
+fn an_earlier_proposal_is_replayed_without_its_outputs() {
+    let lab = Lab::new();
+    let outcome = with_models(&lab).proposal;
+    as_recorded_before(&lab);
     assert_eq!(same(&lab, &outcome).outputs, []);
 }
 
