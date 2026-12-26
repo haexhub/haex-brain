@@ -17,7 +17,7 @@ use brain_store::history_removal::{
 };
 use brain_store::model_repo::{add_model_record, model_record, ModelRecord};
 use brain_store::wiki_repo::{self, Author, NewRendering, NewRevision};
-use brain_store::StoreError;
+use brain_store::{StoreError, StoreResult};
 use common::fixtures::*;
 use common::page_versions::{save, version_id};
 use common::replicas::{replica, sync};
@@ -115,7 +115,7 @@ fn two_revisions(test: &TestDb, version: SourceVersionId, claim: u128) -> (Uuid,
     (first, second)
 }
 
-fn add_rendering(test: &TestDb, n: u128, revision: Uuid, record: Option<u128>) {
+fn try_rendering(test: &TestDb, n: u128, revision: Uuid, record: Option<u128>) -> StoreResult<()> {
     let record = record.map(|n| uuid(n).to_string());
     let rendering = NewRendering {
         id: uuid(n),
@@ -125,7 +125,10 @@ fn add_rendering(test: &TestDb, n: u128, revision: Uuid, record: Option<u128>) {
         model_record_id: record.as_deref(),
     };
     test.write(|tx| wiki_repo::add_rendering(tx, &rendering))
-        .unwrap();
+}
+
+fn add_rendering(test: &TestDb, n: u128, revision: Uuid, record: Option<u128>) {
+    try_rendering(test, n, revision, record).unwrap();
 }
 
 fn page(n: u128) -> RemovalTarget {
@@ -203,6 +206,27 @@ fn a_rendering_goes_with_the_output_it_was_made_from() {
         .map(|rendering| rendering.id)
         .collect();
     assert_eq!(left, [uuid(12), uuid(13)]);
+}
+
+#[test]
+fn a_rendering_of_something_removed_meanwhile_is_not_stored() {
+    let (test, version) = seeded();
+    let (first, second) = two_revisions(&test, version, 100);
+    let source = RemovalTarget::SourceVersion(version);
+    add(&test, &made_from(1, [source]));
+    remove(&test, source);
+    remove(&test, RemovalTarget::ClaimRevision(first));
+    for (revision, record, removed) in [
+        (second, Some(1), "model record"),
+        (first, None, "claim revision"),
+    ] {
+        let refused = try_rendering(&test, 11, revision, record);
+        assert!(
+            matches!(refused, Err(StoreError::Removed { what, .. }) if what == removed),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(test.rows("rendering"), 0);
 }
 
 #[test]
