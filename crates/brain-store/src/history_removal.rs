@@ -29,6 +29,7 @@ use crate::codec::{exists, from_json, require_device, timestamp};
 use crate::db::{Query, Transactions};
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::time;
+use crate::wiki_repo::drafts_of_removed_revisions;
 use brain_core::actor::Actor;
 
 pub use apply::{apply_pending_removals, ApplyReport};
@@ -249,6 +250,8 @@ fn insert_marker_once(
     insert_marker(tx, request, id, kind).map(Some)
 }
 
+/// Empties what the proposal repeats of the removed content: its draft, and the failed checks and the
+/// reason of a rejection, which name words of the claim and of the quote.
 fn scrub_proposal_payload(
     tx: &mut CrdtTransaction<'_>,
     proposal_id: &str,
@@ -268,7 +271,10 @@ fn scrub_proposal_payload(
         )?;
     }
     tx.execute(
-        "UPDATE proposal SET claim_draft = '{}' WHERE id = ?1",
+        "UPDATE proposal SET claim_draft = '{}',
+                             check_results = json_remove(check_results, '$.released_over'),
+                             rejection_reason = iif(rejection_reason IS NULL, NULL, 'removed')
+         WHERE id = ?1",
         &[&proposal_id],
     )?;
     Ok(())
@@ -434,13 +440,13 @@ fn remove_revision(
             id: id_text,
         });
     }
-    let (claim_id, parent): (String, Option<String>) = tx
-        .query_row(
-            "SELECT claim_id, parent_revision_id FROM claim_revision WHERE id = ?1",
-            &[&id_text],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?
-        .ok_or_else(|| not_found("claim revision", id))?;
+    if !exists(
+        tx,
+        "SELECT 1 FROM claim_revision WHERE id = ?1",
+        &[&id_text],
+    )? {
+        return Err(not_found("claim revision", id));
+    }
     if !exists(
         tx,
         "SELECT 1 FROM claim_revision WHERE parent_revision_id = ?1",
@@ -452,15 +458,8 @@ fn remove_revision(
         ));
     }
     let marker = insert_marker(tx, request, &id_text, RemovedKind::ClaimRevision)?;
-    if parent.is_none() {
-        let proposal_ids = tx.query_map(
-            "SELECT id FROM proposal WHERE claim_id = ?1 ORDER BY id",
-            &[&claim_id],
-            |row| row.get::<_, String>(0),
-        )?;
-        for proposal_id in proposal_ids {
-            scrub_proposal_payload(tx, &proposal_id, &id_text)?;
-        }
+    for (proposal_id, removed_id) in drafts_of_removed_revisions(tx)? {
+        scrub_proposal_payload(tx, &proposal_id, &removed_id)?;
     }
     tx.execute(
         "DELETE FROM structured_value WHERE claim_revision_id = ?1",

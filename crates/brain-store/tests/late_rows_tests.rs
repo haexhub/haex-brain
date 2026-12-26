@@ -15,8 +15,10 @@ use brain_store::history_removal::{
     RemovalTarget,
 };
 use brain_store::source_repo;
-use brain_store::wiki_repo::{self, NewRendering, NewRevision, QuoteRef};
+use brain_store::wiki_repo::{self, NewRendering, NewRevision, QuoteRef, Recorded};
+use brain_store::StoreError;
 use common::fixtures::*;
+use common::opinions::*;
 use common::replicas::{replica, sync};
 use common::{TestDb, DEVICE, OTHER_DEVICE};
 
@@ -207,4 +209,54 @@ fn a_version_the_other_device_fetched_by_itself_is_erased() {
 
     assert_nothing_left(&a);
     assert_removed(&a, 100);
+}
+
+#[test]
+fn a_late_draft_that_repeats_a_removed_revision_is_erased() {
+    let (a, version) = seeded();
+    add_opinion(&a, version, 1, "Erste Fassung.", "Anna");
+    let b = replica("late-draft");
+    sync(&a, &b);
+    let first = correct_opinion(&a, 1, 9_001, "Zweite Fassung.", "Anna");
+    remove(&a, RemovalTarget::ClaimRevision(first));
+    // Both support the claim: one as the other device still knows it, one as it reads now.
+    let late = add_opinion(&b, version, 2, "Erste Fassung.", "Anna");
+    let current = add_opinion(&a, version, 3, "Zweite Fassung.", "Anna");
+    let attached = Recorded::AttachedSupport { to: claim_id(1) };
+    assert_eq!([late, current], [attached.clone(), attached]);
+    sync(&b, &a);
+    assert!(has_draft(&a, 2), "its text arrived");
+
+    apply(&a, &MemoryBlobs::new(), DEVICE);
+    sync(&a, &b);
+    apply(&b, &MemoryBlobs::new(), OTHER_DEVICE);
+
+    for test in [&a, &b] {
+        assert_eq!([1, 2, 3].map(|n| has_draft(test, n)), [false, false, true]);
+        assert_eq!(test.rows("proposal_payload_removal"), 2);
+    }
+}
+
+#[test]
+fn words_written_anew_after_the_removal_are_emptied_again() {
+    for refill in [
+        "check_results = json_set(check_results, '$.released_over', json('[[\"Schwerefeld\"]]'))",
+        "rejection_reason = 'Schwerefeld'",
+    ] {
+        let (a, b, _) = removed_on_one();
+        b.write(|tx| {
+            tx.execute(&format!("UPDATE proposal SET {refill}"), &[])
+                .map_err(StoreError::from)
+        })
+        .unwrap();
+        sync(&b, &a);
+        let refilled = "SELECT count(*) FROM proposal
+                        WHERE check_results || coalesce(rejection_reason, '') LIKE '%Schwerefeld%'";
+        assert_eq!(a.count(refilled, &[]), 1, "its text arrived");
+
+        apply(&a, &MemoryBlobs::new(), DEVICE);
+
+        assert_eq!(a.count(refilled, &[]), 0, "{refill}");
+        assert_nothing_left(&a);
+    }
 }

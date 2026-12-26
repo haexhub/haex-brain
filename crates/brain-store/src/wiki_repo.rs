@@ -44,6 +44,7 @@ pub use page_text::{
     append_page_version, current_text, heads, page_version, page_versions, NewPageVersion,
     StoredPageVersion,
 };
+pub(crate) use proposals::drafts_of_removed_revisions;
 pub use proposals::{proposals, recorded_intake, MadeBy, RecordedIntake, StoredProposal};
 pub use quote_checks::{add_quote_check, quote_checks, NewQuoteCheck, StoredQuoteCheck};
 pub use quotes::{

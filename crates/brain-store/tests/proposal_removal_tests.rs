@@ -4,12 +4,14 @@
 mod common;
 
 use brain_core::actor::Actor;
+use brain_core::claim::{FactRelease, PartialDate, Position};
 use brain_core::intake::{Content, Stage};
 use brain_core::ports_fakes::MemoryBlobs;
 use brain_store::db::Transactions;
 use brain_store::history_removal::{remove_permanently, OwnerRemoval, RemovalTarget};
-use brain_store::wiki_repo::{self, Author, NewRevision};
+use brain_store::wiki_repo::{self, Author, NewRevision, Recorded};
 use common::fixtures::*;
+use common::opinions::*;
 use common::{TestDb, DEVICE};
 use uuid::Uuid;
 
@@ -136,4 +138,96 @@ fn removing_the_first_revision_of_a_claim_removes_its_content_from_the_creating_
         payload(&test, unrelated).contains("0.5"),
         "the proposal of another claim is untouched"
     );
+}
+
+#[test]
+fn a_removed_revision_takes_the_drafts_that_repeat_it_and_leaves_the_others() {
+    let (test, version) = seeded();
+    let attached = Recorded::AttachedSupport { to: claim_id(1) };
+    add_opinion(&test, version, 1, "Erste Fassung.", "Anna");
+    let first = correct_opinion(&test, 1, 9_001, "Zweite Fassung.", "Anna");
+    assert_eq!(
+        add_opinion(&test, version, 2, "Zweite Fassung.", "Anna"),
+        attached
+    );
+    let second = correct_opinion(&test, 1, 9_002, "Dritte Fassung.", "Anna");
+    assert_eq!(
+        add_opinion(&test, version, 3, "Dritte Fassung.", "Anna"),
+        attached
+    );
+    let left = |test: &TestDb| [1, 2, 3].map(|n| has_draft(test, n));
+
+    remove(&test, RemovalTarget::ClaimRevision(second));
+    assert_eq!(left(&test), [true, false, true]);
+    assert_eq!(
+        test.one::<String>(
+            "SELECT removed_content_id FROM proposal_payload_removal",
+            &[]
+        ),
+        second.to_string()
+    );
+
+    remove(&test, RemovalTarget::ClaimRevision(first));
+    assert_eq!(left(&test), [false, false, true]);
+}
+
+#[test]
+fn a_draft_stays_while_another_revision_says_the_same() {
+    let (test, version) = seeded();
+    add_opinion(&test, version, 1, "Erste Fassung.", "Anna");
+    let first = correct_opinion(&test, 1, 9_001, "Zweite Fassung.", "Anna");
+    correct_opinion(&test, 1, 9_002, "Erste Fassung.", "Anna");
+
+    remove(&test, RemovalTarget::ClaimRevision(first));
+
+    assert!(has_draft(&test, 1));
+}
+
+#[test]
+fn a_draft_with_a_removed_holder_or_date_goes_although_the_words_stay() {
+    let date = PartialDate {
+        year: 2020,
+        month: None,
+        day: None,
+    };
+    for (holder, given_on) in [("Ben", None), ("Anna", Some(date))] {
+        let (test, version) = seeded();
+        add_opinion(&test, version, 1, "Erste Fassung.", "Anna");
+        let position = Position {
+            holder: holder.into(),
+            given_on,
+        };
+        let first = correct_to(&test, 1, 9_001, "Erste Fassung.", &position);
+
+        remove(&test, RemovalTarget::ClaimRevision(first));
+
+        assert!(!has_draft(&test, 1), "{position:?}");
+    }
+}
+
+#[test]
+fn the_failed_checks_of_a_proposal_go_with_its_draft() {
+    let (test, version) = seeded();
+    let mut released = draft(version, 100, Content::Structured(pendulum(0.6)));
+    released.release = FactRelease::UserReleased;
+    record(&test, 1, &integrated(version, released, &[])).unwrap();
+    let wrong = draft(version, 101, Content::Structured(pendulum(0.7)));
+    let rejected = check(version, wrong, &[]);
+    assert_eq!(rejected.stage(), Stage::Rejected);
+    record(&test, 2, &rejected).unwrap();
+    let before = [1, 2].map(|n| identity(&test, uuid(n)));
+    let checks = |n: u128| -> String {
+        test.one(
+            "SELECT check_results || coalesce(rejection_reason, '') FROM proposal WHERE id = ?1",
+            &[&uuid(n).to_string()],
+        )
+    };
+    assert!(checks(1).contains("0.6"), "precondition: {}", checks(1));
+    assert!(checks(2).contains("0.7"), "precondition: {}", checks(2));
+
+    remove(&test, RemovalTarget::SourceVersion(version));
+
+    assert!(!checks(1).contains("0.6"), "{}", checks(1));
+    assert!(!checks(2).contains("0.7"), "{}", checks(2));
+    assert_eq!([1, 2].map(|n| identity(&test, uuid(n))), before);
 }

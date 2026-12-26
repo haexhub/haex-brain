@@ -13,6 +13,7 @@ use super::{
 use crate::codec::from_json;
 use crate::db::{Query, Transactions};
 use crate::error::StoreResult;
+use crate::wiki_repo::drafts_of_removed_revisions;
 use brain_core::actor::Actor;
 
 /// The removed versions that have rows again. A device that fetched the same version by itself,
@@ -53,13 +54,22 @@ const OUTPUTS_TO_REMOVE: &str = "
                 AND d.explanation <> ''))
     ORDER BY 1, 2";
 
+/// The scrubbed proposals that hold content again: another device decided on one before it knew of
+/// the removal, and wrote its check results anew.
+const REFILLED_PROPOSALS: &str = "
+    SELECT p.id, min(removal.removed_content_id) FROM proposal p
+    JOIN proposal_payload_removal removal ON removal.proposal_id = p.id
+    WHERE p.claim_draft <> '{}' OR p.rejection_reason <> 'removed'
+       OR json_type(p.check_results, '$.released_over') IS NOT NULL
+    GROUP BY p.id ORDER BY p.id";
+
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Late {
     versions: Vec<String>,
     /// Each with its extraction.
     quotes: Vec<(String, String)>,
     renderings: Vec<String>,
-    /// Each with the removed version it was drawn from.
+    /// Each with the removed version it was drawn from, or the removed revision it repeats.
     proposals: Vec<(String, String)>,
     /// Each with the removal it follows.
     outputs: Vec<(String, String)>,
@@ -83,6 +93,8 @@ fn find(db: &mut impl Query) -> StoreResult<Late> {
             }
         }
     }
+    proposals.extend(drafts_of_removed_revisions(db)?);
+    proposals.extend(db.query_map(REFILLED_PROPOSALS, &[], pair)?);
     Ok(Late {
         versions: db.query_map(VERSIONS_WITH_ROWS, &[], id)?,
         quotes: db.query_map(QUOTES_OF_REMOVED_EXTRACTIONS, &[], pair)?,
@@ -114,8 +126,8 @@ pub(super) fn remove_late_rows(db: &impl Transactions) -> StoreResult<()> {
         for rendering in &late.renderings {
             tx.execute("DELETE FROM rendering WHERE id = ?1", &[rendering])?;
         }
-        for (proposal, version) in &late.proposals {
-            scrub_proposal_payload(tx, proposal, version)?;
+        for (proposal, removed) in &late.proposals {
+            scrub_proposal_payload(tx, proposal, removed)?;
         }
         for (record, content) in &late.outputs {
             as_removed(tx, content, |tx, request| {
