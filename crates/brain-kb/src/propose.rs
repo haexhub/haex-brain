@@ -19,7 +19,7 @@
 use std::collections::BTreeSet;
 
 use brain_core::actor::Actor;
-use brain_core::claim::{ClaimType, FactRelease, Position};
+use brain_core::claim::{ClaimType, FactRelease, Position, StructuredValue};
 use brain_core::conflict::{Candidate, Finding};
 use brain_core::ids::{ClaimId, PageId, QuoteId, SourceExtractionId};
 use brain_core::intake::{
@@ -32,7 +32,7 @@ use brain_store::db::{CrdtTransaction, Transactions};
 use brain_store::fts;
 use brain_store::history_removal::RemovalTarget;
 use brain_store::model_repo::add_model_record_inputs;
-use brain_store::wiki_repo::{self, IntakeRecord, QuoteEvidence, Recorded};
+use brain_store::wiki_repo::{self, IntakeRecord, QuoteEvidence, Recorded, StoredPage};
 use uuid::Uuid;
 
 use crate::access::require_propose;
@@ -112,7 +112,45 @@ pub fn propose(
     actor: &Actor,
     input: ProposalInput,
 ) -> KbResult<ProposalOutcome> {
-    propose_with(db, env, actor, input, &ModelShare::default())
+    let fetched = FetchedProposal::fetch(db, env, actor, input)?;
+    propose_with(db, env, actor, fetched, &ModelShare::default())
+}
+
+/// A proposal whose cited sources are fetched and recorded. A model is asked about it only now:
+/// what it answers then names the sources, however the proposal ends (FR-061).
+pub struct FetchedProposal {
+    input: ProposalInput,
+    page: StoredPage,
+    cited: Vec<Cited>,
+}
+
+impl FetchedProposal {
+    pub fn fetch(
+        db: &impl Transactions,
+        env: &Env<'_>,
+        actor: &Actor,
+        input: ProposalInput,
+    ) -> KbResult<Self> {
+        require_propose(actor, "propose")?;
+        let page = db.read(|r| wiki_repo::page(r, input.page))?;
+        for quote in &input.quotes {
+            env.vocabulary.language(&quote.language)?;
+        }
+        let cited = fetch_sources(db, env, &input.quotes)?;
+        Ok(Self { input, page, cited })
+    }
+
+    pub fn input(&self) -> &ProposalInput {
+        &self.input
+    }
+
+    /// Puts the content into a structure and changes nothing else. A fact holds whoever states it,
+    /// so only a position keeps its holder.
+    pub fn structure(&mut self, mut value: StructuredValue) {
+        let holder = self.input.position.take();
+        value.position = holder.filter(|_| self.input.ty.is_position_type());
+        self.input.content = Content::Structured(value);
+    }
 }
 
 /// [`propose`] with what models contributed. Refused when one of the outputs was permanently
@@ -121,15 +159,11 @@ pub fn propose_with(
     db: &impl Transactions,
     env: &Env<'_>,
     actor: &Actor,
-    input: ProposalInput,
+    fetched: FetchedProposal,
     share: &ModelShare,
 ) -> KbResult<ProposalOutcome> {
     require_propose(actor, "propose")?;
-    let page = db.read(|r| -> KbResult<_> { Ok(wiki_repo::page(r, input.page)?) })?;
-    for quote in &input.quotes {
-        env.vocabulary.language(&quote.language)?;
-    }
-    let cited = fetch_sources(db, env, &input.quotes)?;
+    let FetchedProposal { input, page, cited } = fetched;
     let materials: Vec<SourceMaterial<'_>> = cited
         .iter()
         .map(|c| SourceMaterial {
@@ -233,8 +267,8 @@ pub fn propose_with(
     })
 }
 
-/// Names the claim and the cited sources as content of every output in `share`: neither was known
-/// when the model was called.
+/// Names the claim and the cited sources as content of every output in `share`: the claim was not
+/// stored yet when the model was called.
 fn name_origins(
     tx: &mut CrdtTransaction<'_>,
     share: &ModelShare,

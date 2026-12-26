@@ -169,6 +169,15 @@ fn a_text_the_user_releases_as_a_fact_keeps_its_words() {
 }
 
 #[test]
+fn a_source_that_cannot_be_fetched_reaches_no_model() {
+    let lab = Lab::new();
+    let mut input = lab.text("Text.");
+    input.quotes[0].source = text_source("notes/verboten.txt");
+    assert!(lab.propose(&Actor::User, input, &[MASS]).is_err());
+    assert_eq!(lab.purposes(), [""; 0]);
+}
+
+#[test]
 fn a_failed_call_proposes_nothing() {
     let lab = Lab::new();
     let failed = lab.propose(&Actor::User, lab.text("Text."), &[]);

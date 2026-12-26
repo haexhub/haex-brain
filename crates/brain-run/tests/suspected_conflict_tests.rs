@@ -118,12 +118,12 @@ fn numbers_nobody_asked_about_and_an_empty_list_raise_nothing() {
 fn the_claims_most_like_the_new_one_are_asked_about_first_and_at_most_twenty() {
     let lab = Lab::new();
     for n in 0..21 {
-        let mut input = lab.text(&format!("Aussage {n} über etwas."));
+        let mut input = lab.text(&format!("Das Ding {n} ist schwer."));
         input.release = FactRelease::UserReleased;
         integrate(&lab.test, &lab.world, input);
     }
     let pendulum = integrate(&lab.test, &lab.world, pendulum(lab.page));
-    let input = lab.text("Pendel mass kg");
+    let input = lab.text("Das Pendel ist schwer.");
     let outcome = lab
         .propose(&Actor::User, input, &["null", CONFLICT])
         .unwrap();
@@ -192,13 +192,17 @@ fn the_explanation_goes_with_either_claim_and_the_disagreement_stays() {
 
 /// The second call fails, so nothing is proposed; the first output still repeats the quote.
 #[test]
-fn an_output_goes_with_a_known_source_also_when_nothing_was_proposed() {
+fn an_output_goes_with_a_new_source_also_when_nothing_was_proposed() {
     let lab = Lab::new();
-    integrate(&lab.test, &lab.world, pendulum(lab.page));
+    integrate(&lab.test, &lab.world, cart(&lab.world, lab.page));
     let failed = lab.propose(&Actor::User, lab.text("Das Pendel wiegt viel."), &["null"]);
     assert!(failed.is_err());
     let record: String = lab.test.one("SELECT id FROM model_record", &[]);
-    let version: String = lab.test.one("SELECT id FROM source_version", &[]);
+    let version: String = lab.test.one(
+        "SELECT v.id FROM source_version v JOIN source s ON s.id = v.source_id
+         WHERE s.locator = ?1",
+        &[&LOCATOR],
+    );
     lab.remove(version.parse().unwrap());
     assert!(lab.is_removed(record.parse().unwrap()));
 }

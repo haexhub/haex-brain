@@ -5,21 +5,23 @@
 //!
 //! An answer can fill in the structure of the claim and nothing else: page, sources, quotes, frames,
 //! holder and release stay as the caller gave them (FR-029). An answer in any other form is left
-//! out and named in the outcome. A failed call is an error, and nothing is proposed then.
+//! out and named in the outcome. A failed call is an error, and nothing is proposed then. The
+//! sources are fetched before the first call, so that every output names them.
 
 mod answers;
 mod prompts;
 
-use std::collections::BTreeSet;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
 
 use brain_core::actor::Actor;
 use brain_core::claim::{ClaimKind, FactRelease};
 use brain_core::ids::ClaimId;
 use brain_core::intake::Content;
 use brain_core::validate::check_rendering;
-use brain_kb::access::{require_own, require_propose};
+use brain_kb::access::require_own;
 use brain_kb::propose::{
-    propose_with, ModelShare, ProposalInput, ProposalOutcome, SuspectedConflict,
+    propose_with, FetchedProposal, ModelShare, ProposalInput, ProposalOutcome, SuspectedConflict,
 };
 use brain_kb::{Env, KbError};
 use brain_store::db::{Query, Transactions};
@@ -36,6 +38,9 @@ use crate::untrusted::Framed;
 
 /// The most claims a model is asked to compare the new one with.
 const COMPARED_LIMIT: usize = 20;
+
+/// What a word counts that only one claim has.
+const WORD_WEIGHT: usize = 1_000_000;
 
 pub struct IntakeRunner<'a, D> {
     pub db: &'a D,
@@ -69,25 +74,19 @@ impl<D: Transactions> IntakeRunner<'_, D> {
     /// of the model; an agent's stays the agent's, or a model could lift it past the checks that
     /// keep an agent from integrating (FR-090). A structure the checks refuse is a rejected
     /// proposal: the caller can still propose the text itself.
-    pub fn propose(&self, caller: &Actor, mut input: ProposalInput) -> RunResult<IntakeOutcome> {
-        require_propose(caller, "propose")?;
+    pub fn propose(&self, caller: &Actor, input: ProposalInput) -> RunResult<IntakeOutcome> {
+        let mut fetched = FetchedProposal::fetch(self.db, self.env, caller, input)?;
         let mut actor = caller.clone();
         let mut share = ModelShare::default();
         let mut structured = false;
         let mut unusable = Vec::new();
+        let input = fetched.input();
         if let (Content::FreeText(text), FactRelease::None) = (&input.content, input.release) {
-            let record = self
-                .model
-                .complete(&self.structure_request(text, &input)?)?;
+            let record = self.model.complete(&self.structure_request(text, input)?)?;
             share.records.push(record.id);
             match answers::structure(&record.output) {
-                Ok(Some(mut value)) => {
-                    // A fact holds whoever states it, so only a position keeps its holder.
-                    value.position = input
-                        .position
-                        .take()
-                        .filter(|_| input.ty.is_position_type());
-                    input.content = Content::Structured(value);
+                Ok(Some(value)) => {
+                    fetched.structure(value);
                     structured = true;
                     if !matches!(caller, Actor::Agent { .. }) {
                         actor = Actor::Assistant {
@@ -99,10 +98,11 @@ impl<D: Transactions> IntakeRunner<'_, D> {
                 Err(_) => unusable.push(prompts::STRUCTURE.purpose),
             }
         }
+        let input = fetched.input();
         // An agent's claim is not integrated, so nothing could disagree with it; and an explanation
         // may repeat words the agent may not see (FR-076).
         if !matches!(caller, Actor::Agent { .. }) && !input.ty.is_position_type() {
-            if let Some((request, claims)) = self.conflict_request(&input)? {
+            if let Some((request, claims)) = self.conflict_request(input)? {
                 let record = self.model.complete(&request)?;
                 share.records.push(record.id);
                 match answers::conflicts(&record.output) {
@@ -119,7 +119,7 @@ impl<D: Transactions> IntakeRunner<'_, D> {
                 }
             }
         }
-        let proposal = propose_with(self.db, self.env, &actor, input, &share)?;
+        let proposal = propose_with(self.db, self.env, &actor, fetched, &share)?;
         Ok(IntakeOutcome {
             proposal,
             structured,
@@ -258,17 +258,31 @@ impl<D: Transactions> IntakeRunner<'_, D> {
         for quote in &input.quotes {
             asked.extend(words(&quote.text));
         }
-        // Those that share the most words come first, then by id: the same wiki gives the same
-        // question.
-        let mut ranked: Vec<_> = candidates
+        // Those that share the most telling words come first: a word counts less the more claims have
+        // it. Then by id, so that the same wiki gives the same question.
+        let compared: Vec<_> = candidates
             .into_iter()
             .map(|(id, revision)| {
                 let content = content_json(&revision.content);
-                let shared = words(&content.to_string()).intersection(&asked).count();
-                (usize::MAX - shared, id, revision.id, content)
+                let words = words(&content.to_string());
+                (id, revision.id, content, words)
             })
             .collect();
-        ranked.sort_by_key(|(rank, id, ..)| (*rank, *id));
+        let mut having: BTreeMap<&str, usize> = BTreeMap::new();
+        for word in compared.iter().flat_map(|(.., words)| words) {
+            *having.entry(word).or_default() += 1;
+        }
+        let likeness = |words: &BTreeSet<String>| -> usize {
+            let shared = words.intersection(&asked);
+            shared.map(|word| WORD_WEIGHT / having[word.as_str()]).sum()
+        };
+        let mut ranked: Vec<_> = compared
+            .iter()
+            .map(|(id, revision, content, words)| {
+                (Reverse(likeness(words)), *id, *revision, content)
+            })
+            .collect();
+        ranked.sort_by_key(|(likeness, id, ..)| (*likeness, *id));
         ranked.truncate(COMPARED_LIMIT);
         let numbered: Vec<Value> = ranked
             .iter()
@@ -289,13 +303,13 @@ impl<D: Transactions> IntakeRunner<'_, D> {
         );
         Ok(Some((
             request,
-            ranked.into_iter().map(|(_, id, ..)| id).collect(),
+            ranked.iter().map(|(_, id, ..)| *id).collect(),
         )))
     }
 }
 
-/// The versions stored of the cited sources: the text may be from any of them. The version the
-/// proposal fetches is named once it is stored.
+/// The versions stored of the cited sources, the one just fetched included: the text may be from
+/// any of them.
 fn known_versions(
     db: &mut impl Query,
     input: &ProposalInput,
