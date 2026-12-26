@@ -4,7 +4,7 @@
 mod common;
 
 use brain_core::actor::Actor;
-use brain_core::claim::FactRelease;
+use brain_core::claim::{FactRelease, PartialDate, Position};
 use brain_core::intake::{Content, Stage};
 use brain_core::ports_fakes::MemoryBlobs;
 use brain_store::db::Transactions;
@@ -184,14 +184,25 @@ fn a_draft_stays_while_another_revision_says_the_same() {
 }
 
 #[test]
-fn a_draft_that_names_a_removed_holder_goes_although_the_words_stay() {
-    let (test, version) = seeded();
-    add_opinion(&test, version, 1, "Erste Fassung.", "Anna");
-    let first = correct_opinion(&test, 1, 9_001, "Erste Fassung.", "Ben");
+fn a_draft_with_a_removed_holder_or_date_goes_although_the_words_stay() {
+    let date = PartialDate {
+        year: 2020,
+        month: None,
+        day: None,
+    };
+    for (holder, given_on) in [("Ben", None), ("Anna", Some(date))] {
+        let (test, version) = seeded();
+        add_opinion(&test, version, 1, "Erste Fassung.", "Anna");
+        let position = Position {
+            holder: holder.into(),
+            given_on,
+        };
+        let first = correct_to(&test, 1, 9_001, "Erste Fassung.", &position);
 
-    remove(&test, RemovalTarget::ClaimRevision(first));
+        remove(&test, RemovalTarget::ClaimRevision(first));
 
-    assert!(!has_draft(&test, 1));
+        assert!(!has_draft(&test, 1), "{position:?}");
+    }
 }
 
 #[test]

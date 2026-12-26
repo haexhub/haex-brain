@@ -238,23 +238,25 @@ fn a_late_draft_that_repeats_a_removed_revision_is_erased() {
 }
 
 #[test]
-fn check_results_written_anew_after_the_removal_are_emptied_again() {
-    let (a, b, _) = removed_on_one();
-    b.write(|tx| {
-        tx.execute(
-            "UPDATE proposal SET check_results =
-                 json_set(check_results, '$.released_over', json('[[\"Schwerefeld\"]]'))",
-            &[],
-        )
-        .map_err(StoreError::from)
-    })
-    .unwrap();
-    sync(&b, &a);
-    let refilled = "SELECT count(*) FROM proposal WHERE check_results LIKE '%Schwerefeld%'";
-    assert_eq!(a.count(refilled, &[]), 1, "its text arrived");
+fn words_written_anew_after_the_removal_are_emptied_again() {
+    for refill in [
+        "check_results = json_set(check_results, '$.released_over', json('[[\"Schwerefeld\"]]'))",
+        "rejection_reason = 'Schwerefeld'",
+    ] {
+        let (a, b, _) = removed_on_one();
+        b.write(|tx| {
+            tx.execute(&format!("UPDATE proposal SET {refill}"), &[])
+                .map_err(StoreError::from)
+        })
+        .unwrap();
+        sync(&b, &a);
+        let refilled = "SELECT count(*) FROM proposal
+                        WHERE check_results || coalesce(rejection_reason, '') LIKE '%Schwerefeld%'";
+        assert_eq!(a.count(refilled, &[]), 1, "its text arrived");
 
-    apply(&a, &MemoryBlobs::new(), DEVICE);
+        apply(&a, &MemoryBlobs::new(), DEVICE);
 
-    assert_eq!(a.count(refilled, &[]), 0);
-    assert_nothing_left(&a);
+        assert_eq!(a.count(refilled, &[]), 0, "{refill}");
+        assert_nothing_left(&a);
+    }
 }

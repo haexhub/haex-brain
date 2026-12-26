@@ -32,6 +32,10 @@ pub fn add_opinion(
 
 /// Corrects claim `claim` to these words and this holder; the id of the revision it replaced.
 pub fn correct_opinion(test: &TestDb, claim: u128, n: u128, text: &str, holder: &str) -> Uuid {
+    correct_to(test, claim, n, text, &held_by(holder))
+}
+
+pub fn correct_to(test: &TestDb, claim: u128, n: u128, text: &str, position: &Position) -> Uuid {
     let claim_id = claim_id(claim);
     let replaced = test
         .read(|db| wiki_repo::current_revision(db, claim_id))
@@ -47,7 +51,7 @@ pub fn correct_opinion(test: &TestDb, claim: u128, n: u128, text: &str, holder: 
                 claim_id,
                 parent: Some(replaced),
                 content: &Content::FreeText(text.to_owned()),
-                position: Some(&held_by(holder)),
+                position: Some(position),
                 author: wiki_repo::Author::User,
                 reason: "corrected",
                 at: at(2_000_000 + n as i64),

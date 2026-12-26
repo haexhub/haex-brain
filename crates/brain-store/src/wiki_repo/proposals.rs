@@ -178,7 +178,8 @@ fn repeats_removed(
     Ok(has_removed && !is_in_history(db, claim, draft)?)
 }
 
-/// Whether a revision that was not removed says what the draft says, held by the same person.
+/// Whether a revision that was not removed says what the draft says, held by the same person on the
+/// same date: a holder or a date that only a removed revision had is removed content too.
 fn is_in_history(db: &mut impl Query, claim: ClaimId, draft: &Draft) -> StoreResult<bool> {
     Ok(revisions(db, claim)?.iter().any(|revision| {
         revision.content == draft.content
@@ -188,7 +189,8 @@ fn is_in_history(db: &mut impl Query, claim: ClaimId, draft: &Draft) -> StoreRes
 
 /// The proposals of claims with a removed revision whose draft no remaining revision repeats, each
 /// with such a removed revision. What a removed revision said is gone, so a draft that only differs
-/// from the remaining ones counts as a copy of it.
+/// from the remaining ones counts as a copy of it. A device decides by the history it has: one that
+/// removes before it receives an equal revision clears the draft for good, and the claim keeps the text.
 pub(crate) fn drafts_of_removed_revisions(
     db: &mut impl Query,
 ) -> StoreResult<Vec<(String, String)>> {
