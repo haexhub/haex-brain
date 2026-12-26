@@ -17,9 +17,11 @@ use rusqlite::Connection;
 const LAST_INLINE: u32 = 4;
 
 /// Synchronised tables that later migrations add; an upgrade has nothing to keep in them.
-const ADDED: [&str; 4] = [
+const ADDED: [&str; 6] = [
     "disagreement",
     "disagreement_settlement",
+    "model_identity",
+    "model_record",
     "user_position",
     "user_position_claim",
 ];
@@ -265,6 +267,10 @@ fn shipped_migrations_keep_their_content() {
         (
             "0010_disagreements.sql",
             "d7ab022786790386b62ca0df6860ca409459f8d76dbad3d977249802c7f9e234",
+        ),
+        (
+            "0011_model_records.sql",
+            "a5b53b58148d1828215affb54c37cd93518fc5ef64943ad5569e6574c86856a4",
         ),
     ];
     let mut conn = Connection::open_in_memory().unwrap();
