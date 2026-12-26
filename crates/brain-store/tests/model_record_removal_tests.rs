@@ -297,6 +297,32 @@ fn an_output_that_arrives_after_the_removal_is_removed_then() {
     assert_eq!(a.rows("rendering"), 0);
 }
 
+/// A sync can bring the marker of a record before the content it was given.
+#[test]
+fn a_marked_output_goes_before_its_inputs_arrive() {
+    let (test, version) = seeded();
+    let (_, second) = two_revisions(&test, version, 100);
+    for n in [1, 2] {
+        add(&test, &made_from(n, []));
+        add_rendering(&test, 10 + n, second, Some(n));
+    }
+    test.write(|tx| {
+        tx.execute(
+            "INSERT INTO removed_content (id, kind, removed_at, reason)
+             SELECT ?1, 'model_record', at, 'asked' FROM model_record WHERE id = ?1",
+            &[&uuid(1).to_string()],
+        )?;
+        Ok::<_, StoreError>(())
+    })
+    .unwrap();
+
+    apply(&test);
+
+    assert_removed(&test, 1);
+    assert_eq!(output(&test, 2), "Ausgabe 2");
+    assert_eq!(test.rows("rendering"), 1);
+}
+
 /// The markers of one record, or of one version, differ when each device had its own reason.
 #[test]
 fn removals_on_two_devices_with_different_reasons_still_sync() {
