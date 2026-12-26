@@ -7,6 +7,7 @@
 //! source and refused, which is safe.
 
 use brain_kb::view::QUOTED_NOTE;
+use brain_store::history_removal::RemovalTarget;
 use serde::Serialize;
 
 #[cfg(test)]
@@ -68,19 +69,35 @@ const SPEAKER_LIMIT: usize = 64;
 /// Text of others as a model may read it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
-pub struct Framed(String);
+pub struct Framed {
+    text: String,
+    #[serde(skip)]
+    made_from: Vec<RemovalTarget>,
+}
 
 impl Framed {
-    /// Frames `text`; `name` is how the instructions refer to it.
-    pub fn new(name: &'static str, text: &str) -> Self {
+    /// Frames `text`; `name` is how the instructions refer to it. `made_from` is every content the
+    /// text holds something of, also when it is stored only later: the model's output goes when one
+    /// of them is permanently removed (FR-061). For an earlier output it is the `made_from` of its
+    /// record; it is empty only for what comes from no such content, such as the user's question.
+    pub fn new(
+        name: &'static str,
+        text: &str,
+        made_from: impl IntoIterator<Item = RemovalTarget>,
+    ) -> Self {
         let text = clean(text);
-        Self(format!(
-            "<{FRAME} name=\"{name}\" note=\"{QUOTED_NOTE}\">\n{text}\n</{FRAME}>"
-        ))
+        Self {
+            text: format!("<{FRAME} name=\"{name}\" note=\"{QUOTED_NOTE}\">\n{text}\n</{FRAME}>"),
+            made_from: made_from.into_iter().collect(),
+        }
     }
 
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.text
+    }
+
+    pub fn made_from(&self) -> &[RemovalTarget] {
+        &self.made_from
     }
 }
 

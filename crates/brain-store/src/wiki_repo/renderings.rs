@@ -6,7 +6,8 @@ use uuid::Uuid;
 
 use crate::codec::uuid;
 use crate::db::Query;
-use crate::error::StoreResult;
+use crate::error::{StoreError, StoreResult};
+use crate::history_removal::{resolve, Reference, RemovedKind};
 
 #[derive(Debug, Clone)]
 pub struct NewRendering<'a> {
@@ -29,16 +30,33 @@ pub struct StoredRendering {
     pub model_record_id: Option<String>,
 }
 
+/// Refused when the revision or the model output it was made from is removed: the caller may
+/// still hold the removed text.
 pub fn add_rendering(
     tx: &mut CrdtTransaction<'_>,
     rendering: &NewRendering<'_>,
 ) -> StoreResult<()> {
+    let revision = rendering.revision_id.to_string();
+    let made_from = [
+        Some(("claim revision", RemovedKind::ClaimRevision, &*revision)),
+        rendering
+            .model_record_id
+            .map(|record| ("model record", RemovedKind::ModelRecord, record)),
+    ];
+    for (what, kind, id) in made_from.into_iter().flatten() {
+        if let Reference::Removed(_) = resolve(tx, kind, id)? {
+            return Err(StoreError::Removed {
+                what,
+                id: id.to_owned(),
+            });
+        }
+    }
     tx.execute(
         "INSERT INTO rendering (id, claim_revision_id, text, language, machine_made, model_record_id)
          VALUES (?1, ?2, ?3, ?4, 1, ?5)",
         params![
             rendering.id.to_string(),
-            rendering.revision_id.to_string(),
+            revision,
             rendering.text,
             rendering.language,
             rendering.model_record_id,

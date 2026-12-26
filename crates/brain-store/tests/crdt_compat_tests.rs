@@ -51,6 +51,8 @@ const MUTABLE: &[(&str, &[&str])] = &[
         "proposal",
         &["stage", "check_results", "rejection_reason", "claim_id"],
     ),
+    // Likewise; see `model_record_removal_tests.rs`.
+    ("removed_content", &["removed_at", "reason"]),
     (
         "source",
         &[

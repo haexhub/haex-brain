@@ -13,6 +13,7 @@
 
 mod apply;
 mod late;
+mod model_output;
 mod page_version;
 
 use brain_core::ids::{
@@ -36,7 +37,8 @@ pub use apply::{apply_pending_removals, ApplyReport};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemovedMarker {
     pub id: String,
-    /// What was removed: `source_version`, `source_extraction`, `quote`, `claim_revision` or `page_version`.
+    /// What was removed: `source_version`, `source_extraction`, `quote`, `claim_revision`,
+    /// `page_version` or `model_record`.
     pub kind: String,
     pub removed_at: Timestamp,
     pub reason: String,
@@ -74,6 +76,8 @@ pub enum RemovedKind {
     Quote,
     ClaimRevision,
     PageVersion,
+    /// The output of a model call; it goes with the content it was made from.
+    ModelRecord,
 }
 
 impl RemovedKind {
@@ -84,6 +88,7 @@ impl RemovedKind {
             Self::Quote => "quote",
             Self::ClaimRevision => "claim_revision",
             Self::PageVersion => "page_version",
+            Self::ModelRecord => "model_record",
         }
     }
 
@@ -166,7 +171,8 @@ pub fn dangling_references(db: &mut impl Query) -> StoreResult<Vec<DanglingRefer
     Ok(found)
 }
 
-#[derive(Debug, Clone, Copy)]
+/// Content the owner can remove permanently. What is made from it names it, to go with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RemovalTarget {
     /// A source version with its extractions, quotes and quote checks and, once no other full
     /// copy holds them, the files of its full copy.
@@ -175,6 +181,24 @@ pub enum RemovalTarget {
     ClaimRevision(Uuid),
     /// An earlier version of a page's text. A head cannot be removed.
     PageVersion(PageVersionId),
+}
+
+impl RemovalTarget {
+    pub fn kind(self) -> RemovedKind {
+        match self {
+            Self::SourceVersion(_) => RemovedKind::SourceVersion,
+            Self::ClaimRevision(_) => RemovedKind::ClaimRevision,
+            Self::PageVersion(_) => RemovedKind::PageVersion,
+        }
+    }
+
+    pub fn id(self) -> Uuid {
+        match self {
+            Self::SourceVersion(id) => id.as_uuid(),
+            Self::ClaimRevision(id) => id,
+            Self::PageVersion(id) => id.as_uuid(),
+        }
+    }
 }
 
 /// The explicit owner action. Only the user may remove content permanently (FR-061).
@@ -288,16 +312,21 @@ pub fn remove_permanently(
     if request.reason.trim().is_empty() {
         return Err(invalid("reason", "a removal needs a reason"));
     }
-    let (removed, hashes) = db.write(|tx| {
+    let (removed, hashes) = db.write(|tx| -> StoreResult<_> {
         require_device(tx, device)?;
-        match target {
-            RemovalTarget::SourceVersion(id) => remove_source_version(tx, request, id),
-            RemovalTarget::ClaimRevision(id) => Ok((remove_revision(tx, request, id)?, Vec::new())),
-            RemovalTarget::PageVersion(id) => Ok((
+        let (mut removed, hashes) = match target {
+            RemovalTarget::SourceVersion(id) => remove_source_version(tx, request, id)?,
+            RemovalTarget::ClaimRevision(id) => (remove_revision(tx, request, id)?, Vec::new()),
+            RemovalTarget::PageVersion(id) => (
                 page_version::remove_page_version(tx, request, id)?,
                 Vec::new(),
-            )),
-        }
+            ),
+        };
+        let content = target.id().to_string();
+        removed.extend(model_output::remove_outputs_made_from(
+            tx, request, &content,
+        )?);
+        Ok((removed, hashes))
     })?;
     let files = apply::apply_hashes(db, blobs, device, request.at, &hashes)?;
     Ok(RemovalOutcome { removed, files })

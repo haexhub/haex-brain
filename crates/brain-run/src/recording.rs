@@ -43,6 +43,11 @@ impl<D: Transactions> RecordedModel for Recording<'_, D> {
             identity: answer.identity,
             settings: serde_json::to_value(request.settings).expect("settings have a JSON form"),
             input_fingerprint,
+            made_from: request
+                .data
+                .iter()
+                .flat_map(|data| data.made_from().iter().copied())
+                .collect(),
             output: answer.text,
             at: self.clock.now(),
         };
@@ -52,6 +57,8 @@ impl<D: Transactions> RecordedModel for Recording<'_, D> {
 }
 
 /// Serves the records of an earlier run. It has no model, so it cannot make a live call.
+/// It holds the outputs it was given: read the records for each replay, since a permanent removal
+/// does not reach the ones already read.
 #[derive(Debug)]
 pub struct Replay(Mutex<Vec<ModelRecord>>);
 
