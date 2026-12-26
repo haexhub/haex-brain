@@ -4,35 +4,20 @@
 mod common;
 
 use brain_core::actor::{AccessLevel, Actor};
-use brain_core::claim::{Claim, ClaimStatus, ClaimType, EvidenceStatus, Position};
+use brain_core::claim::{Claim, ClaimStatus, EvidenceStatus};
 use brain_core::conflict::{Decision, Disagreement, Finding, Status};
 use brain_core::credibility::Level;
 use brain_core::ids::{ClaimId, PageId};
 use brain_core::intake::{Check, Content, Stage};
 use brain_kb::decide::{decide, dismiss};
 use brain_kb::json::{disagreements_json, finding_json, proposal_json, viewpoints_json};
-use brain_kb::propose::{propose, ProposalInput, ProposalOutcome};
+use brain_kb::propose::{propose, ProposalOutcome};
 use brain_kb::ratings::rate_source;
 use brain_kb::read::{disagreements, held_by, viewpoints, where_from};
 use brain_kb::{upkeep, KbError};
 use brain_store::db::Transactions;
 use brain_store::wiki_repo;
 use common::*;
-
-fn opinion(world: &World, page: PageId, locator: &str, holder: &str, text: &str) -> ProposalInput {
-    world.permit.allow(locator);
-    world.serve(locator, text);
-    let mut input = pendulum(page);
-    input.ty = ClaimType::Opinion;
-    input.content = Content::FreeText(text.to_owned());
-    input.position = Some(Position {
-        holder: holder.to_owned(),
-        given_on: None,
-    });
-    input.quotes[0].source = text_source(locator);
-    input.quotes[0].text = text.to_owned();
-    input
-}
 
 fn found(outcome: &ProposalOutcome) -> &Disagreement {
     match outcome.findings.as_slice() {

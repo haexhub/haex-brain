@@ -6,7 +6,7 @@
 use std::sync::OnceLock;
 
 use brain_core::actor::Actor;
-use brain_core::claim::{Atom, ClaimType, FactRelease, Measure, StructuredValue, Value};
+use brain_core::claim::{Atom, ClaimType, FactRelease, Measure, Position, StructuredValue, Value};
 use brain_core::credibility::Rules;
 use brain_core::freshness::FreshnessPolicy;
 use brain_core::ids::{ClaimId, PageId, PageVersionId};
@@ -220,6 +220,27 @@ pub fn weighed(world: &World, page: PageId, locator: &str, text: &str, kg: f64) 
     input.content = Content::Structured(mass(kg));
     input.quotes[0].source = text_source(locator);
     input.quotes[0].text = quote;
+    input
+}
+
+pub fn opinion(
+    world: &World,
+    page: PageId,
+    locator: &str,
+    holder: &str,
+    text: &str,
+) -> ProposalInput {
+    world.permit.allow(locator);
+    world.serve(locator, text);
+    let mut input = pendulum(page);
+    input.ty = ClaimType::Opinion;
+    input.content = Content::FreeText(text.to_owned());
+    input.position = Some(Position {
+        holder: holder.to_owned(),
+        given_on: None,
+    });
+    input.quotes[0].source = text_source(locator);
+    input.quotes[0].text = text.to_owned();
     input
 }
 

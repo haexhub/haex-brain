@@ -18,7 +18,7 @@ trap 'rm -rf "$tmp_dir"' EXIT
 vault_lock="${1:-}"
 if [[ -z "$vault_lock" ]]; then
     vault_lock="$tmp_dir/vault.lock"
-    curl -fsSL "$url" -o "$vault_lock"
+    curl -fsSL --retry 5 "$url" -o "$vault_lock"
 fi
 if [[ ! -r "$vault_lock" ]] || ! grep -qs '^name = ' "$vault_lock"; then
     echo "no readable locked packages in $vault_lock" >&2
