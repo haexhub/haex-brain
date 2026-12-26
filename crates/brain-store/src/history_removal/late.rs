@@ -39,7 +39,7 @@ const RENDERINGS_OF_REMOVED_REVISIONS: &str = "
     ORDER BY r.id";
 
 /// Each with the removed content the model was given, or with itself when it is marked already:
-/// its marker can arrive before what it was given, and a rendering of it later still.
+/// its marker can arrive before what it was given, and a rendering or an explanation later still.
 const OUTPUTS_TO_REMOVE: &str = "
     SELECT i.model_record_id, removed.id FROM model_record_input i
     JOIN model_record r ON r.id = i.model_record_id
@@ -48,7 +48,9 @@ const OUTPUTS_TO_REMOVE: &str = "
     UNION
     SELECT own.id, own.id FROM removed_content own WHERE own.kind = 'model_record' AND (
         EXISTS (SELECT 1 FROM model_record r WHERE r.id = own.id AND r.output <> '')
-     OR EXISTS (SELECT 1 FROM rendering WHERE rendering.model_record_id = own.id))
+     OR EXISTS (SELECT 1 FROM rendering WHERE rendering.model_record_id = own.id)
+     OR EXISTS (SELECT 1 FROM disagreement d WHERE d.model_record_id = own.id
+                AND d.explanation <> ''))
     ORDER BY 1, 2";
 
 #[derive(Debug, Default, PartialEq, Eq)]

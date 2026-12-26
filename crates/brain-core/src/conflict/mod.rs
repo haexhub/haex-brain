@@ -12,6 +12,7 @@ mod structured;
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::claim::{ClaimKind, ClaimType, StructuredValue};
 use crate::ids::{ClaimId, PageId};
@@ -55,8 +56,14 @@ pub enum Reason {
     OppositeStatements,
     /// The values differ in a way code cannot judge, such as two wordings.
     Unclear,
-    /// The explanation of the model that suggested the conflict.
-    Suggested(String),
+    /// A model suggested the conflict.
+    Suggested {
+        /// In the model's words; empty once they were permanently removed (FR-061), and for a
+        /// reader who may not see them (FR-076).
+        explanation: String,
+        /// The record of the model's output. `None` only for one stored before records existed.
+        record: Option<Uuid>,
+    },
 }
 
 impl Reason {
@@ -66,7 +73,7 @@ impl Reason {
             Self::DifferentValues => "different_values",
             Self::OppositeStatements => "opposite_statements",
             Self::Unclear => "unclear",
-            Self::Suggested(_) => "suggested",
+            Self::Suggested { .. } => "suggested",
         }
     }
 }

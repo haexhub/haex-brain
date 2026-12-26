@@ -111,6 +111,7 @@ pub fn context<'a>(
         sources,
         existing,
         compared: &[],
+        candidates: &[],
         confirmed_frames: &NO_FRAMES,
         now: now(),
         device: "device-a",

@@ -35,6 +35,7 @@ const MUTABLE: &[(&str, &[&str])] = &[
             "certainty",
             "detector",
             "detected_at",
+            "model_record_id",
         ],
     ),
     (

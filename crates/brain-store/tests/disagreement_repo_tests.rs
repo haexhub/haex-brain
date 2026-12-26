@@ -8,10 +8,12 @@ use brain_core::conflict::{
     detect, Candidate, Certainty, ComparedClaim, Decision, Disagreement, Finding, Reason, Rules,
     Status,
 };
-use brain_core::ids::{ClaimId, SourceVersionId};
+use brain_core::ids::{BlobId, ClaimId, SourceVersionId};
 use brain_core::intake::Content;
+use brain_core::model_identity::ModelIdentity;
 use brain_store::db::Transactions;
 use brain_store::disagreement_repo::*;
+use brain_store::model_repo::{add_model_record, ModelRecord};
 use brain_store::wiki_repo;
 use common::fixtures::*;
 use common::replicas::{replica, sync};
@@ -33,11 +35,14 @@ fn contradicting(test: &TestDb, suggestion: Option<&str>) -> Disagreement {
         }
         Some(explanation) => {
             add_free_text_claim(test, version, 101, "Ein leichtes Gerät.");
+            test.write(|tx| add_model_record(tx, &suggesting_record()))
+                .unwrap();
             second.value = None;
             second.kind = ClaimKind::Position;
             candidates.push(Candidate {
                 claims: [first.id, second.id],
                 explanation: explanation.to_owned(),
+                record: uuid(1),
             });
         }
     }
@@ -48,6 +53,21 @@ fn contradicting(test: &TestDb, suggestion: Option<&str>) -> Disagreement {
     match detect(&rules, &second, &[first], &candidates, now()).as_slice() {
         [Finding::Disagreement(found)] => found.clone(),
         other => panic!("one disagreement: {other:?}"),
+    }
+}
+
+/// The model output a suggestion is from.
+fn suggesting_record() -> ModelRecord {
+    ModelRecord {
+        id: uuid(1),
+        actor: Actor::User,
+        purpose: "suggest_conflicts".into(),
+        identity: ModelIdentity::new("qwen", "3-8b", "f", "s").unwrap(),
+        settings: serde_json::json!({}),
+        input_fingerprint: BlobId::of(b"input"),
+        made_from: Default::default(),
+        output: "{}".into(),
+        at: now(),
     }
 }
 
@@ -104,9 +124,47 @@ fn a_suggestion_keeps_its_explanation_and_a_position_gets_no_evidence_status() {
     test.write(|tx| add_disagreement(tx, &found)).unwrap();
     assert_eq!(
         stored(&test, &found).reason,
-        Reason::Suggested("Der Text nennt eine andere Masse.".into())
+        Reason::Suggested {
+            explanation: "Der Text nennt eine andere Masse.".into(),
+            record: Some(uuid(1)),
+        }
     );
     assert_eq!(standing(&test, 101), (ClaimStatus::Disagreeing, None));
+}
+
+/// Before 0013 a suggestion was stored without its output.
+#[test]
+fn a_suggestion_from_before_the_records_is_read_and_settled_but_not_written() {
+    let test = common::test_db();
+    let mut found = contradicting(&test, Some("Eine andere Masse."));
+    let Reason::Suggested { record, .. } = &mut found.reason else {
+        panic!("a suggestion");
+    };
+    *record = None;
+    assert!(test.write(|tx| add_disagreement(tx, &found)).is_err());
+    test.write(|tx| {
+        tx.execute(
+            "INSERT INTO disagreement (id, claim_a, claim_b, reason, explanation, certainty,
+                                       detector, detected_at)
+             VALUES (?1, ?2, ?3, 'suggested', 'Eine andere Masse.', 'possible',
+                     'candidate_model', ?4)",
+            rusqlite::params![
+                found.id.to_string(),
+                found.claims[0].to_string(),
+                found.claims[1].to_string(),
+                brain_store::time::to_text(found.detected_at),
+            ],
+        )
+        .map(|_| ())
+        .map_err(brain_store::StoreError::from)
+    })
+    .unwrap();
+    let open = read_both!(test, |db| open_disagreements(db, None)).unwrap();
+    assert_eq!(open, std::slice::from_ref(&found));
+    found.dismiss(&Actor::User, at(2_000_000)).unwrap();
+    test.write(|tx| save_settlement(tx, &found, uuid(9_000)))
+        .unwrap();
+    assert_eq!(stored(&test, &found), found);
 }
 
 #[test]

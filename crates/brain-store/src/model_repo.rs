@@ -87,8 +87,28 @@ pub fn add_model_record(tx: &mut CrdtTransaction<'_>, record: &ModelRecord) -> S
             time::to_text(record.at),
         ],
     )?;
-    let record_id = record.id.to_string();
-    for content in &record.made_from {
+    add_inputs(tx, record.id, &record.made_from)
+}
+
+/// Names more content that the output of `record` holds something of, such as the claim it became,
+/// which exists only after the call. Content it names already is left as it is. Refused when the
+/// output was removed meanwhile: what the caller made from it must not stay.
+pub fn add_model_record_inputs(
+    tx: &mut CrdtTransaction<'_>,
+    record: Uuid,
+    contents: &BTreeSet<RemovalTarget>,
+) -> StoreResult<()> {
+    let known = model_record(tx, record)?.made_from;
+    add_inputs(tx, record, contents.difference(&known))
+}
+
+fn add_inputs<'a>(
+    tx: &mut CrdtTransaction<'_>,
+    record: Uuid,
+    contents: impl IntoIterator<Item = &'a RemovalTarget>,
+) -> StoreResult<()> {
+    let record_id = record.to_string();
+    for content in contents {
         let content_id = content.id().to_string();
         tx.execute(
             "INSERT INTO model_record_input (id, model_record_id, kind, content_id)

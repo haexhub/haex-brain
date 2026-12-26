@@ -5,11 +5,13 @@ use super::super::{Certainty, ComparedClaim, Detector, Difference, Finding, Reas
 use super::{settle, Candidate};
 use crate::actor::Actor;
 use crate::claim::{ClaimKind, ClaimType, Value};
+use uuid::Uuid;
 
 fn candidate() -> Candidate {
     Candidate {
         claims: [id(1), id(2)],
         explanation: "both speak about the same temperature".into(),
+        record: Uuid::from_u128(9),
     }
 }
 
@@ -30,7 +32,10 @@ fn a_suggested_conflict_code_cannot_prove_stays_possible() {
     assert_eq!(found.detector, Detector::CandidateModel);
     assert_eq!(
         found.reason,
-        Reason::Suggested("both speak about the same temperature".into())
+        Reason::Suggested {
+            explanation: "both speak about the same temperature".into(),
+            record: Some(Uuid::from_u128(9)),
+        }
     );
     assert_eq!(found.detected_at, at(5));
 }

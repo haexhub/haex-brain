@@ -12,9 +12,12 @@ use crate::view::OpenDisagreement;
 #[path = "disagreement_tests.rs"]
 mod tests;
 
+/// `None` also when the model's words were removed or left out for the reader.
 fn explanation(reason: &Reason) -> Option<&str> {
     match reason {
-        Reason::Suggested(explanation) => Some(explanation),
+        Reason::Suggested { explanation, .. } => {
+            Some(explanation.as_str()).filter(|e| !e.is_empty())
+        }
         Reason::DifferentValues | Reason::OppositeStatements | Reason::Unclear => None,
     }
 }

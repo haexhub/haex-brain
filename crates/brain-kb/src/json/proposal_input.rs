@@ -208,6 +208,14 @@ struct QuoteEntry {
     path: Option<String>,
 }
 
+/// Reads the structure of a claim, as `structured` holds it in a proposal. A field it does not
+/// know is refused.
+pub fn structured_value(value: &Value) -> KbResult<StructuredValue> {
+    deserialize_strict_optional_structured(value)
+        .map_err(|error| KbError::Invalid(format!("invalid structure: {error}")))?
+        .ok_or_else(|| KbError::Invalid("no structure".into()))
+}
+
 fn parse(proposal: &Value) -> KbResult<ProposalJson> {
     ProposalJson::deserialize(proposal)
         .map_err(|error| KbError::Invalid(format!("invalid proposal: {error}")))

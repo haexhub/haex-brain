@@ -244,20 +244,22 @@ pub(super) fn new_claim(
 }
 
 /// What the new claim contradicts, or differs from only by frame, time or scope. `None` for free
-/// text, which code cannot compare.
+/// text about which a model suggested nothing: code cannot compare it.
 pub(super) fn contradictions(
     ctx: &Context<'_>,
     draft: &Draft,
     claim: &Claim,
 ) -> Option<Vec<Finding>> {
-    let Content::Structured(value) = &draft.content else {
-        return None;
+    let value = match &draft.content {
+        Content::Structured(value) => Some(value.clone()),
+        Content::FreeText(_) if ctx.candidates.is_empty() => return None,
+        Content::FreeText(_) => None,
     };
     let new = ComparedClaim {
         id: claim.id,
         ty: claim.ty,
         kind: claim.kind,
-        value: Some(value.clone()),
+        value,
         frames: draft.frames.iter().map(|link| link.frame).collect(),
         valid_from: claim.valid_from,
         valid_to: claim.valid_to,
@@ -266,7 +268,7 @@ pub(super) fn contradictions(
         units: ctx.vocabulary.units(),
         confirmed_frames: ctx.confirmed_frames,
     };
-    Some(detect(&rules, &new, ctx.compared, &[], ctx.now))
+    Some(detect(&rules, &new, ctx.compared, ctx.candidates, ctx.now))
 }
 
 pub(super) fn accept(

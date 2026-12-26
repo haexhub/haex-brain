@@ -1,5 +1,6 @@
 //! What a model answered goes with the content it was made from (FR-061): the output can repeat
-//! that content. The record stays without its output, so what names it reads "removed".
+//! that content. The record stays without its output, so what names it reads "removed". What was
+//! taken from the output goes too: renderings, and the explanation of a disagreement.
 
 use haex_crdt::CrdtTransaction;
 
@@ -25,7 +26,7 @@ pub(super) fn remove_outputs_made_from(
     Ok(removed)
 }
 
-/// Empties the output of `record` and deletes the renderings made from it.
+/// Empties the output of `record` and the explanations from it, and deletes its renderings.
 pub(super) fn remove_output(
     tx: &mut CrdtTransaction<'_>,
     request: &OwnerRemoval<'_>,
@@ -38,6 +39,11 @@ pub(super) fn remove_output(
     )?;
     tx.execute(
         "UPDATE model_record SET output = '' WHERE id = ?1 AND output <> ''",
+        &[&record],
+    )?;
+    tx.execute(
+        "UPDATE disagreement SET explanation = ''
+         WHERE model_record_id = ?1 AND explanation <> ''",
         &[&record],
     )?;
     Ok(marker)

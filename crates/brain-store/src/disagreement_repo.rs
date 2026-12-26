@@ -35,14 +35,22 @@ pub fn add_disagreement(tx: &mut CrdtTransaction<'_>, found: &Disagreement) -> S
     if found.status != Status::Open {
         return Err(invalid("disagreement", "a new disagreement is open"));
     }
-    let explanation = match &found.reason {
-        Reason::Suggested(explanation) => Some(explanation),
-        Reason::DifferentValues | Reason::OppositeStatements | Reason::Unclear => None,
+    let (explanation, record) = match &found.reason {
+        Reason::Suggested {
+            explanation,
+            record,
+        } => {
+            // Without it, removing what the explanation repeats could not reach the explanation.
+            let record =
+                record.ok_or_else(|| invalid("disagreement", "a suggestion names its output"))?;
+            (Some(explanation), Some(record.to_string()))
+        }
+        Reason::DifferentValues | Reason::OppositeStatements | Reason::Unclear => (None, None),
     };
     tx.execute(
         "INSERT INTO disagreement (id, claim_a, claim_b, reason, explanation, certainty, detector,
-                                   detected_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                                   detected_at, model_record_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             found.id.to_string(),
             found.claims[0].to_string(),
@@ -52,6 +60,7 @@ pub fn add_disagreement(tx: &mut CrdtTransaction<'_>, found: &Disagreement) -> S
             enum_text(&found.certainty),
             enum_text(&found.detector),
             time::to_text(found.detected_at),
+            record,
         ],
     )?;
     for id in found.claims {
@@ -133,7 +142,7 @@ fn add_user_position(
 
 const DISAGREEMENT_QUERY: &str = "SELECT d.id, d.claim_a, d.claim_b, d.reason, d.explanation,
         d.certainty, d.detector, d.detected_at, s.status, s.decision, s.decision_ref,
-        s.decision_reason, s.at, u.text
+        s.decision_reason, s.at, u.text, d.model_record_id
      FROM disagreement d
      LEFT JOIN disagreement_settlement s ON s.disagreement_id = d.id
      LEFT JOIN user_position u ON u.id = s.decision_ref";
@@ -149,7 +158,7 @@ fn disagreement_from(row: &Row<'_>) -> rusqlite::Result<StoreResult<Disagreement
         row.get(7)?,
     ];
     let status: Option<String> = row.get(8)?;
-    let explanation: Option<String> = row.get(4)?;
+    let suggestion: [Option<String>; 2] = [row.get(4)?, row.get(14)?];
     let settled: [Option<String>; 5] = [
         row.get(9)?,
         row.get(10)?,
@@ -163,7 +172,7 @@ fn disagreement_from(row: &Row<'_>) -> rusqlite::Result<StoreResult<Disagreement
         Ok(Disagreement {
             id: DisagreementId::from_uuid(uuid("disagreement id", &id)?),
             claims: [claim(&a)?, claim(&b)?],
-            reason: reason_from(&reason, explanation)?,
+            reason: reason_from(&reason, suggestion)?,
             certainty: parse_enum("certainty", &certainty)?,
             detector: parse_enum("detector", &detector)?,
             detected_at: timestamp("detected_at", &detected_at)?,
@@ -175,12 +184,17 @@ fn disagreement_from(row: &Row<'_>) -> rusqlite::Result<StoreResult<Disagreement
     })())
 }
 
-fn reason_from(name: &str, explanation: Option<String>) -> StoreResult<Reason> {
-    Ok(match (name, explanation) {
+fn reason_from(name: &str, suggestion: [Option<String>; 2]) -> StoreResult<Reason> {
+    Ok(match (name, suggestion) {
         ("different_values", _) => Reason::DifferentValues,
         ("opposite_statements", _) => Reason::OppositeStatements,
         ("unclear", _) => Reason::Unclear,
-        ("suggested", Some(explanation)) => Reason::Suggested(explanation),
+        ("suggested", [Some(explanation), record]) => Reason::Suggested {
+            explanation,
+            record: record
+                .map(|record| uuid("model record id", &record))
+                .transpose()?,
+        },
         _ => return Err(corrupt("disagreement reason", name)),
     })
 }
