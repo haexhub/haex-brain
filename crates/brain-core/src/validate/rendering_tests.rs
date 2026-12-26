@@ -121,6 +121,7 @@ fn a_date_must_be_the_same_and_the_digits_of_a_name_count() {
         "Apollo 11 landed in 1968.",
         "Apollo 11 landed on 21 July 1969.",
         "Apollo 12 landed on 20 July 1969.",
+        "Apollo landed on 20 July 1969.",
         "Apollo 11 landed on 20 July 1969 with 3 men.",
     ] {
         assert!(check(&landed, wrong, "en").is_err(), "{wrong}");
