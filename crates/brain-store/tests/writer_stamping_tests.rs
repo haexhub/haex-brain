@@ -11,8 +11,9 @@ use brain_core::actor::Actor;
 use brain_core::claim::{ClaimStatus, EvidenceStatus};
 use brain_core::conflict::{Certainty, Decision, Detector, Disagreement, Reason, Status};
 use brain_core::credibility::Level;
-use brain_core::ids::DisagreementId;
+use brain_core::ids::{BlobId, DisagreementId};
 use brain_core::intake::Content;
+use brain_core::model_identity::ModelIdentity;
 use brain_core::ports::BlobPort;
 use brain_core::ports_fakes::{FixedClock, MemoryBlobs};
 use brain_core::recheck::{CheckResult, RecordedCheck};
@@ -20,6 +21,7 @@ use brain_store::archive_report;
 use brain_store::db::Transactions;
 use brain_store::disagreement_repo;
 use brain_store::history_removal::{remove_permanently, OwnerRemoval, RemovalTarget};
+use brain_store::model_repo;
 use brain_store::source_repo::{self, NewFullCopy};
 use brain_store::wiki_repo::{self, Author, NewQuoteCheck, NewRendering, NewRevision, QuoteRef};
 use common::crdt::{synced_tables, HLC};
@@ -229,6 +231,20 @@ fn every_writer_stamps_the_rows_it_writes_to_a_synchronised_table() {
                 .unwrap()
         },
     ));
+    covered.extend(stamps(&test, &["model_identity", "model_record"], || {
+        let record = model_repo::ModelRecord {
+            id: uuid(9_170),
+            actor: Actor::User,
+            purpose: "read_structure".into(),
+            identity: ModelIdentity::new("qwen", "3-8b", "f", "s").unwrap(),
+            settings: serde_json::json!({}),
+            input_fingerprint: BlobId::of(b"input"),
+            output: "x".into(),
+            at: at(2_000_170),
+        };
+        test.write(|tx| model_repo::add_model_record(tx, &record))
+            .unwrap()
+    }));
     covered.extend(stamps(&test, &["quote_check"], || {
         let quote = match test
             .read(|db| wiki_repo::quotes_of_claim(db, first))

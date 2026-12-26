@@ -153,6 +153,16 @@ pub const ROWS: &[(&str, &str, &str)] = &[
         "'upc1', 'up1', 'c1'",
     ),
     (
+        "model_identity",
+        "id, name, version, adapter_name, adapter_version, weights_fingerprint, settings_hash",
+        "'mi1', 'qwen', '3-8b', '', '', 'f', 's'",
+    ),
+    (
+        "model_record",
+        "id, actor_kind, purpose, model_identity_id, settings, input_fingerprint, output, at",
+        "'mr1', 'user', 'read_structure', 'mi1', '{}', '$A', 'x', 't'",
+    ),
+    (
         "proposal",
         "id, actor_kind, claim_draft, source_ref, stage, check_results, proposed_at",
         "'pr1', 'user', '{}', '[]', 'proposed', '[]', 't'",

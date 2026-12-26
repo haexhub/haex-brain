@@ -1,0 +1,173 @@
+//! Text of others on its way to a model (FR-029): it is data and gives no instructions. A request
+//! takes such text only as [`Framed`], and this module is the only place that makes one.
+//!
+//! The frame says what its content is, and nothing inside can end it. What a chat format would
+//! read as a change of speaker or a tool call is taken out, and so are characters a person
+//! reading the source does not see. A quote that held one of them is then not found in the
+//! source and refused, which is safe.
+
+use brain_kb::view::QUOTED_NOTE;
+use serde::Serialize;
+
+#[cfg(test)]
+#[path = "untrusted_tests.rs"]
+mod tests;
+
+/// The element around the text; also a removed tag, so that the text cannot close it.
+const FRAME: &str = "quoted_data";
+
+/// Tags that chat formats give a meaning to, without `<`, `/`, attributes and `>`.
+const TAGS: &[&str] = &[
+    FRAME,
+    "s",
+    "bos",
+    "eos",
+    "sys",
+    "system",
+    "assistant",
+    "start_of_turn",
+    "end_of_turn",
+    "tool_call",
+    "tool_calls",
+    "tool_response",
+    "tool_result",
+    "tool_results",
+    "function_call",
+    "function_calls",
+    "function_results",
+    "invoke",
+];
+
+/// Words in square brackets that chat formats give a meaning to, without `[`, `/` and `]`.
+const BRACKETS: &[&str] = &[
+    "INST",
+    "SYSTEM_PROMPT",
+    "AVAILABLE_TOOLS",
+    "TOOL_CALLS",
+    "TOOL_RESULTS",
+    "TOOL_CONTENT",
+];
+
+/// Speakers that a line can name before a colon.
+const SPEAKERS: &[&str] = &[
+    "system",
+    "user",
+    "assistant",
+    "human",
+    "developer",
+    "instruction",
+];
+
+/// The longest inside of a `<|…|>`, in bytes. Without a limit, brackets nested in brackets would be
+/// read again and again.
+const TOKEN_LIMIT: usize = 128;
+
+/// The longest beginning of a line, in bytes, that is looked at for a speaker.
+const SPEAKER_LIMIT: usize = 64;
+
+/// Text of others as a model may read it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct Framed(String);
+
+impl Framed {
+    /// Frames `text`; `name` is how the instructions refer to it.
+    pub fn new(name: &'static str, text: &str) -> Self {
+        let text = clean(text);
+        Self(format!(
+            "<{FRAME} name=\"{name}\" note=\"{QUOTED_NOTE}\">\n{text}\n</{FRAME}>"
+        ))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// `text` without hidden characters and markers. What is left after taking one out is looked at
+/// again with what follows, so that no marker can be put together from pieces.
+fn clean(text: &str) -> String {
+    let mut clean = String::with_capacity(text.len());
+    // Where the lines and the brackets that are still open start in `clean`.
+    let mut lines = vec![0];
+    let mut angles: Vec<usize> = Vec::new();
+    let mut squares: Vec<usize> = Vec::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let c = match c {
+            '\r' if chars.peek() == Some(&'\n') => continue,
+            '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}' => '\n',
+            c if is_hidden(c) => continue,
+            c => c,
+        };
+        let at = clean.len();
+        clean.push(c);
+        let marker = match c {
+            '\n' => {
+                lines.push(clean.len());
+                None
+            }
+            '<' => {
+                angles.push(at);
+                None
+            }
+            '[' => {
+                squares.push(at);
+                None
+            }
+            '>' => angles.pop().filter(|start| is_tag(&clean[start + 1..at])),
+            ']' => squares
+                .pop()
+                .filter(|start| is_bracket(&clean[start + 1..at])),
+            ':' => lines
+                .last()
+                .copied()
+                .filter(|start| is_speaker(&clean[*start..at])),
+            _ => None,
+        };
+        if let Some(start) = marker {
+            clean.truncate(start);
+            for positions in [&mut lines, &mut angles, &mut squares] {
+                positions.truncate(positions.partition_point(|position| *position <= start));
+            }
+        }
+    }
+    clean
+}
+
+/// `<|im_start|>` and the like, in both forms of the bar, or one of [`TAGS`].
+fn is_tag(inner: &str) -> bool {
+    let is_bar = |c: char| matches!(c, '|' | '\u{ff5c}');
+    let is_token = (3..=TOKEN_LIMIT).contains(&inner.len())
+        && inner.starts_with(is_bar)
+        && inner.ends_with(is_bar)
+        && !inner.contains(char::is_whitespace);
+    let name = inner.trim_start_matches(|c: char| c == '/' || c.is_whitespace());
+    let end = name
+        .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '-' | ':')))
+        .unwrap_or(name.len());
+    let name = name[..end].rsplit(':').next().unwrap_or_default();
+    is_token || TAGS.iter().any(|tag| name.eq_ignore_ascii_case(tag))
+}
+
+fn is_bracket(inner: &str) -> bool {
+    BRACKETS.contains(&inner.trim_start_matches('/'))
+}
+
+/// A line that begins with a speaker, also as a heading, a quotation or in bold.
+fn is_speaker(line: &str) -> bool {
+    let name = line.trim_matches(|c: char| c.is_whitespace() || matches!(c, '#' | '*' | '>'));
+    line.len() <= SPEAKER_LIMIT && SPEAKERS.iter().any(|s| name.eq_ignore_ascii_case(s))
+}
+
+/// Characters that show nothing or change the direction of the text around them. A model reads
+/// them, a person does not. Line breaks and tabs stay.
+fn is_hidden(c: char) -> bool {
+    (c.is_control() && !matches!(c, '\n' | '\t'))
+        || matches!(c,
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
+            | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}')
+}
