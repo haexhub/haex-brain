@@ -29,6 +29,7 @@ mod proposal;
 mod proposal_input;
 mod wiki;
 
+use disagreement::open_disagreement_json;
 pub use disagreement::{disagreement_json, disagreements_json, finding_json, viewpoints_json};
 pub use page_text::{
     page_history_json, page_text_json, page_version_json, pages_json, prose_answer_json,
@@ -279,6 +280,11 @@ pub fn claim_json(view: &ClaimView) -> Value {
         "freshness": freshness_json(&view.freshness),
         "warnings": view.warnings.iter().map(warning_text).collect::<Vec<_>>(),
         "quotes": quotes,
+        "disagreements": view
+            .disagreements
+            .iter()
+            .map(open_disagreement_json)
+            .collect::<Vec<_>>(),
     })
 }
 

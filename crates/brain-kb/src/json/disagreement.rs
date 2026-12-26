@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use super::{claim_json, name, time};
 use crate::read::{held_by, DisagreementView, ViewpointOverview};
+use crate::view::OpenDisagreement;
 
 #[cfg(test)]
 #[path = "disagreement_tests.rs"]
@@ -54,6 +55,17 @@ pub fn disagreement_json(disagreement: &Disagreement) -> Value {
         "decision": decision,
         "decision_reason": reason,
         "settled_at": at.map(|at| time(*at)),
+    })
+}
+
+/// An open disagreement on the card of a claim: which claim says otherwise.
+pub(super) fn open_disagreement_json(open: &OpenDisagreement) -> Value {
+    json!({
+        "id": open.id.to_string(),
+        "other_claim": open.other.to_string(),
+        "reason": open.reason,
+        "certainty": name(&open.certainty),
+        "detected_at": time(open.detected_at),
     })
 }
 

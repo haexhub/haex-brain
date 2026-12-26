@@ -10,7 +10,7 @@ use brain_core::credibility::Level;
 use brain_core::ids::{ClaimId, PageId};
 use brain_core::intake::{Check, Content, Stage};
 use brain_kb::decide::{decide, dismiss};
-use brain_kb::json::{disagreements_json, finding_json, viewpoints_json};
+use brain_kb::json::{disagreements_json, finding_json, proposal_json, viewpoints_json};
 use brain_kb::propose::{propose, ProposalInput, ProposalOutcome};
 use brain_kb::ratings::rate_source;
 use brain_kb::read::{disagreements, held_by, viewpoints, where_from};
@@ -18,18 +18,6 @@ use brain_kb::{upkeep, KbError};
 use brain_store::db::Transactions;
 use brain_store::wiki_repo;
 use common::*;
-
-/// Another text that gives the mass of the same pendulum as `text` says, in kg.
-fn weighed(world: &World, page: PageId, locator: &str, text: &str, kg: f64) -> ProposalInput {
-    world.permit.allow(locator);
-    let quote = format!("Das Pendel hat die Masse m = {text} kg.");
-    world.serve(locator, &quote);
-    let mut input = pendulum(page);
-    input.content = Content::Structured(mass(kg));
-    input.quotes[0].source = text_source(locator);
-    input.quotes[0].text = quote;
-    input
-}
 
 fn opinion(world: &World, page: PageId, locator: &str, holder: &str, text: &str) -> ProposalInput {
     world.permit.allow(locator);
@@ -419,4 +407,26 @@ fn upkeep_finds_a_contradiction_no_intake_saw_and_raises_it_once() {
     run();
     assert!(open().is_empty(), "a dismissed one does not come back");
     assert_eq!(standing(&test, first), SINGLE);
+}
+
+#[test]
+fn a_failed_upkeep_is_reported_and_does_not_hide_that_the_proposal_was_recorded() {
+    let (test, world) = (test_db(), World::new());
+    let (first, second, _) = disputed(&test, &world);
+    let page = stored(&test, first).page_id;
+    let mut pair = [first, second].map(|id| id.to_string());
+    pair.sort();
+    test.execute(
+        "INSERT INTO disagreement (id, claim_a, claim_b, reason, certainty, detector, detected_at)
+         VALUES ('no uuid', ?1, ?2, 'unclear', 'possible', 'structured_rule', ?3)",
+        &[&pair[0], &pair[1], &"2027-01-15T08:00:00Z"],
+    )
+    .unwrap();
+    let outcome = propose(&test, &world.env(), &Actor::User, cart(&world, page)).unwrap();
+    assert_eq!(outcome.stage, Stage::Integrated);
+    let reason = outcome.upkeep_failed.as_deref().unwrap();
+    assert!(reason.contains("disagreement id"), "{reason}");
+    let claim = new_claim(&outcome);
+    assert_eq!(standing(&test, claim), SINGLE, "it is stored");
+    assert_eq!(proposal_json(&outcome, None)["upkeep_failed"], reason);
 }

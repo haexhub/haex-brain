@@ -14,7 +14,7 @@ use haex_crdt::CrdtTransaction;
 use rusqlite::{params, Row};
 use uuid::Uuid;
 
-use crate::codec::{enum_text, exists, parse_enum, timestamp, uuid};
+use crate::codec::{enum_text, parse_enum, timestamp, uuid};
 use crate::db::Query;
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::time;
@@ -256,14 +256,22 @@ pub fn known_disagreements(db: &mut impl Query) -> StoreResult<BTreeSet<Disagree
     .collect()
 }
 
-/// Whether an open disagreement names the claim.
-pub fn is_disputed(db: &mut impl Query, claim: ClaimId) -> StoreResult<bool> {
-    exists(
-        db,
-        "SELECT 1 FROM disagreement d WHERE (d.claim_a = ?1 OR d.claim_b = ?1) AND NOT EXISTS (
-             SELECT 1 FROM disagreement_settlement s WHERE s.disagreement_id = d.id)",
+/// The open disagreements that name the claim.
+pub fn open_disagreements_of(
+    db: &mut impl Query,
+    claim: ClaimId,
+) -> StoreResult<Vec<Disagreement>> {
+    db.query_map(
+        &format!(
+            "{DISAGREEMENT_QUERY}
+             WHERE s.id IS NULL AND (d.claim_a = ?1 OR d.claim_b = ?1)
+             ORDER BY d.detected_at, d.id"
+        ),
         &[&claim.to_string()],
-    )
+        disagreement_from,
+    )?
+    .into_iter()
+    .collect()
 }
 
 /// The user's positions about any claim of `page`.

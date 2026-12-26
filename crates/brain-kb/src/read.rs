@@ -1,14 +1,14 @@
 //! Reading the knowledge base without a model (FR-088): `ask`, `search`, `where_from`,
 //! `disagreements` and `viewpoints` of contracts/knowledge-access.md. Search results come in the
 //! order of `brain-core::search_rank`, so the same wiki and the same question always give the same
-//! answer (FR-042).
+//! answer (FR-042). A claim never comes without the ones that disagree with it.
 //!
 //! `ask` uses claims for a task: an expired claim is revalidated by fetching its sources again
 //! when they are permitted, otherwise it is delivered with a visible warning (FR-049). `search`
 //! and the others only read and show an expired claim with its warning.
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use brain_core::actor::Actor;
 use brain_core::claim::{Atom, ClaimKind, Position};
@@ -69,23 +69,21 @@ pub fn ask(
         let wiki = expert_wiki(r, expert)?;
         Ok((wiki, relevant_claims(r, env, question)?))
     })?;
-    let mut found = Vec::new();
     let mut checked = Checked::default();
-    for (id, relevance) in relevance {
+    let claims = with_other_sides(relevance, |id| {
         // Read claim by claim: a revalidation of an earlier claim may have checked this one's
         // quotes too.
         let view = db.read(|r| claim_view(r, env, id))?;
         if wiki.is_some_and(|wiki| view.page.wiki_id != wiki) {
-            continue;
+            return Ok(None);
         }
         let view = if view.freshness.is_expired() {
             use_expired(db, env, &mut checked, view)?
         } else {
             view
         };
-        found.push((relevance, view.for_actor(actor)));
-    }
-    let claims = ordered(found);
+        Ok(Some(view.for_actor(actor)))
+    })?;
     let gaps = if claims.is_empty() {
         vec![format!("the wiki holds no claim for: {}", question.trim())]
     } else {
@@ -104,7 +102,7 @@ pub fn search(
 ) -> KbResult<Vec<ClaimView>> {
     require_read(actor, "search")?;
     let wiki = expert_wiki(db, expert)?;
-    let hits: Vec<(u32, ClaimId)> = match query {
+    let hits: Vec<(ClaimId, u32)> = match query {
         Query::Terms(terms) => {
             // The terms as written, then with controlled terms as their ids, as structured
             // claims are indexed; a claim found both ways keeps its first place.
@@ -119,7 +117,7 @@ pub fn search(
             let count = ids.len();
             ids.into_iter()
                 .enumerate()
-                .map(|(index, id)| (relevance(count - index), id))
+                .map(|(index, id)| (id, relevance(count - index)))
                 .collect()
         }
         Query::Structured {
@@ -130,20 +128,19 @@ pub fn search(
             let mut hits = Vec::new();
             for hit in fts::lookup_structured(db, subject, property.as_ref())? {
                 if in_scope(db, hit.claim_id, scope)? {
-                    hits.push((1, hit.claim_id));
+                    hits.push((hit.claim_id, 1));
                 }
             }
             hits
         }
     };
-    let mut found = Vec::new();
-    for (relevance, id) in hits {
+    with_other_sides(hits, |id| {
         let view = with_expiry_warning(claim_view(db, env, id)?);
-        if wiki.is_none_or(|wiki| view.page.wiki_id == wiki) {
-            found.push((relevance, view.for_actor(actor)));
+        if wiki.is_some_and(|wiki| view.page.wiki_id != wiki) {
+            return Ok(None);
         }
-    }
-    Ok(ordered(found))
+        Ok(Some(view.for_actor(actor)))
+    })
 }
 
 /// Where a claim comes from (FR-011): its quotes with evidence and provenance, the re-check
@@ -388,25 +385,40 @@ fn use_expired(
     }
 }
 
-fn ordered(found: Vec<(u32, ClaimView)>) -> Vec<ClaimView> {
-    let candidates: Vec<Candidate> = found
-        .iter()
-        .map(|(relevance, view)| Candidate {
-            claim: view.claim.id,
-            relevance: *relevance,
+/// The hits, each with its relevance, and every claim that open disagreements connect them to, in
+/// result order (FR-016). `read` returns `None` for a claim that is not asked for.
+fn with_other_sides(
+    hits: impl IntoIterator<Item = (ClaimId, u32)>,
+    mut read: impl FnMut(ClaimId) -> KbResult<Option<ClaimView>>,
+) -> KbResult<Vec<ClaimView>> {
+    let mut to_read: VecDeque<(ClaimId, u32)> = hits.into_iter().collect();
+    let mut found: BTreeMap<ClaimId, ClaimView> = BTreeMap::new();
+    let mut candidates = Vec::new();
+    let mut disputes = Vec::new();
+    while let Some((id, relevance)) = to_read.pop_front() {
+        if found.contains_key(&id) {
+            continue;
+        }
+        let Some(view) = read(id)? else {
+            continue;
+        };
+        candidates.push(Candidate {
+            claim: id,
+            relevance,
             credibility: view.credibility.level,
             expired: view.freshness.is_expired(),
-            disagreement: None,
-        })
-        .collect();
-    let mut by_id: BTreeMap<ClaimId, ClaimView> = found
+        });
+        for open in &view.disagreements {
+            disputes.push([id, open.other]);
+            // After all hits: a side that is none itself has no relevance of its own.
+            to_read.push_back((open.other, 0));
+        }
+        found.insert(id, view);
+    }
+    Ok(rank(&candidates, &disputes)
         .into_iter()
-        .map(|(_, view)| (view.claim.id, view))
-        .collect();
-    rank(&candidates)
-        .into_iter()
-        .filter_map(|id| by_id.remove(&id))
-        .collect()
+        .filter_map(|id| found.remove(&id))
+        .collect())
 }
 
 fn expert_wiki(

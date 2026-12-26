@@ -54,6 +54,16 @@ pub struct Disagreement {
 }
 
 impl Disagreement {
+    /// The claim that disagrees with `claim`, one of the two.
+    pub fn other(&self, claim: ClaimId) -> ClaimId {
+        let [a, b] = self.claims;
+        if claim == a {
+            b
+        } else {
+            a
+        }
+    }
+
     pub(super) fn open(
         mut claims: [ClaimId; 2],
         reason: Reason,
