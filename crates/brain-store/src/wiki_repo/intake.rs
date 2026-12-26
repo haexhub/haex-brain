@@ -7,7 +7,7 @@ use brain_core::conflict::Finding;
 use brain_core::ids::{
     derive_claim_derivation_id, derive_claim_frame_id, ClaimId, SourceExtractionId,
 };
-use brain_core::intake::{Checked, Content, Disposition, FrameBasis, Proposal, Stage};
+use brain_core::intake::{Checked, Content, Disposition, Proposal, Stage};
 use brain_core::lang::UnitTable;
 use brain_core::ports::Timestamp;
 use haex_crdt::CrdtTransaction;
@@ -15,6 +15,7 @@ use rusqlite::params;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use super::draft::{basis_text, draft_json};
 use super::quotes::{insert_accepted, link_quote, QuoteEvidence};
 use super::revisions::{append_revision, current_key, Author, NewRevision};
 use super::{claim, insert_claim, release_as_fact};
@@ -37,8 +38,18 @@ pub struct IntakeRecord<'a> {
     /// The extractions the quotes were checked against, kept with the proposal so that its
     /// checks can be replayed without the source text (SC-014).
     pub extractions: &'a [SourceExtractionId],
+    pub model: FromModel<'a>,
     /// When the decision was recorded.
     pub at: Timestamp,
+}
+
+/// What models had to do with a proposal; the default is nothing.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FromModel<'a> {
+    /// The free text a model read the content of the draft from.
+    pub read_from: Option<&'a str>,
+    /// Every output given for the proposal, in the order given.
+    pub records: &'a [Uuid],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -210,55 +221,8 @@ fn validate_frame_links(
     Ok(())
 }
 
-fn basis_text(basis: FrameBasis) -> &'static str {
-    match basis {
-        FrameBasis::StatedBySource => "stated_by_source",
-        FrameBasis::Inferred => "inferred",
-    }
-}
-
-fn content_json(content: &Content) -> Value {
-    match content {
-        Content::Structured(value) => json!({ "structured": value }),
-        Content::FreeText(text) => json!({ "free_text": text }),
-    }
-}
-
-fn draft_json(proposal: &Proposal) -> String {
-    let draft = proposal.draft();
-    let frames: Vec<Value> = draft
-        .frames
-        .iter()
-        .map(|link| json!({ "frame": link.frame, "basis": basis_text(link.basis) }))
-        .collect();
-    let quotes: Vec<Value> = draft
-        .quotes
-        .iter()
-        .map(|q| {
-            json!({
-                "source_version": q.source_version,
-                "source_extraction": q.source_extraction,
-                "text": q.text,
-                "language": q.language
-            })
-        })
-        .collect();
-    to_json(&json!({
-        "claim_id": draft.claim_id,
-        "page_id": draft.page_id,
-        "type": draft.ty,
-        "content": content_json(&draft.content),
-        "position": draft.position,
-        "quotes": quotes,
-        "frame_independent": draft.frame_independent,
-        "frames": frames,
-        "derived": draft.derived,
-        "derived_from": draft.derived_from,
-        "release": draft.release,
-    }))
-}
-
-fn check_results_json(proposal: &Proposal, extractions: &[SourceExtractionId]) -> String {
+fn check_results_json(record: &IntakeRecord<'_>) -> String {
+    let proposal = record.proposal;
     let checks = proposal.checks();
     let mut results = json!({
         "source": checks.source.as_str(),
@@ -267,7 +231,8 @@ fn check_results_json(proposal: &Proposal, extractions: &[SourceExtractionId]) -
         "duplicate": checks.duplicate.as_str(),
         "frame": checks.frame.as_str(),
         "contradiction": checks.contradiction.as_str(),
-        "extractions": extractions,
+        "extractions": record.extractions,
+        "model_records": record.model.records,
         "quotes": verified_quotes_json(proposal),
     });
     if let Some(checked) = proposal.checked() {
@@ -352,7 +317,7 @@ fn upsert_proposal(
         }
     }
     let id = record.proposal_id.to_string();
-    let draft = draft_json(proposal);
+    let draft = draft_json(draft, record.model.read_from);
     let source_ref = to_json(&sources);
     let identity: Option<ProposalIdentity> = tx.query_row(
         "SELECT actor_kind, actor_ref, actor_level, claim_draft, source_ref
@@ -386,7 +351,7 @@ fn upsert_proposal(
                 params![
                     id,
                     proposal.stage().as_str(),
-                    check_results_json(proposal, record.extractions),
+                    check_results_json(record),
                     proposal.rejection().map(|rejection| rejection.describe()),
                     claim_id.map(|claim| claim.to_string()),
                 ],
@@ -411,7 +376,7 @@ fn upsert_proposal(
                     draft,
                     source_ref,
                     proposal.stage().as_str(),
-                    check_results_json(proposal, record.extractions),
+                    check_results_json(record),
                     proposal.rejection().map(|rejection| rejection.describe()),
                     claim_id.map(|claim| claim.to_string()),
                     time::to_text(record.at),

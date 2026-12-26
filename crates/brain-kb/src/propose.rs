@@ -32,7 +32,7 @@ use brain_store::db::{CrdtTransaction, Query, Transactions};
 use brain_store::fts;
 use brain_store::history_removal::RemovalTarget;
 use brain_store::model_repo::add_model_record_inputs;
-use brain_store::wiki_repo::{self, IntakeRecord, QuoteEvidence, Recorded, StoredPage};
+use brain_store::wiki_repo::{self, FromModel, IntakeRecord, QuoteEvidence, Recorded, StoredPage};
 use uuid::Uuid;
 
 use crate::access::require_propose;
@@ -131,6 +131,8 @@ pub fn propose(
 /// what it answers then names the sources, however the proposal ends (FR-061).
 pub struct FetchedProposal {
     input: ProposalInput,
+    /// The free text that [`Self::structure`] replaced, kept for a replay (SC-014).
+    read_from: Option<String>,
     page: StoredPage,
     cited: Vec<Cited>,
 }
@@ -148,7 +150,12 @@ impl FetchedProposal {
             env.vocabulary.language(&quote.language)?;
         }
         let cited = fetch_sources(db, env, &input.quotes)?;
-        Ok(Self { input, page, cited })
+        Ok(Self {
+            input,
+            read_from: None,
+            page,
+            cited,
+        })
     }
 
     pub fn input(&self) -> &ProposalInput {
@@ -160,7 +167,10 @@ impl FetchedProposal {
     pub fn structure(&mut self, mut value: StructuredValue) {
         let holder = self.input.position.take();
         value.position = holder.filter(|_| self.input.ty.is_position_type());
-        self.input.content = Content::Structured(value);
+        let content = std::mem::replace(&mut self.input.content, Content::Structured(value));
+        if let Content::FreeText(text) = content {
+            self.read_from = Some(text);
+        }
     }
 }
 
@@ -174,7 +184,13 @@ pub fn propose_with(
     share: &ModelShare,
 ) -> KbResult<ProposalOutcome> {
     require_propose(actor, "propose")?;
-    let FetchedProposal { input, page, cited } = fetched;
+    let FetchedProposal {
+        input,
+        read_from,
+        page,
+        cited,
+    } = fetched;
+    let records: Vec<Uuid> = share.outputs.iter().map(|output| output.record).collect();
     let materials: Vec<SourceMaterial<'_>> = cited
         .iter()
         .map(|c| SourceMaterial {
@@ -238,6 +254,10 @@ pub fn propose_with(
                 proposal: &proposal,
                 evidence: &evidence,
                 extractions: &extractions,
+                model: FromModel {
+                    read_from: read_from.as_deref(),
+                    records: &records,
+                },
                 at: now,
             },
         )?;

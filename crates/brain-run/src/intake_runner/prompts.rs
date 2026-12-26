@@ -1,12 +1,12 @@
 //! The fixed instructions of the intake helpers. They name the framed data and never contain it.
 
-pub(super) struct Prompt {
+pub(crate) struct Prompt {
     /// What the output is for, as the record names it.
     pub purpose: &'static str,
     pub instructions: &'static str,
 }
 
-pub(super) const STRUCTURE: Prompt = Prompt {
+pub(crate) const STRUCTURE: Prompt = Prompt {
     purpose: "read_structure",
     instructions: r#"Write one statement as a structured claim.
 
@@ -48,7 +48,7 @@ Use a term wherever `terms` has one. Keep every negation and every reservation o
 only what both the statement and a quote say. If that is not possible, answer null."#,
 };
 
-pub(super) const CONFLICTS: Prompt = Prompt {
+pub(crate) const CONFLICTS: Prompt = Prompt {
     purpose: "suggest_conflicts",
     instructions: r#"Find claims that cannot be true together with a new claim.
 
@@ -62,7 +62,7 @@ Name a claim only if both speak of the same thing and cannot both hold. A claim 
 else, or one that adds a detail, is no conflict. Without a conflict answer {"conflicts": []}."#,
 };
 
-pub(super) const RENDERING: Prompt = Prompt {
+pub(crate) const RENDERING: Prompt = Prompt {
     purpose: "render",
     instructions: r#"Write a claim as one sentence.
 

@@ -17,7 +17,7 @@ const EXPLANATION_LIMIT: usize = 500;
 
 /// An answer that does not have the form that was asked for.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Unusable;
+pub(crate) struct Unusable;
 
 impl From<serde_json::Error> for Unusable {
     fn from(_: serde_json::Error) -> Self {
@@ -37,9 +37,10 @@ struct Conflicts {
     conflicts: Vec<Value>,
 }
 
-#[derive(Debug, PartialEq, Eq, Deserialize)]
+/// A conflict as a model named it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Conflict {
+pub struct Conflict {
     /// The number of the claim in the question, from 1.
     pub number: usize,
     pub explanation: String,
@@ -47,7 +48,7 @@ pub(super) struct Conflict {
 
 /// The structure of the claim; `None` when the model says it has none. A holder is not the
 /// model's to name.
-pub(super) fn structure(output: &str) -> Result<Option<StructuredValue>, Unusable> {
+pub(crate) fn structure(output: &str) -> Result<Option<StructuredValue>, Unusable> {
     let answer: Value = serde_json::from_str(unfenced(output))?;
     if answer.is_null() {
         return Ok(None);
@@ -62,7 +63,7 @@ pub(super) fn structure(output: &str) -> Result<Option<StructuredValue>, Unusabl
     Ok(Some(value))
 }
 
-pub(super) fn conflicts(output: &str) -> Result<Vec<Conflict>, Unusable> {
+pub(crate) fn conflicts(output: &str) -> Result<Vec<Conflict>, Unusable> {
     let answer: Conflicts = object(serde_json::from_str(unfenced(output))?)?;
     let shortened = answer.conflicts.into_iter().map(|conflict| {
         let conflict: Conflict = object(conflict)?;

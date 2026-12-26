@@ -243,6 +243,7 @@ fn record_with_extractions(
                 proposal,
                 evidence: &evidence,
                 extractions,
+                model: Default::default(),
                 at: now(),
             },
         )
