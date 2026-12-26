@@ -65,6 +65,3 @@ lopdf = "0.42"
 # Only measures what lopdf would unpack; lopdf brings the same version.
 flate2 = "1.1"
 html5ever = "0.39"
-
-# Headless JavaScript sandbox for checks
-rquickjs = "0.15"
