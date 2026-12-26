@@ -4,7 +4,8 @@
 //! Order: relevance (higher first), then credibility, then fresh before expired, then claim id.
 //! The sides of a disagreement are kept together at the place of the best-ranked side, so a
 //! reader never sees one side without the other (the caller lists every side as a candidate). A
-//! claim in several disagreements keeps the sides of all of them together.
+//! claim in several disagreements keeps the sides of all of them together. The positions on one
+//! topic are kept together the same way.
 
 use std::cmp::Reverse;
 use std::collections::btree_map::Entry;
@@ -33,7 +34,8 @@ impl Candidate {
     }
 }
 
-/// The claim ids in result order. `disputes` names the two claims of each disagreement.
+/// The claim ids in result order. `disputes` names pairs of claims that are
+/// shown together, such as the two of a disagreement.
 pub fn rank(candidates: &[Candidate], disputes: &[[ClaimId; 2]]) -> Vec<ClaimId> {
     let mut sorted = candidates.to_vec();
     sorted.sort_by_key(Candidate::key);

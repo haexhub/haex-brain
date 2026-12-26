@@ -1,19 +1,23 @@
-//! `ask` and `search` never return one side of an open disagreement without the others (T074,
-//! FR-016, contracts/knowledge-access.md).
+//! `ask` and `search` never return one side of an open disagreement without the others, and `ask`
+//! no position without the others on its topic (T074, T177, FR-016, FR-057,
+//! contracts/knowledge-access.md).
 
 mod common;
 
 use brain_core::actor::Actor;
+use brain_core::claim::ClaimStatus;
 use brain_core::conflict::Finding;
 use brain_core::credibility::Level;
 use brain_core::ids::{ClaimId, DisagreementId, PageId};
 use brain_kb::decide::dismiss;
 use brain_kb::json::claim_json;
+use brain_kb::pages::add_page;
 use brain_kb::propose::propose;
 use brain_kb::ratings::rate_source;
-use brain_kb::read::{ask, search, where_from, Query};
+use brain_kb::read::{ask, held_by, search, where_from, Query};
 use brain_kb::view::ClaimView;
 use brain_store::db::Transactions;
+use brain_store::wiki_repo::{self, PageKind};
 use common::*;
 
 fn ids(views: &[ClaimView]) -> Vec<ClaimId> {
@@ -112,4 +116,50 @@ fn a_better_rated_claim_does_not_come_between_the_sides() {
     // 7 kg holds two of the words, the cart and 0.5 kg hold one each.
     let found = asked(&test, &world, "Pendel 7 Wagen");
     assert_eq!(ids(&found), [seven, half, cart]);
+}
+
+#[test]
+fn a_position_brings_every_other_position_on_its_page_but_no_other_claim() {
+    let (test, world) = (test_db(), World::new());
+    let page = seed(&test);
+    let elsewhere = test
+        .write(|tx| add_page(tx, &Actor::User, "Physik", "Wagen", PageKind::Concept))
+        .unwrap()
+        .id;
+    let state = |page, locator, holder, text| {
+        integrate(&test, &world, opinion(&world, page, locator, holder, text))
+    };
+    integrate(&test, &world, pendulum(page));
+    let zoe = state(page, "notes/a.txt", "Zoe", "Pendeluhren gehen genau genug.");
+    let anna = state(
+        page,
+        "notes/b.txt",
+        "Anna",
+        "Diese Zeitmesser taugen nichts.",
+    );
+    let retired = state(page, "notes/c.txt", "Max", "Solche Geräte sind veraltet.");
+    state(elsewhere, "notes/d.txt", "Ida", "Wagen rollen gut.");
+    test.write(|tx| wiki_repo::set_claim_status(tx, retired, ClaimStatus::Retired))
+        .unwrap();
+    let found = asked(&test, &world, "Pendeluhren");
+    assert_eq!(ids(&found), [zoe, anna], "the hit first");
+    let holders: Vec<&str> = found
+        .iter()
+        .map(|view| held_by(view).unwrap().holder.as_str())
+        .collect();
+    assert_eq!(holders, ["Zoe", "Anna"]);
+}
+
+#[test]
+fn a_fact_does_not_bring_the_positions_on_its_page() {
+    let (test, world) = (test_db(), World::new());
+    let page = seed(&test);
+    let fact = integrate(&test, &world, pendulum(page));
+    let text = "Diese Zeitmesser taugen nichts.";
+    integrate(
+        &test,
+        &world,
+        opinion(&world, page, "notes/b.txt", "Anna", text),
+    );
+    assert_eq!(ids(&asked(&test, &world, "Masse")), [fact]);
 }

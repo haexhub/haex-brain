@@ -8,10 +8,10 @@
 //! and the others only read and show an expired claim with its warning.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use brain_core::actor::Actor;
-use brain_core::claim::{Atom, ClaimKind, Position};
+use brain_core::claim::{Atom, Claim, ClaimKind, Position};
 use brain_core::conflict::Disagreement;
 use brain_core::freshness::Freshness;
 use brain_core::ids::{ClaimId, PageId, QuoteId};
@@ -56,7 +56,8 @@ pub enum Query {
 }
 
 /// Claims relevant to a question: a claim is relevant by the number of the question's words it
-/// holds. Expired claims are revalidated or warned about (FR-049).
+/// holds. Expired claims are revalidated or warned about (FR-049). A position comes with every other
+/// position on its page, the topic, as `viewpoints` shows them (FR-057).
 pub fn ask(
     db: &impl Transactions,
     env: &Env<'_>,
@@ -70,6 +71,7 @@ pub fn ask(
         Ok((wiki, relevant_claims(r, env, question)?))
     })?;
     let mut checked = Checked::default();
+    let mut topics = BTreeSet::new();
     let claims = with_other_sides(relevance, |id| {
         // Read claim by claim: a revalidation of an earlier claim may have checked this one's
         // quotes too.
@@ -82,7 +84,12 @@ pub fn ask(
         } else {
             view
         };
-        Ok(Some(view.for_actor(actor)))
+        let positions = if is_position(&view.claim) && topics.insert(view.page.id) {
+            db.read(|r| positions_on(r, view.page.id))?
+        } else {
+            Vec::new()
+        };
+        Ok(Some((view.for_actor(actor), positions)))
     })?;
     let gaps = if claims.is_empty() {
         vec![format!("the wiki holds no claim for: {}", question.trim())]
@@ -139,7 +146,7 @@ pub fn search(
         if wiki.is_some_and(|wiki| view.page.wiki_id != wiki) {
             return Ok(None);
         }
-        Ok(Some(view.for_actor(actor)))
+        Ok(Some((view.for_actor(actor), Vec::new())))
     })
 }
 
@@ -213,7 +220,7 @@ pub fn viewpoints(
     for (id, relevance) in relevant_claims(db, env, question)? {
         let claim = wiki_repo::claim(db, id)?;
         // The index of this device may still hold a claim that another device retired.
-        if claim.is_live() && claim.kind == ClaimKind::Position {
+        if is_position(&claim) {
             let best = pages.entry(claim.page_id).or_default();
             *best = (*best).max(relevance);
         }
@@ -233,10 +240,8 @@ fn overview(
     page: PageId,
 ) -> KbResult<ViewpointOverview> {
     let mut positions = Vec::new();
-    for claim in wiki_repo::claims_of_page(db, page)? {
-        if claim.is_live() && claim.kind == ClaimKind::Position {
-            positions.push(where_from(db, env, actor, claim.id)?);
-        }
+    for id in positions_on(db, page)? {
+        positions.push(where_from(db, env, actor, id)?);
     }
     positions.sort_by_cached_key(|view| {
         let held = held_by(view);
@@ -251,6 +256,19 @@ fn overview(
         positions,
         own_positions: disagreement_repo::user_positions_on_page(db, page)?,
     })
+}
+
+fn is_position(claim: &Claim) -> bool {
+    claim.is_live() && claim.kind == ClaimKind::Position
+}
+
+fn positions_on(db: &mut impl brain_store::db::Query, page: PageId) -> KbResult<Vec<ClaimId>> {
+    let claims = wiki_repo::claims_of_page(db, page)?;
+    Ok(claims
+        .iter()
+        .filter(|claim| is_position(claim))
+        .map(|claim| claim.id)
+        .collect())
 }
 
 /// Who holds a position: a structured one says so in its value.
@@ -386,20 +404,21 @@ fn use_expired(
 }
 
 /// The hits, each with its relevance, and every claim that open disagreements connect them to, in
-/// result order (FR-016). `read` returns `None` for a claim that is not asked for.
+/// result order (FR-016). `read` returns a claim with others that must be shown next to it, or
+/// `None` for one that is not asked for.
 fn with_other_sides(
     hits: impl IntoIterator<Item = (ClaimId, u32)>,
-    mut read: impl FnMut(ClaimId) -> KbResult<Option<ClaimView>>,
+    mut read: impl FnMut(ClaimId) -> KbResult<Option<(ClaimView, Vec<ClaimId>)>>,
 ) -> KbResult<Vec<ClaimView>> {
     let mut to_read: VecDeque<(ClaimId, u32)> = hits.into_iter().collect();
     let mut found: BTreeMap<ClaimId, ClaimView> = BTreeMap::new();
     let mut candidates = Vec::new();
-    let mut disputes = Vec::new();
+    let mut together = Vec::new();
     while let Some((id, relevance)) = to_read.pop_front() {
         if found.contains_key(&id) {
             continue;
         }
-        let Some(view) = read(id)? else {
+        let Some((view, mut beside)) = read(id)? else {
             continue;
         };
         candidates.push(Candidate {
@@ -408,14 +427,15 @@ fn with_other_sides(
             credibility: view.credibility.level,
             expired: view.freshness.is_expired(),
         });
-        for open in &view.disagreements {
-            disputes.push([id, open.other]);
-            // After all hits: a side that is none itself has no relevance of its own.
-            to_read.push_back((open.other, 0));
+        beside.extend(view.disagreements.iter().map(|open| open.other));
+        for other in beside {
+            together.push([id, other]);
+            // After all hits: a claim that is none itself has no relevance of its own.
+            to_read.push_back((other, 0));
         }
         found.insert(id, view);
     }
-    Ok(rank(&candidates, &disputes)
+    Ok(rank(&candidates, &together)
         .into_iter()
         .filter_map(|id| found.remove(&id))
         .collect())
