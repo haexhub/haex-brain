@@ -8,8 +8,9 @@ use brain_core::intake::{Content, Stage};
 use brain_core::ports_fakes::MemoryBlobs;
 use brain_store::db::Transactions;
 use brain_store::history_removal::{remove_permanently, OwnerRemoval, RemovalTarget};
-use brain_store::wiki_repo::{self, Author, NewRevision};
+use brain_store::wiki_repo::{self, Author, NewRevision, Recorded};
 use common::fixtures::*;
+use common::opinions::*;
 use common::{TestDb, DEVICE};
 use uuid::Uuid;
 
@@ -136,4 +137,58 @@ fn removing_the_first_revision_of_a_claim_removes_its_content_from_the_creating_
         payload(&test, unrelated).contains("0.5"),
         "the proposal of another claim is untouched"
     );
+}
+
+#[test]
+fn a_removed_revision_takes_the_drafts_that_repeat_it_and_leaves_the_others() {
+    let (test, version) = seeded();
+    let attached = Recorded::AttachedSupport { to: claim_id(1) };
+    add_opinion(&test, version, 1, "Erste Fassung.", "Anna");
+    let first = correct_opinion(&test, 1, 9_001, "Zweite Fassung.", "Anna");
+    assert_eq!(
+        add_opinion(&test, version, 2, "Zweite Fassung.", "Anna"),
+        attached
+    );
+    let second = correct_opinion(&test, 1, 9_002, "Dritte Fassung.", "Anna");
+    assert_eq!(
+        add_opinion(&test, version, 3, "Dritte Fassung.", "Anna"),
+        attached
+    );
+    let left = |test: &TestDb| [1, 2, 3].map(|n| has_draft(test, n));
+
+    remove(&test, RemovalTarget::ClaimRevision(second));
+    assert_eq!(left(&test), [true, false, true]);
+    assert_eq!(
+        test.one::<String>(
+            "SELECT removed_content_id FROM proposal_payload_removal",
+            &[]
+        ),
+        second.to_string()
+    );
+
+    remove(&test, RemovalTarget::ClaimRevision(first));
+    assert_eq!(left(&test), [false, false, true]);
+}
+
+#[test]
+fn a_draft_stays_while_another_revision_says_the_same() {
+    let (test, version) = seeded();
+    add_opinion(&test, version, 1, "Erste Fassung.", "Anna");
+    let first = correct_opinion(&test, 1, 9_001, "Zweite Fassung.", "Anna");
+    correct_opinion(&test, 1, 9_002, "Erste Fassung.", "Anna");
+
+    remove(&test, RemovalTarget::ClaimRevision(first));
+
+    assert!(has_draft(&test, 1));
+}
+
+#[test]
+fn a_draft_that_names_a_removed_holder_goes_although_the_words_stay() {
+    let (test, version) = seeded();
+    add_opinion(&test, version, 1, "Erste Fassung.", "Anna");
+    let first = correct_opinion(&test, 1, 9_001, "Erste Fassung.", "Ben");
+
+    remove(&test, RemovalTarget::ClaimRevision(first));
+
+    assert!(!has_draft(&test, 1));
 }

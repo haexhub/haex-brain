@@ -156,8 +156,7 @@ pub fn recorded_intake(db: &mut impl Query, id: Uuid) -> StoreResult<RecordedInt
 }
 
 /// Whether the draft holds text that was permanently removed. A row that arrives behind the removal
-/// keeps its draft until the host next applies the pending removals, and one that repeats a removed
-/// revision may keep it longer (T141a).
+/// keeps its draft until the host next applies the pending removals.
 fn repeats_removed(
     db: &mut impl Query,
     draft: &Draft,
@@ -176,10 +175,43 @@ fn repeats_removed(
         "SELECT 1 FROM claim_revision r JOIN removed_content m ON m.id = r.id WHERE r.claim_id = ?1",
         &[&claim.to_string()],
     )?;
-    Ok(has_removed
-        && !revisions(db, claim)?
-            .iter()
-            .any(|revision| revision.content == draft.content))
+    Ok(has_removed && !is_in_history(db, claim, draft)?)
+}
+
+/// Whether a revision that was not removed says what the draft says, held by the same person.
+fn is_in_history(db: &mut impl Query, claim: ClaimId, draft: &Draft) -> StoreResult<bool> {
+    Ok(revisions(db, claim)?.iter().any(|revision| {
+        revision.content == draft.content
+            && revision.position.as_ref() == draft.free_text_position()
+    }))
+}
+
+/// The proposals of claims with a removed revision whose draft no remaining revision repeats, each
+/// with such a removed revision. What a removed revision said is gone, so a draft that only differs
+/// from the remaining ones counts as a copy of it.
+pub(crate) fn drafts_of_removed_revisions(
+    db: &mut impl Query,
+) -> StoreResult<Vec<(String, String)>> {
+    let drafts: Vec<(String, String, String, String)> = db.query_map(
+        "SELECT p.id, min(m.id), p.claim_id, p.claim_draft FROM proposal p
+         JOIN claim_revision r ON r.claim_id = p.claim_id
+         JOIN removed_content m ON m.id = r.id AND m.kind = 'claim_revision'
+         WHERE p.claim_draft <> '{}'
+         GROUP BY p.id ORDER BY p.id",
+        &[],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    )?;
+    let mut found = Vec::new();
+    for (proposal, removed, claim, draft) in drafts {
+        let claim = ClaimId::from_uuid(uuid("claim id", &claim)?);
+        // Who proposed it does not matter here.
+        if let Some((draft, _)) = draft_from(&draft, Actor::User)? {
+            if !is_in_history(db, claim, &draft)? {
+                found.push((proposal, removed));
+            }
+        }
+    }
+    Ok(found)
 }
 
 fn recorded(

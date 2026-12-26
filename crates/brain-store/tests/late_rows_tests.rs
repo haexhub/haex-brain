@@ -15,8 +15,9 @@ use brain_store::history_removal::{
     RemovalTarget,
 };
 use brain_store::source_repo;
-use brain_store::wiki_repo::{self, NewRendering, NewRevision, QuoteRef};
+use brain_store::wiki_repo::{self, NewRendering, NewRevision, QuoteRef, Recorded};
 use common::fixtures::*;
+use common::opinions::*;
 use common::replicas::{replica, sync};
 use common::{TestDb, DEVICE, OTHER_DEVICE};
 
@@ -207,4 +208,30 @@ fn a_version_the_other_device_fetched_by_itself_is_erased() {
 
     assert_nothing_left(&a);
     assert_removed(&a, 100);
+}
+
+#[test]
+fn a_late_draft_that_repeats_a_removed_revision_is_erased() {
+    let (a, version) = seeded();
+    add_opinion(&a, version, 1, "Erste Fassung.", "Anna");
+    let b = replica("late-draft");
+    sync(&a, &b);
+    let first = correct_opinion(&a, 1, 9_001, "Zweite Fassung.", "Anna");
+    remove(&a, RemovalTarget::ClaimRevision(first));
+    // Both support the claim: one as the other device still knows it, one as it reads now.
+    let late = add_opinion(&b, version, 2, "Erste Fassung.", "Anna");
+    let current = add_opinion(&a, version, 3, "Zweite Fassung.", "Anna");
+    let attached = Recorded::AttachedSupport { to: claim_id(1) };
+    assert_eq!([late, current], [attached.clone(), attached]);
+    sync(&b, &a);
+    assert!(has_draft(&a, 2), "its text arrived");
+
+    apply(&a, &MemoryBlobs::new(), DEVICE);
+    sync(&a, &b);
+    apply(&b, &MemoryBlobs::new(), OTHER_DEVICE);
+
+    for test in [&a, &b] {
+        assert_eq!([1, 2, 3].map(|n| has_draft(test, n)), [false, false, true]);
+        assert_eq!(test.rows("proposal_payload_removal"), 2);
+    }
 }

@@ -13,6 +13,7 @@ use super::{
 use crate::codec::from_json;
 use crate::db::{Query, Transactions};
 use crate::error::StoreResult;
+use crate::wiki_repo::drafts_of_removed_revisions;
 use brain_core::actor::Actor;
 
 /// The removed versions that have rows again. A device that fetched the same version by itself,
@@ -59,7 +60,7 @@ struct Late {
     /// Each with its extraction.
     quotes: Vec<(String, String)>,
     renderings: Vec<String>,
-    /// Each with the removed version it was drawn from.
+    /// Each with the removed version it was drawn from, or the removed revision it repeats.
     proposals: Vec<(String, String)>,
     /// Each with the removal it follows.
     outputs: Vec<(String, String)>,
@@ -83,6 +84,7 @@ fn find(db: &mut impl Query) -> StoreResult<Late> {
             }
         }
     }
+    proposals.extend(drafts_of_removed_revisions(db)?);
     Ok(Late {
         versions: db.query_map(VERSIONS_WITH_ROWS, &[], id)?,
         quotes: db.query_map(QUOTES_OF_REMOVED_EXTRACTIONS, &[], pair)?,
@@ -114,8 +116,8 @@ pub(super) fn remove_late_rows(db: &impl Transactions) -> StoreResult<()> {
         for rendering in &late.renderings {
             tx.execute("DELETE FROM rendering WHERE id = ?1", &[rendering])?;
         }
-        for (proposal, version) in &late.proposals {
-            scrub_proposal_payload(tx, proposal, version)?;
+        for (proposal, removed) in &late.proposals {
+            scrub_proposal_payload(tx, proposal, removed)?;
         }
         for (record, content) in &late.outputs {
             as_removed(tx, content, |tx, request| {
