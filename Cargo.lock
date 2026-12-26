@@ -1678,10 +1678,9 @@ dependencies = [
 
 [[package]]
 name = "haex-crdt"
-version = "0.9.1"
-source = "git+https://github.com/haexmas/haex-crdt?tag=v0.9.1#3866da0a708a92f893bba7c737107aa1ae69f0a9"
+version = "0.11.1"
+source = "git+https://github.com/haexmas/haex-crdt?tag=v0.11.1#ef51090ae4ae0439342bf06d308ed4db3c193284"
 dependencies = [
- "base64 0.22.1",
  "fs2",
  "rusqlite",
  "serde",
