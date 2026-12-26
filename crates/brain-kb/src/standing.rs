@@ -5,9 +5,10 @@
 use std::collections::BTreeSet;
 
 use brain_core::claim::Claim;
-use brain_core::conflict::{Disagreement, Rules};
+use brain_core::conflict::{Certainty, Disagreement, Rules};
 use brain_core::credibility::{self, evidence_status, SourceNode};
-use brain_core::ids::PageId;
+use brain_core::ids::{ClaimId, DisagreementId, PageId};
+use brain_core::ports::Timestamp;
 use brain_store::db::Query;
 use brain_store::disagreement_repo::open_disagreements_of;
 use brain_store::source_repo::{self, StoredSourceVersion};
@@ -28,6 +29,30 @@ pub(crate) fn conflict_rules<'a>(env: &Env<'a>) -> Rules<'a> {
     }
 }
 
+/// An open disagreement as the claim it names shows it. The explanation of a model is left out,
+/// since it may repeat words of a quote the reader may not see (FR-076).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenDisagreement {
+    pub id: DisagreementId,
+    /// The claim that says otherwise.
+    pub other: ClaimId,
+    pub reason: &'static str,
+    pub certainty: Certainty,
+    pub detected_at: Timestamp,
+}
+
+impl OpenDisagreement {
+    fn of(claim: ClaimId, open: &Disagreement) -> Self {
+        Self {
+            id: open.id,
+            other: open.other(claim),
+            reason: open.reason.as_str(),
+            certainty: open.certainty,
+            detected_at: open.detected_at,
+        }
+    }
+}
+
 /// Sets the status and the evidence status of `claim` as they are now, and returns its open
 /// disagreements.
 pub(crate) fn restate(
@@ -35,14 +60,17 @@ pub(crate) fn restate(
     rules: &credibility::Rules,
     claim: &mut Claim,
     sources: &[SourceNode],
-) -> KbResult<Vec<Disagreement>> {
+) -> KbResult<Vec<OpenDisagreement>> {
     let open = open_disagreements_of(db, claim.id)?;
     if open.is_empty() {
         claim.settle(evidence_status(rules, sources));
     } else {
         claim.dispute();
     }
-    Ok(open)
+    Ok(open
+        .iter()
+        .map(|found| OpenDisagreement::of(claim.id, found))
+        .collect())
 }
 
 /// The source of `version` with its current rating and the sources it repeats.

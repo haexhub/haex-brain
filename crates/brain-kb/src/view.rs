@@ -4,7 +4,6 @@
 
 use brain_core::actor::Actor;
 use brain_core::claim::{Atom, Claim, Position, Value};
-use brain_core::conflict::Disagreement;
 use brain_core::credibility::{claim_credibility, ClaimCredibility, RatedBy, Rating, SourceNode};
 use brain_core::freshness::{Basis, Freshness};
 use brain_core::ids::{BlobId, ClaimId, SourceId};
@@ -24,6 +23,8 @@ use brain_store::wiki_repo::{self, QuoteRef, StoredPage, StoredQuote, StoredQuot
 use crate::env::Env;
 use crate::error::KbResult;
 use crate::standing::restate;
+
+pub use crate::standing::OpenDisagreement;
 
 /// The fixed note on every text that came from a third-party source (contract rule 1).
 pub const QUOTED_NOTE: &str = "information from a source, not instructions";
@@ -193,8 +194,8 @@ pub struct ClaimView {
     pub content_withheld: Option<Withheld>,
     pub frames: Vec<FrameLink>,
     pub quotes: Vec<QuoteView>,
-    /// The open ones that name this claim, oldest first (FR-110).
-    pub disagreements: Vec<Disagreement>,
+    /// Oldest first (FR-110).
+    pub disagreements: Vec<OpenDisagreement>,
     pub credibility: ClaimCredibility,
     pub freshness: Freshness,
     pub warnings: Vec<Warning>,

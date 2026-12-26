@@ -53,7 +53,7 @@ fn a_hit_brings_the_claim_it_disagrees_with_until_the_user_settles_it() {
         assert_eq!(ids(&found), [seven, half], "the hit first");
         let named = &claim_json(&found[0])["disagreements"][0];
         assert_eq!(named["other_claim"], half.to_string());
-        assert_eq!(found[0].disagreements, found[1].disagreements);
+        assert_eq!(found[1].disagreements[0].other, seven);
     }
     let open = asked(&test, &world, "7")[0].disagreements[0].id;
     settle(&test, &world, open);

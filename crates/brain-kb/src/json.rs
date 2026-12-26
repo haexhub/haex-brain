@@ -283,7 +283,7 @@ pub fn claim_json(view: &ClaimView) -> Value {
         "disagreements": view
             .disagreements
             .iter()
-            .map(|open| open_disagreement_json(open, claim.id))
+            .map(open_disagreement_json)
             .collect::<Vec<_>>(),
     })
 }

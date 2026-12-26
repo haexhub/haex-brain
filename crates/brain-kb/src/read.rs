@@ -409,9 +409,9 @@ fn with_other_sides(
             expired: view.freshness.is_expired(),
         });
         for open in &view.disagreements {
-            disputes.push(open.claims);
+            disputes.push([id, open.other]);
             // After all hits: a side that is none itself has no relevance of its own.
-            to_read.extend(open.claims.map(|side| (side, 0)));
+            to_read.push_back((open.other, 0));
         }
         found.insert(id, view);
     }

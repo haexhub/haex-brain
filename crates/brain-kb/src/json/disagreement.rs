@@ -2,11 +2,11 @@
 //! and `brain_viewpoints`), and of what the contradiction check of a proposal found.
 
 use brain_core::conflict::{Decision, Disagreement, Finding, Reason, Status};
-use brain_core::ids::ClaimId;
 use serde_json::{json, Value};
 
 use super::{claim_json, name, time};
 use crate::read::{held_by, DisagreementView, ViewpointOverview};
+use crate::view::OpenDisagreement;
 
 #[cfg(test)]
 #[path = "disagreement_tests.rs"]
@@ -58,15 +58,14 @@ pub fn disagreement_json(disagreement: &Disagreement) -> Value {
     })
 }
 
-/// An open disagreement on the card of `claim`: which claim says otherwise. The explanation of a
-/// model is left out, since it may repeat words of a quote the reader may not see (FR-076).
-pub(super) fn open_disagreement_json(disagreement: &Disagreement, claim: ClaimId) -> Value {
+/// An open disagreement on the card of a claim: which claim says otherwise.
+pub(super) fn open_disagreement_json(open: &OpenDisagreement) -> Value {
     json!({
-        "id": disagreement.id.to_string(),
-        "other_claim": disagreement.other(claim).to_string(),
-        "reason": disagreement.reason.as_str(),
-        "certainty": name(&disagreement.certainty),
-        "detected_at": time(disagreement.detected_at),
+        "id": open.id.to_string(),
+        "other_claim": open.other.to_string(),
+        "reason": open.reason,
+        "certainty": name(&open.certainty),
+        "detected_at": time(open.detected_at),
     })
 }
 
