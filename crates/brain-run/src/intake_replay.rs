@@ -8,9 +8,9 @@
 
 use brain_core::actor::Actor;
 use brain_core::claim::StructuredValue;
-use brain_core::conflict::{Disagreement, Status};
+use brain_core::conflict::{Disagreement, Reason, Status};
 use brain_core::ids::{ClaimId, DisagreementId, SourceExtractionId};
-use brain_core::intake::{check_attribution, Check, Content, Draft, Stage};
+use brain_core::intake::{check_attribution, Content, Draft, Stage};
 use brain_kb::access::require_own;
 use brain_store::db::Query;
 use brain_store::disagreement_repo::disagreement;
@@ -29,9 +29,6 @@ use crate::intake_runner::prompts;
 pub struct IntakeReplay {
     /// The proposal with its actor, stage and check results as recorded.
     pub intake: RecordedIntake,
-    /// `None` when the draft was permanently removed; the claim it became or supports is then still
-    /// in `intake`.
-    pub recorded: Option<Recorded>,
     /// Why a checked proposal was not integrated, when the actor may integrate.
     pub not_integrated: Option<String>,
     /// What the models said, in the order they were asked.
@@ -103,9 +100,8 @@ pub fn replay_intake(
             None => source(db, *id)?,
         });
     }
-    let recorded = recorded(&intake);
     let changes = match intake.proposal.claim_id {
-        Some(claim) => changes(db, &intake, claim, recorded.as_ref())?,
+        Some(claim) => changes(db, &intake, claim)?,
         None => Changes::default(),
     };
     Ok(IntakeReplay {
@@ -116,7 +112,6 @@ pub fn replay_intake(
                 .err()
                 .map(|error| error.to_string())
         }),
-        recorded,
         intake,
         outputs,
         sources,
@@ -137,22 +132,30 @@ fn source(db: &mut impl Query, id: SourceExtractionId) -> RunResult<Replayed<Che
     })
 }
 
-/// Reads an output again, as at the intake. One that arrives behind the removal of content it was
+/// The removal that reaches the output `id`. One that arrives behind the removal of content it was
 /// made from has no marker of its own yet.
+fn output_removal(db: &mut impl Query, id: Uuid) -> RunResult<Option<RemovedMarker>> {
+    if let Some(marker) = removal_marker(db, &id.to_string())? {
+        return Ok(Some(marker));
+    }
+    for content in model_record(db, id)?.made_from {
+        if let Some(marker) = removal_marker(db, &content.id().to_string())? {
+            return Ok(Some(marker));
+        }
+    }
+    Ok(None)
+}
+
+/// Reads an output again, as at the intake.
 fn output(
     db: &mut impl Query,
     id: Uuid,
     intake: &RecordedIntake,
 ) -> RunResult<Replayed<ModelOutput>> {
-    if let Some(marker) = removal_marker(db, &id.to_string())? {
+    if let Some(marker) = output_removal(db, id)? {
         return Ok(Replayed::Removed(marker));
     }
     let record = model_record(db, id)?;
-    for content in &record.made_from {
-        if let Some(marker) = removal_marker(db, &content.id().to_string())? {
-            return Ok(Replayed::Removed(marker));
-        }
-    }
     let said = if record.purpose == prompts::STRUCTURE.purpose {
         let structure = answers::structure(&record.output);
         let gives = structure.as_ref().ok().and_then(Option::as_ref);
@@ -191,38 +194,12 @@ fn agrees(gives: Option<&StructuredValue>, intake: &RecordedIntake) -> bool {
     }
 }
 
-/// What became of the proposal, as [`wiki_repo::record_decision`] reported it.
-fn recorded(intake: &RecordedIntake) -> Option<Recorded> {
-    let proposal = &intake.proposal;
-    let claim = match (proposal.stage, proposal.claim_id) {
-        (Stage::Rejected, _) => return Some(Recorded::Rejected),
-        (Stage::Integrated, Some(claim)) => claim,
-        _ => return Some(Recorded::Pending),
-    };
-    let draft = intake.draft.as_ref()?;
-    Some(if draft.claim_id == claim {
-        Recorded::NewClaim(claim)
-    } else if proposal.check_results["validation"] == Check::UserReleased.as_str() {
-        Recorded::ReleasedExisting { to: claim }
-    } else {
-        Recorded::AttachedSupport { to: claim }
-    })
-}
-
-fn changes(
-    db: &mut impl Query,
-    intake: &RecordedIntake,
-    claim: ClaimId,
-    recorded: Option<&Recorded>,
-) -> RunResult<Changes> {
+fn changes(db: &mut impl Query, intake: &RecordedIntake, claim: ClaimId) -> RunResult<Changes> {
     let mut changes = Changes::default();
-    // The type validation leaves out a verified quote that does not support the claim.
     for quote in &intake.quotes {
-        if wiki_repo::claims_citing_quote(db, *quote)?.contains(&claim) {
-            changes.quotes.push(wiki_repo::quote(db, *quote)?);
-        }
+        changes.quotes.push(wiki_repo::quote(db, *quote)?);
     }
-    if matches!(recorded, Some(Recorded::NewClaim(_))) {
+    if matches!(intake.recorded, Some(Recorded::NewClaim(_))) {
         changes.revision = wiki_repo::revisions(db, claim)?
             .into_iter()
             .find(|revision| revision.parent.is_none());
@@ -230,6 +207,15 @@ fn changes(
     for [a, b] in &intake.disagreements {
         let mut found = disagreement(db, DisagreementId::between(*a, *b))?;
         found.status = Status::Open;
+        if let Reason::Suggested {
+            explanation,
+            record: Some(record),
+        } = &mut found.reason
+        {
+            if output_removal(db, *record)?.is_some() {
+                explanation.clear();
+            }
+        }
         changes.disagreements.push(found);
     }
     Ok(changes)

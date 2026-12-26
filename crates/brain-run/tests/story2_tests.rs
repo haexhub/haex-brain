@@ -130,7 +130,10 @@ fn story_2_contradictions_opinions_and_replay() {
         calls
     );
     assert_eq!(replay.intake.read_from.as_deref(), Some(text));
-    assert_eq!(replay.recorded, Some(outcome.proposal.recorded.clone()));
+    assert_eq!(
+        replay.intake.recorded,
+        Some(outcome.proposal.recorded.clone())
+    );
     assert_eq!(replay.changes.disagreements, std::slice::from_ref(found));
     let [Replayed::Present(output)] = &replay.outputs[..] else {
         panic!("one output: {:?}", replay.outputs);

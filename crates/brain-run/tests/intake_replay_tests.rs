@@ -5,7 +5,8 @@ mod lab;
 
 use brain_core::actor::Actor;
 use brain_core::claim::FactRelease;
-use brain_core::conflict::{Finding, Status};
+use brain_core::conflict::{Finding, Reason, Status};
+use brain_core::ids::ClaimId;
 use brain_core::intake::{Content, Stage};
 use brain_kb::decide::dismiss;
 use brain_kb::propose::{propose, ProposalOutcome};
@@ -33,7 +34,7 @@ fn same(lab: &Lab, outcome: &ProposalOutcome) -> IntakeReplay {
     let replay = replayed(lab, outcome.proposal_id).unwrap();
     let proposal = &replay.intake.proposal;
     assert_eq!(proposal.stage, outcome.stage);
-    assert_eq!(replay.recorded.as_ref(), Some(&outcome.recorded));
+    assert_eq!(replay.intake.recorded.as_ref(), Some(&outcome.recorded));
     assert_eq!(proposal.rejection_reason, outcome.rejection);
     assert_eq!(replay.not_integrated, outcome.not_integrated);
     for (name, check) in [
@@ -251,8 +252,16 @@ fn all_removed(lab: &Lab, outcome: &ProposalOutcome) {
     let replay = replayed(lab, outcome.proposal_id).unwrap();
     assert_eq!(replay.intake.draft, None);
     assert_eq!(replay.intake.read_from, None);
-    assert_eq!(replay.recorded, None);
-    assert_eq!(replay.intake.proposal.claim_id, Some(new_claim(outcome)));
+    assert_eq!(replay.intake.recorded.as_ref(), Some(&outcome.recorded));
+    let revision = replay.changes.revision.unwrap();
+    assert_eq!(revision.content, Content::Structured(mass(0.5)), "it stays");
+    let [found] = &replay.changes.disagreements[..] else {
+        panic!("one disagreement: {:?}", replay.changes.disagreements);
+    };
+    assert!(
+        matches!(&found.reason, Reason::Suggested { explanation, .. } if explanation.is_empty()),
+        "{found:?}"
+    );
     assert_eq!(replay.outputs.len(), 2);
     let is_removed = |removed: bool| assert!(removed);
     for output in &replay.outputs {
@@ -290,7 +299,68 @@ fn an_output_that_does_not_give_the_recorded_claim_is_an_error() {
     );
 }
 
-/// As a proposal was recorded before the outputs were named in it.
+/// The pendulum's mass with a quote that gives it and one that does not.
+#[test]
+fn a_quote_that_a_later_proposal_attached_is_not_in_the_replay() {
+    let lab = Lab::new();
+    let env = lab.world.env();
+    let run = |input| propose(&lab.test, &env, &Actor::User, input).unwrap();
+    let mut input = pendulum(lab.page);
+    let cart = cart(&lab.world, lab.page).quotes.remove(0);
+    input.quotes.push(cart.clone());
+    let first = run(input);
+    assert_eq!(first.quotes.len(), 1, "the other does not support it");
+    let mut release = pendulum(lab.page);
+    release.quotes = vec![cart];
+    release.release = FactRelease::UserReleased;
+    let later = run(release);
+    assert_eq!(new_claim(&first), to_claim(&later));
+    same(&lab, &first);
+    same(&lab, &later);
+}
+
+fn to_claim(outcome: &ProposalOutcome) -> ClaimId {
+    match outcome.recorded {
+        Recorded::ReleasedExisting { to } => to,
+        ref other => panic!("no release: {other:?}"),
+    }
+}
+
+/// A supporting proposal of another device arrives after the first revision was removed here.
+#[test]
+fn a_draft_that_repeats_a_removed_revision_is_not_shown() {
+    let lab = Lab::new();
+    let claim = integrate(&lab.test, &lab.world, pendulum(lab.page));
+    let first = lab.revision(claim);
+    lab.correct(claim);
+    let env = lab.world.env();
+    let support = |text, kg| {
+        let input = weighed(&lab.world, lab.page, &format!("notes/{text}.txt"), text, kg);
+        let outcome = propose(&lab.test, &env, &Actor::User, input).unwrap();
+        outcome.proposal_id
+    };
+    let of_current = support("0,60", 0.6);
+    let of_first = support("0,50", 0.5);
+    lab.test
+        .write(|tx| {
+            let (id, claim) = (first.to_string(), claim.to_string());
+            tx.execute(
+                "INSERT INTO removed_content (id, kind, removed_at, reason)
+                 VALUES (?1, 'claim_revision', '2026-12-01T00:00:00Z', 'asked')",
+                &[&id],
+            )?;
+            tx.execute(
+                "UPDATE proposal SET claim_id = ?1 WHERE id = ?2",
+                &[&claim, &of_first.to_string()],
+            )
+            .map_err(StoreError::from)
+        })
+        .unwrap();
+    assert_eq!(replayed(&lab, of_first).unwrap().intake.draft, None);
+    assert!(replayed(&lab, of_current).unwrap().intake.draft.is_some());
+}
+
+/// As a proposal was recorded before its outputs, disposition and accepted quotes were named.
 #[test]
 fn an_earlier_proposal_is_replayed_without_its_outputs() {
     let lab = Lab::new();
@@ -298,7 +368,8 @@ fn an_earlier_proposal_is_replayed_without_its_outputs() {
     lab.test
         .write(|tx| {
             tx.execute(
-                "UPDATE proposal SET check_results = json_remove(check_results, '$.model_records')",
+                "UPDATE proposal SET check_results = json_remove(check_results, '$.model_records',
+                 '$.disposition', '$.accepted')",
                 &[],
             )
             .map_err(StoreError::from)

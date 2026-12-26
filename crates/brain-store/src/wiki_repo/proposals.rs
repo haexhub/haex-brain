@@ -3,15 +3,18 @@
 
 use brain_core::actor::Actor;
 use brain_core::ids::{ClaimId, QuoteId, SourceExtractionId};
-use brain_core::intake::{Draft, Stage};
+use brain_core::intake::{Check, Draft, Stage};
 use brain_core::ports::Timestamp;
 use rusqlite::{params, ToSql};
 use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
+use super::browse::claims_citing_quote;
 use super::draft::draft_from;
-use crate::codec::{actor_from, from_json, timestamp, uuid};
+use super::intake::{Recorded, ATTACH_SUPPORT, NEW_CLAIM, RELEASE_EXISTING};
+use super::revisions::revisions;
+use crate::codec::{actor_from, exists, from_json, timestamp, uuid};
 use crate::db::Query;
 use crate::error::{not_found, StoreError, StoreResult};
 use crate::history_removal::removal_marker;
@@ -67,7 +70,10 @@ pub struct RecordedIntake {
     pub model_records: Vec<Uuid>,
     /// The extractions the quotes were checked against.
     pub extractions: Vec<SourceExtractionId>,
-    /// The quotes that were verified, whatever the later checks decided.
+    /// What became of it, as `record_decision` reported it. `None` for a proposal from before the
+    /// disposition was recorded, once its draft was removed.
+    pub recorded: Option<Recorded>,
+    /// The quotes the claim got from it.
     pub quotes: Vec<QuoteId>,
     /// The pairs of claims the check found disagreeing.
     pub disagreements: Vec<[ClaimId; 2]>,
@@ -78,7 +84,11 @@ struct CheckResults {
     #[serde(default)]
     model_records: Vec<Uuid>,
     extractions: Vec<SourceExtractionId>,
+    /// The verified ones, also those that do not support the claim.
     quotes: Vec<VerifiedJson>,
+    /// Absent in a proposal from before it was recorded, like `disposition`.
+    accepted: Option<Vec<QuoteId>>,
+    disposition: Option<String>,
     #[serde(default)]
     findings: Vec<FindingJson>,
 }
@@ -107,28 +117,101 @@ pub fn recorded_intake(db: &mut impl Query, id: Uuid) -> StoreResult<RecordedInt
     })?;
     let mut draft = draft_from(&draft, proposal.actor.clone())?;
     if let Some((given, _)) = &draft {
-        // One that arrives behind the removal of its source keeps its text until the host next
-        // applies the pending removals.
-        let mut is_removed = false;
-        for quote in &given.quotes {
-            is_removed |= removal_marker(db, &quote.source_version.to_string())?.is_some();
+        if repeats_removed(db, given, proposal.claim_id)? {
+            draft = None;
         }
-        draft = draft.filter(|_| !is_removed);
     }
+    let recorded = recorded(&proposal, checks.disposition.as_deref(), draft.as_ref())?;
     let (draft, read_from) = draft.unzip();
+    let mut quotes = Vec::new();
+    if let Some(claim) = proposal.claim_id {
+        quotes = match checks.accepted {
+            Some(accepted) => accepted,
+            None => {
+                let mut cited = Vec::new();
+                for VerifiedJson { quote_id } in checks.quotes {
+                    if claims_citing_quote(db, quote_id)?.contains(&claim) {
+                        cited.push(quote_id);
+                    }
+                }
+                cited
+            }
+        };
+    }
     Ok(RecordedIntake {
         proposal,
         draft,
         read_from: read_from.flatten(),
         model_records: checks.model_records,
         extractions: checks.extractions,
-        quotes: checks.quotes.iter().map(|quote| quote.quote_id).collect(),
+        recorded,
+        quotes,
         disagreements: checks
             .findings
             .iter()
             .filter(|finding| finding.kind == "disagreement")
             .map(|finding| finding.claims)
             .collect(),
+    })
+}
+
+/// Whether the draft holds text that was permanently removed. A row that arrives behind the removal
+/// keeps its draft until the host next applies the pending removals, and one that repeats a removed
+/// revision may keep it longer (T141a).
+fn repeats_removed(
+    db: &mut impl Query,
+    draft: &Draft,
+    claim: Option<ClaimId>,
+) -> StoreResult<bool> {
+    for quote in &draft.quotes {
+        if removal_marker(db, &quote.source_version.to_string())?.is_some() {
+            return Ok(true);
+        }
+    }
+    let Some(claim) = claim else {
+        return Ok(false);
+    };
+    let has_removed = exists(
+        db,
+        "SELECT 1 FROM claim_revision r JOIN removed_content m ON m.id = r.id WHERE r.claim_id = ?1",
+        &[&claim.to_string()],
+    )?;
+    Ok(has_removed
+        && !revisions(db, claim)?
+            .iter()
+            .any(|revision| revision.content == draft.content))
+}
+
+fn recorded(
+    proposal: &StoredProposal,
+    disposition: Option<&str>,
+    draft: Option<&(Draft, Option<String>)>,
+) -> StoreResult<Option<Recorded>> {
+    let to = match (proposal.stage, proposal.claim_id) {
+        (Stage::Rejected, _) => return Ok(Some(Recorded::Rejected)),
+        (Stage::Integrated, Some(claim)) => claim,
+        _ => return Ok(Some(Recorded::Pending)),
+    };
+    let released = proposal.check_results["validation"] == Check::UserReleased.as_str();
+    let disposition = disposition.or_else(|| {
+        let (draft, _) = draft?;
+        Some(match draft.claim_id == to {
+            true => NEW_CLAIM,
+            false if released => RELEASE_EXISTING,
+            false => ATTACH_SUPPORT,
+        })
+    });
+    Ok(match disposition {
+        None => None,
+        Some(NEW_CLAIM) => Some(Recorded::NewClaim(to)),
+        Some(ATTACH_SUPPORT) => Some(Recorded::AttachedSupport { to }),
+        Some(RELEASE_EXISTING) => Some(Recorded::ReleasedExisting { to }),
+        Some(other) => {
+            return Err(StoreError::Corrupt {
+                field: "disposition",
+                reason: other.to_owned(),
+            })
+        }
     })
 }
 

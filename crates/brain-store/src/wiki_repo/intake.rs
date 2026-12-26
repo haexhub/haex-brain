@@ -221,6 +221,11 @@ fn validate_frame_links(
     Ok(())
 }
 
+/// The names of a [`Disposition`] in the check results.
+pub(super) const NEW_CLAIM: &str = "new_claim";
+pub(super) const ATTACH_SUPPORT: &str = "attach_support";
+pub(super) const RELEASE_EXISTING: &str = "release_existing";
+
 fn check_results_json(record: &IntakeRecord<'_>) -> String {
     let proposal = record.proposal;
     let checks = proposal.checks();
@@ -236,6 +241,16 @@ fn check_results_json(record: &IntakeRecord<'_>) -> String {
         "quotes": verified_quotes_json(proposal),
     });
     if let Some(checked) = proposal.checked() {
+        results["disposition"] = json!(match checked.disposition {
+            Disposition::NewClaim(_) => NEW_CLAIM,
+            Disposition::AttachSupport { .. } => ATTACH_SUPPORT,
+            Disposition::ReleaseExisting { .. } => RELEASE_EXISTING,
+        });
+        results["accepted"] = json!(checked
+            .quotes
+            .iter()
+            .map(|quote| quote.id)
+            .collect::<Vec<_>>());
         results["findings"] = json!(checked
             .findings
             .iter()
