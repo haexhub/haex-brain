@@ -37,7 +37,7 @@ pub use page_text::{
 pub use proposal::{
     checks_json, proposal_json, proposals_json, recorded_json, stored_proposal_json,
 };
-pub use proposal_input::proposal_input;
+pub use proposal_input::{proposal_input, structured_value};
 pub use wiki::{claims_json, page_json, page_view_json};
 
 #[cfg(test)]

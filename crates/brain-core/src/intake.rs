@@ -92,8 +92,8 @@ pub struct Checks {
     pub validation: Check,
     pub duplicate: Check,
     pub frame: Check,
-    /// Only for a new structured claim: code cannot compare free text, and a repeat of an
-    /// existing claim adds no statement.
+    /// Only for a new claim that is structured or that a model suggested a conflict for: code
+    /// cannot compare free text, and a repeat of an existing claim adds no statement.
     pub contradiction: Check,
     /// Quote-verification results retained even when a later check rejects the proposal.
     pub verified_quotes: Vec<AcceptedQuote>,

@@ -15,6 +15,7 @@ mod opinion;
 mod position;
 mod procedure;
 mod quantity;
+mod rendering;
 mod software;
 mod support;
 mod view;
@@ -25,6 +26,7 @@ use crate::quote::HyphenMode;
 
 pub(crate) use expr::canonical as canonical_expression;
 pub use failure::{Part, Validated, ValidationFailure, ValidationFlag};
+pub use rendering::check_rendering;
 pub use support::Anchors;
 pub use view::QuoteView;
 

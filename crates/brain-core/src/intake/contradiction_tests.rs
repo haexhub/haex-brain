@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use super::test_helpers_tests::*;
 use crate::actor::{AccessLevel, Actor};
-use crate::claim::{Claim, ClaimKind, ClaimStatus, ClaimType, EvidenceStatus};
-use crate::conflict::{ComparedClaim, Difference, Finding};
+use crate::claim::{Claim, ClaimKind, ClaimStatus, ClaimType, EvidenceStatus, Position};
+use crate::conflict::{Candidate, Certainty, ComparedClaim, Difference, Finding};
 use crate::intake::{
     intake, Check, Content, Context, Disposition, Draft, FrameBasis, FrameLink, Proposal,
     SourceOrigin, Stage,
@@ -106,6 +106,35 @@ fn free_text_and_a_repeat_are_not_compared() {
     let repeat = run_with(good(), &[existing(&good(), 1, true, &[])]);
     assert_eq!(repeat.checks().contradiction, Check::NotApplicable);
     assert!(repeat.checked().unwrap().findings.is_empty());
+}
+
+#[test]
+fn free_text_a_model_suspects_is_possibly_contested() {
+    let mut text = draft(Content::FreeText("Das Pendel wiegt 0,5 kg.".into()));
+    text.quotes = vec![quote(QUOTE)];
+    text.position = Some(Position {
+        holder: "Müller".into(),
+        given_on: None,
+    });
+    let candidates = [Candidate {
+        claims: [text.claim_id, claim_id(1)],
+        explanation: "zwei Massen".into(),
+        record: uuid::Uuid::from_u128(9),
+    }];
+    let sources = [source(1, SourceOrigin::External)];
+    let compared = [known(1, 0.7, &[]), known(2, 0.9, &[])];
+    let ctx = Context {
+        compared: &compared,
+        candidates: &candidates,
+        ..context(&sources, &[])
+    };
+    let proposal = intake(&ctx, text);
+    assert_eq!(proposal.checks().contradiction, Check::Raised);
+    let [Finding::Disagreement(found)] = proposal.checked().unwrap().findings.as_slice() else {
+        panic!("only the suspected one: {:?}", proposal.checked());
+    };
+    assert_eq!(found.certainty, Certainty::Possible);
+    assert_eq!(integrated(proposal).status, ClaimStatus::Disagreeing);
 }
 
 #[test]

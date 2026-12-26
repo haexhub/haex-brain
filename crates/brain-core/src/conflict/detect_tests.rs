@@ -19,6 +19,7 @@ fn a_new_claim_is_checked_against_every_existing_one() {
     let suggestion = Candidate {
         claims: [id(4), id(9)],
         explanation: "same event".into(),
+        record: uuid::Uuid::from_u128(9),
     };
     let found: Vec<_> = detect(
         &rules(&none),

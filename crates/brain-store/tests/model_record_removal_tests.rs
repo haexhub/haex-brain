@@ -6,16 +6,20 @@ mod common;
 use std::collections::BTreeSet;
 
 use brain_core::actor::Actor;
-use brain_core::ids::{BlobId, PageVersionId, SourceVersionId};
+use brain_core::conflict::{Certainty, Detector, Disagreement, Reason, Status};
+use brain_core::ids::{BlobId, DisagreementId, PageVersionId, SourceVersionId};
 use brain_core::intake::Content;
 use brain_core::model_identity::ModelIdentity;
 use brain_core::ports_fakes::{FixedClock, MemoryBlobs};
 use brain_store::db::Transactions;
+use brain_store::disagreement_repo::add_disagreement;
 use brain_store::history_removal::{
     apply_pending_removals, remove_permanently, resolve, OwnerRemoval, Reference, RemovalOutcome,
     RemovalTarget, RemovedKind,
 };
-use brain_store::model_repo::{add_model_record, model_record, ModelRecord};
+use brain_store::model_repo::{
+    add_model_record, add_model_record_inputs, model_record, ModelRecord,
+};
 use brain_store::wiki_repo::{self, Author, NewRendering, NewRevision};
 use brain_store::{StoreError, StoreResult};
 use common::fixtures::*;
@@ -295,6 +299,72 @@ fn an_output_that_arrives_after_the_removal_is_removed_then() {
     sync(&b, &a);
     apply(&a);
     assert_eq!(a.rows("rendering"), 0);
+}
+
+/// The explanation of a suggested disagreement repeats the output it is from.
+#[test]
+fn an_explanation_goes_with_its_output_and_also_when_it_arrives_later() {
+    let (a, version) = seeded();
+    two_revisions(&a, version, 100);
+    two_revisions(&a, version, 101);
+    let source = RemovalTarget::SourceVersion(version);
+    add(&a, &made_from(1, [source]));
+    let b = replica("late-explanation-b");
+    sync(&a, &b);
+    let explain = |test: &TestDb| {
+        let claims = [claim_id(100), claim_id(101)];
+        let found = Disagreement {
+            id: DisagreementId::between(claims[0], claims[1]),
+            claims,
+            reason: Reason::Suggested {
+                explanation: "Ausgabe 1".into(),
+                record: uuid(1),
+            },
+            certainty: Certainty::Possible,
+            detector: Detector::CandidateModel,
+            detected_at: at(2_500_000),
+            status: Status::Open,
+        };
+        test.write(|tx| add_disagreement(tx, &found)).unwrap();
+    };
+    let explanations = |test: &TestDb| -> Vec<String> {
+        test.all("SELECT explanation FROM disagreement", &[], |row| {
+            row.get(0)
+        })
+    };
+    explain(&b);
+    let changed = b.execute("UPDATE disagreement SET explanation = ''", &[]);
+    assert!(changed.is_err(), "not without a removal");
+    remove(&a, source);
+    sync(&b, &a);
+    assert_eq!(explanations(&a), ["Ausgabe 1"]);
+    apply(&a);
+    assert_eq!(explanations(&a), [""]);
+    sync(&a, &b);
+    assert_eq!(explanations(&b), [""]);
+}
+
+/// The claim an output became is named after the call.
+#[test]
+fn content_named_later_takes_the_output_along_and_a_removed_output_is_refused() {
+    let (test, version) = seeded();
+    let (first, _) = two_revisions(&test, version, 100);
+    let source = RemovalTarget::SourceVersion(version);
+    let revision = RemovalTarget::ClaimRevision(first);
+    add(&test, &made_from(1, [source]));
+    let name = |contents: &BTreeSet<RemovalTarget>| {
+        test.write(|tx| add_model_record_inputs(tx, uuid(1), contents))
+    };
+    name(&[source, revision].into()).unwrap();
+    name(&[revision].into()).unwrap();
+    assert_eq!(test.rows("model_record_input"), 2);
+    remove(&test, revision);
+    assert_removed(&test, 1);
+    let refused = name(&[revision].into());
+    assert!(
+        matches!(refused, Err(StoreError::Removed { .. })),
+        "{refused:?}"
+    );
 }
 
 /// A sync can bring the marker of a record before the content it was given.

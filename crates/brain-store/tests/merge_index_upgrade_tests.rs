@@ -277,6 +277,10 @@ fn shipped_migrations_keep_their_content() {
             "0012_model_record_removal.sql",
             "ed359411ee7129809d1cea245ca33cadd5c0d3a676354a0ea7041a5d2a0281cb",
         ),
+        (
+            "0013_disagreement_model_record.sql",
+            "074a3531e3166a771ae064ded3ee0ff58164720bff8d666d5d5890ee383a9059",
+        ),
     ];
     let mut conn = Connection::open_in_memory().unwrap();
     run_migrations(&mut conn, &source_up_to(u32::MAX)).unwrap();

@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use brain_core::actor::Actor;
 use brain_core::claim::{Atom, Claim, ClaimKind, Position};
-use brain_core::conflict::Disagreement;
+use brain_core::conflict::{Disagreement, Reason};
 use brain_core::freshness::Freshness;
 use brain_core::ids::{ClaimId, PageId, QuoteId};
 use brain_core::intake::Content;
@@ -170,7 +170,8 @@ pub struct DisagreementView {
     pub claims: [ClaimView; 2],
 }
 
-/// The open disagreements, oldest first, only those of `expert` when one is given.
+/// The open disagreements, oldest first, only those of `expert` when one is given. An agent gets no
+/// explanation of a model: it may repeat words of a quote the agent may not see (FR-076).
 pub fn disagreements(
     db: &mut impl brain_store::db::Query,
     env: &Env<'_>,
@@ -181,7 +182,12 @@ pub fn disagreements(
     let wiki = expert_wiki(db, expert)?;
     disagreement_repo::open_disagreements(db, wiki)?
         .into_iter()
-        .map(|disagreement| {
+        .map(|mut disagreement| {
+            if let (Actor::Agent { .. }, Reason::Suggested { explanation, .. }) =
+                (actor, &mut disagreement.reason)
+            {
+                explanation.clear();
+            }
             let [a, b] = disagreement.claims;
             Ok(DisagreementView {
                 claims: [

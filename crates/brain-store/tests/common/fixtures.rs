@@ -351,6 +351,7 @@ pub fn check_against(
         sources: &sources,
         existing,
         compared: &[],
+        candidates: &[],
         confirmed_frames: &BTreeSet::new(),
         now: now(),
         device: DEVICE,

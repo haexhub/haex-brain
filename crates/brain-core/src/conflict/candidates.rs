@@ -11,12 +11,15 @@ use super::{
 use crate::claim::ClaimKind;
 use crate::ids::ClaimId;
 use crate::ports::Timestamp;
+use uuid::Uuid;
 
 /// A suspected conflict, as a model names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
     pub claims: [ClaimId; 2],
     pub explanation: String,
+    /// The record of the output it is from.
+    pub record: Uuid,
 }
 
 impl Candidate {
@@ -53,7 +56,10 @@ fn suggested(
     at: Timestamp,
 ) -> Finding {
     let claims = [a.id, b.id];
-    let reason = Reason::Suggested(candidate.explanation.clone());
+    let reason = Reason::Suggested {
+        explanation: candidate.explanation.clone(),
+        record: candidate.record,
+    };
     let (certainty, detector) = (Certainty::Possible, Detector::CandidateModel);
     match frame_or_period(rules, a, b) {
         Some(by) => Finding::Scoped(ScopedProposal::new(claims, by, reason, certainty, detector)),

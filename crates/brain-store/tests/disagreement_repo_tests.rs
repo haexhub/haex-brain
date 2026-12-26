@@ -8,10 +8,12 @@ use brain_core::conflict::{
     detect, Candidate, Certainty, ComparedClaim, Decision, Disagreement, Finding, Reason, Rules,
     Status,
 };
-use brain_core::ids::{ClaimId, SourceVersionId};
+use brain_core::ids::{BlobId, ClaimId, SourceVersionId};
 use brain_core::intake::Content;
+use brain_core::model_identity::ModelIdentity;
 use brain_store::db::Transactions;
 use brain_store::disagreement_repo::*;
+use brain_store::model_repo::{add_model_record, ModelRecord};
 use brain_store::wiki_repo;
 use common::fixtures::*;
 use common::replicas::{replica, sync};
@@ -33,11 +35,14 @@ fn contradicting(test: &TestDb, suggestion: Option<&str>) -> Disagreement {
         }
         Some(explanation) => {
             add_free_text_claim(test, version, 101, "Ein leichtes Gerät.");
+            test.write(|tx| add_model_record(tx, &suggesting_record()))
+                .unwrap();
             second.value = None;
             second.kind = ClaimKind::Position;
             candidates.push(Candidate {
                 claims: [first.id, second.id],
                 explanation: explanation.to_owned(),
+                record: uuid(1),
             });
         }
     }
@@ -48,6 +53,21 @@ fn contradicting(test: &TestDb, suggestion: Option<&str>) -> Disagreement {
     match detect(&rules, &second, &[first], &candidates, now()).as_slice() {
         [Finding::Disagreement(found)] => found.clone(),
         other => panic!("one disagreement: {other:?}"),
+    }
+}
+
+/// The model output a suggestion is from.
+fn suggesting_record() -> ModelRecord {
+    ModelRecord {
+        id: uuid(1),
+        actor: Actor::User,
+        purpose: "suggest_conflicts".into(),
+        identity: ModelIdentity::new("qwen", "3-8b", "f", "s").unwrap(),
+        settings: serde_json::json!({}),
+        input_fingerprint: BlobId::of(b"input"),
+        made_from: Default::default(),
+        output: "{}".into(),
+        at: now(),
     }
 }
 
@@ -104,7 +124,10 @@ fn a_suggestion_keeps_its_explanation_and_a_position_gets_no_evidence_status() {
     test.write(|tx| add_disagreement(tx, &found)).unwrap();
     assert_eq!(
         stored(&test, &found).reason,
-        Reason::Suggested("Der Text nennt eine andere Masse.".into())
+        Reason::Suggested {
+            explanation: "Der Text nennt eine andere Masse.".into(),
+            record: uuid(1),
+        }
     );
     assert_eq!(standing(&test, 101), (ClaimStatus::Disagreeing, None));
 }

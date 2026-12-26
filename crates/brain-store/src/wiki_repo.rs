@@ -374,14 +374,15 @@ pub fn existing_claims(db: &mut impl Query, wiki_id: Uuid) -> StoreResult<Vec<Ex
         .collect()
 }
 
-/// The live structured facts of a wiki, reduced to what the contradiction check compares; code
-/// cannot compare free text and never compares opinions.
+/// The live claims of a wiki, reduced to what the contradiction check compares. Opinions and
+/// assessments contradict nothing (FR-054). Free text has no value: code cannot compare it, so
+/// only a model can suggest that it contradicts something.
 pub fn compared_claims(db: &mut impl Query, wiki_id: Uuid) -> StoreResult<Vec<ComparedClaim>> {
     let claims = db.query_map(
         &format!(
             "SELECT {CLAIM_COLUMNS} FROM claim
              WHERE page_id IN (SELECT id FROM page WHERE wiki_id = ?1)
-               AND class = 'structured' AND kind = 'fact'
+               AND type NOT IN ('assessment', 'opinion')
                AND status IN ('integrated', 'disagreeing')
              ORDER BY id"
         ),

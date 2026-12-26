@@ -12,10 +12,15 @@
 //! after every fetch, so the decision rests on the claims as they are at that write (research R17).
 //! A new claim that contradicts others is integrated all the same; the disagreements are recorded
 //! with it (FR-014, FR-015).
+//!
+//! No model takes part here. What one contributed before comes as [`ModelShare`] and passes the same
+//! checks (FR-042, FR-088).
+
+use std::collections::BTreeSet;
 
 use brain_core::actor::Actor;
 use brain_core::claim::{ClaimType, FactRelease, Position};
-use brain_core::conflict::Finding;
+use brain_core::conflict::{Candidate, Finding};
 use brain_core::ids::{ClaimId, PageId, QuoteId, SourceExtractionId};
 use brain_core::intake::{
     intake, AcceptedQuote, Checks, Content, Context, Draft, FrameLink, QuoteDraft, SourceMaterial,
@@ -23,8 +28,10 @@ use brain_core::intake::{
 };
 use brain_core::ports::PdfText;
 use brain_core::quote::{evidence_excerpt, repository_excerpt};
-use brain_store::db::Transactions;
+use brain_store::db::{CrdtTransaction, Transactions};
 use brain_store::fts;
+use brain_store::history_removal::RemovalTarget;
+use brain_store::model_repo::add_model_record_inputs;
 use brain_store::wiki_repo::{self, IntakeRecord, QuoteEvidence, Recorded};
 use uuid::Uuid;
 
@@ -80,12 +87,42 @@ pub struct ProposalOutcome {
     pub upkeep_failed: Option<String>,
 }
 
+/// What recorded model outputs contributed to a proposal.
+#[derive(Debug, Clone, Default)]
+pub struct ModelShare {
+    /// Every output given for the proposal. Each goes when the claim or a cited source is
+    /// permanently removed (FR-061).
+    pub records: Vec<Uuid>,
+    /// Conflicts a model suspects between the proposed claim and others.
+    pub conflicts: Vec<SuspectedConflict>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SuspectedConflict {
+    pub with: ClaimId,
+    pub explanation: String,
+    /// The record of the output it is from.
+    pub record: Uuid,
+}
+
 /// Runs a proposal through intake and records the decision.
 pub fn propose(
     db: &impl Transactions,
     env: &Env<'_>,
     actor: &Actor,
     input: ProposalInput,
+) -> KbResult<ProposalOutcome> {
+    propose_with(db, env, actor, input, &ModelShare::default())
+}
+
+/// [`propose`] with what models contributed. Refused when one of the outputs was permanently
+/// removed meanwhile.
+pub fn propose_with(
+    db: &impl Transactions,
+    env: &Env<'_>,
+    actor: &Actor,
+    input: ProposalInput,
+    share: &ModelShare,
 ) -> KbResult<ProposalOutcome> {
     require_propose(actor, "propose")?;
     let page = db.read(|r| -> KbResult<_> { Ok(wiki_repo::page(r, input.page)?) })?;
@@ -110,6 +147,15 @@ pub fn propose(
             extractions.push(c.source.extraction.id);
         }
     }
+    let candidates: Vec<Candidate> = share
+        .conflicts
+        .iter()
+        .map(|conflict| Candidate {
+            claims: [draft.claim_id, conflict.with],
+            explanation: conflict.explanation.clone(),
+            record: conflict.record,
+        })
+        .collect();
     let now = env.clock.now();
     let proposal_id = Uuid::new_v4();
     // One write after the fetches: the earlier quotes of the known sources are checked, and the
@@ -126,6 +172,7 @@ pub fn propose(
             sources: &materials,
             existing: &existing,
             compared: &compared,
+            candidates: &candidates,
             confirmed_frames: &CONFIRMED_FRAMES,
             now,
             device: env.device,
@@ -162,6 +209,7 @@ pub fn propose(
             Recorded::AttachedSupport { to } => fts::reindex_claim(tx, env.device, *to)?,
             Recorded::Rejected | Recorded::Pending | Recorded::ReleasedExisting { .. } => {}
         }
+        name_origins(tx, share, &recorded, &cited)?;
         Ok((proposal, not_integrated, accepted, recorded))
     })?;
     // The proposal is recorded: an error here would tell the caller to offer it again.
@@ -183,6 +231,37 @@ pub fn propose(
             .unwrap_or_default(),
         upkeep_failed,
     })
+}
+
+/// Names the claim and the cited sources as content of every output in `share`: neither was known
+/// when the model was called.
+fn name_origins(
+    tx: &mut CrdtTransaction<'_>,
+    share: &ModelShare,
+    recorded: &Recorded,
+    cited: &[Cited],
+) -> KbResult<()> {
+    if share.records.is_empty() {
+        return Ok(());
+    }
+    let mut contents: BTreeSet<RemovalTarget> = cited
+        .iter()
+        .map(|c| RemovalTarget::SourceVersion(c.source.version.id))
+        .collect();
+    let claim = match recorded {
+        Recorded::NewClaim(id)
+        | Recorded::AttachedSupport { to: id }
+        | Recorded::ReleasedExisting { to: id } => Some(*id),
+        Recorded::Rejected | Recorded::Pending => None,
+    };
+    if let Some(claim) = claim {
+        let revision = wiki_repo::current_revision(tx, claim)?;
+        contents.extend(revision.map(|revision| RemovalTarget::ClaimRevision(revision.id)));
+    }
+    for record in &share.records {
+        add_model_record_inputs(tx, *record, &contents)?;
+    }
+    Ok(())
 }
 
 /// A source cited by the proposal, fetched once for all quotes that cite it.
