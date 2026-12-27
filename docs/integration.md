@@ -79,6 +79,10 @@ built-in agent only until the rights group `knowledge` below exists:
 | `knowledge.propose` | `brain_propose`, `brain_proposals` | the assistant |
 | `knowledge.user` | `brain_add_page`, `brain_rate_source`, `brain_keep_full_copy` | the user, asked for every call in every permission mode (`NativeExecutor::always_asking_action_ids()`) |
 
+`brain_verify` fetches and records. When the rights group `knowledge` exists, it belongs to
+`read_propose`: an agent at level `read` causes no fetch and no write, and `brain_ask` gives it an
+expired claim with its warning.
+
 Every write goes through the vault's `Transactions`, so haex-crdt stamps and signs it. A fetch
 needs both the brain's `PermitPort` and the browser rights group of the built-in agent's profile
 (host-ports rule 3); a source refused by either is reported as not permitted, a local file needs

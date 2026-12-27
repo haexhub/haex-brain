@@ -22,9 +22,11 @@ use brain_kb::read::{ask, quote_origin, search, where_from, Query};
 use brain_kb::recheck::recheck_quote;
 use brain_kb::removal::remove_permanently;
 use brain_kb::sources::add_source;
+use brain_kb::view::Warning;
 use brain_kb::{KbError, KbResult};
-use brain_store::db::Transactions;
+use brain_store::db::{CrdtTransaction, Reader, Transactions};
 use brain_store::wiki_repo::{PageKind, Recorded};
+use brain_store::StoreError;
 use common::*;
 use uuid::Uuid;
 
@@ -159,19 +161,18 @@ fn refusals(f: &Fixture, actor: &Actor) -> Vec<(&'static str, bool)> {
     ]
 }
 
-const READS: [&str; 10] = [
+const READS: [&str; 9] = [
     "ask",
     "search",
     "where_from",
     "quote_origin",
-    "recheck_quote",
     "open_page",
     "page_history",
     "find_pages",
     "ask_with_prose",
     "search_with_prose",
 ];
-const PROPOSES: [&str; 3] = ["propose", "proposals", "add_source"];
+const PROPOSES: [&str; 4] = ["propose", "proposals", "add_source", "recheck_quote"];
 
 fn refused_names(f: &Fixture, actor: &Actor) -> Vec<&'static str> {
     refusals(f, actor)
@@ -200,6 +201,46 @@ fn an_agent_at_level_read_reads_and_cannot_propose() {
     for name in PROPOSES {
         assert!(refused.contains(&name), "{name} must be refused");
     }
+}
+
+/// A database that fails the test as soon as anything wants to write.
+struct NoWrites<'a>(&'a TestDb);
+
+impl Transactions for NoWrites<'_> {
+    fn read<R, E>(&self, f: impl FnOnce(&mut Reader<'_, '_>) -> Result<R, E>) -> Result<R, E>
+    where
+        E: From<StoreError> + std::error::Error + Send + Sync + 'static,
+    {
+        self.0.read(f)
+    }
+
+    fn write<R, E>(&self, _: impl FnOnce(&mut CrdtTransaction<'_>) -> Result<R, E>) -> Result<R, E>
+    where
+        E: From<StoreError> + std::error::Error + Send + Sync + 'static,
+    {
+        panic!("an agent at level read must not write")
+    }
+}
+
+#[test]
+fn an_agent_at_level_read_neither_writes_nor_fetches_for_an_expired_claim() {
+    let f = fixture();
+    f.world.advance_days(731);
+    let (db, env, actor) = (NoWrites(&f.test), f.world.env(), agent(AccessLevel::Read));
+    let fetches = f.world.fetch.calls().len();
+
+    let answer = ask(&db, &env, &actor, "Masse", None).unwrap();
+    assert!(!answer.claims.is_empty());
+    for view in &answer.claims {
+        assert!(matches!(view.warnings[..], [Warning::Expired { .. }]));
+    }
+    ask_with_prose(&db, &env, &actor, "Masse", None).unwrap();
+    assert!(refused(recheck_quote(&db, &env, &actor, f.quote)));
+    assert_eq!(f.world.fetch.calls().len(), fetches);
+
+    // The same question of the user does revalidate, so the claim was due.
+    ask(&f.test, &env, &Actor::User, "Masse", None).unwrap();
+    assert!(f.world.fetch.calls().len() > fetches);
 }
 
 #[test]

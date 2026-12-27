@@ -28,7 +28,7 @@ use brain_store::source_repo::{self, SourceType, StoredSource, StoredSourceVersi
 use brain_store::wiki_repo::{self, NewQuoteCheck, QuoteRef, StoredQuote};
 use brain_store::StoreError;
 
-use crate::access::require_read;
+use crate::access::require_propose;
 use crate::env::Env;
 use crate::error::{KbError, KbResult};
 use crate::sources::{fetch, record_version, FetchedSource, RepositoryFile};
@@ -87,14 +87,14 @@ impl Checked {
 }
 
 /// Checks one quote against its source fetched again (FR-097). A quote that was permanently
-/// removed cannot be checked.
+/// removed cannot be checked. It fetches and records, so an agent needs `read_propose`.
 pub fn recheck_quote(
     db: &impl Transactions,
     env: &Env<'_>,
     actor: &Actor,
     quote: QuoteId,
 ) -> KbResult<Revalidation> {
-    require_read(actor, "re-check a quote")?;
+    require_propose(actor, "re-check a quote")?;
     let (quote, source, version) = db.read(|r| -> KbResult<_> {
         let quote = match wiki_repo::quote(r, quote)? {
             QuoteRef::Present(quote) => *quote,
