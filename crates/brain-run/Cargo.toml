@@ -13,7 +13,6 @@ brain-core.workspace = true
 brain-store.workspace = true
 brain-sources.workspace = true
 brain-kb.workspace = true
-rquickjs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

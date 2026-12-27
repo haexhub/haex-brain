@@ -38,7 +38,7 @@ description: "Task list for the knowledge-grounded multi-expert assistant"
 - [x] T003 [P] Create `crates/brain-store/Cargo.toml` and `src/lib.rs` (depends on `brain-core`, `rusqlite` with the same features as haex-crdt: `bundled-sqlcipher-vendored-openssl`)
 - [x] T004 [P] Create `crates/brain-sources/Cargo.toml` and `src/lib.rs` (depends on `brain-core`; `reqwest`, `gix`, `pdf-extract` 0.12 and `lopdf` 0.42 at the vault's versions)
 - [x] T005 [P] Create `crates/brain-kb/Cargo.toml` and `src/lib.rs` (depends on `brain-core`, `brain-store`, `brain-sources` only; no `brain-run`, no model crate)
-- [x] T006 [P] Create `crates/brain-run/Cargo.toml` and `src/lib.rs` (depends on `brain-core`, `brain-store`, `brain-sources`, `brain-kb`; `rquickjs`)
+- [x] T006 [P] Create `crates/brain-run/Cargo.toml` and `src/lib.rs` (depends on `brain-core`, `brain-store`, `brain-sources`, `brain-kb`; `rquickjs` comes with its first use, T109)
 - [x] T007 [P] Create `crates/brain-cli/Cargo.toml` and `src/main.rs` (binary `brain`, depends on the other crates; `clap`)
 - [x] T008 Add `scripts/check-structure.sh`: fails when `brain-core` depends on an I/O crate (`tokio`, `reqwest`, `rusqlite`, `gix`, `rquickjs`), when `brain-kb` depends on `brain-run` or on any model crate, when a hand-written source file exceeds 500 lines, or when an inline `#[cfg(test)] mod x { ... }` body appears in a production file
 - [x] T009 Add `.github/workflows/ci.yml` running `cargo fmt --check`, `cargo clippy --all-targets -D warnings`, `cargo test --workspace` and `scripts/check-structure.sh`; add `rustfmt.toml` and `.gitignore` entry `target/`
@@ -253,7 +253,7 @@ These tasks change only this repository and must land before the vault tasks tha
 **Independent Test**: [quickstart.md](quickstart.md) "Story 4".
 
 - [ ] T108 [P] [US4] Tests in `crates/brain-run/src/verify/runner_tests.rs`, `js_sandbox_tests.rs`, `numeric_tests.rs`, `units_check_tests.rs`: instruction budget, memory and time limits hold; no host access from sandboxed code; reference values compared within tolerance; broken reference gives a failed check (FR-030 to FR-032)
-- [ ] T109 [P] [US4] Implement `crates/brain-run/src/verify/js_sandbox.rs` with `rquickjs` (headless QuickJS, no host access, limits) as in research R8; if the spike shows blocking gaps, keep the same runner interface and add a Node-based runner behind it (FR-030)
+- [ ] T109 [P] [US4] Implement `crates/brain-run/src/verify/js_sandbox.rs` with `rquickjs` (add the dependency; it ships no Android bindings, and the vault builds for Android, so choose there how that target builds; headless QuickJS, no host access, limits) as in research R8; if the spike shows blocking gaps, keep the same runner interface and add a Node-based runner behind it (FR-030)
 - [ ] T110 [P] [US4] Implement `crates/brain-run/src/verify/numeric.rs` and `verify/units_check.rs` (tolerances and invariants from the task's reference file, dimensional analysis from `data/vocab/units.toml`) (FR-030)
 - [ ] T111 [US4] Implement `crates/brain-run/src/verify/runner.rs` and `verify/mod.rs`: check kinds `code_runs`, `tests`, `numeric`, `units`, `invariant`; outcome `not_checkable` written when no check exists; revision attempts bounded by `Settings.max_revision_attempts` (default 3) (FR-030 to FR-032; depends on T109, T110)
 - [ ] T112 [US4] Wire verification into `crates/brain-run/src/solve.rs` and the report; add the black hole checks in `evals/black-hole/checks.toml`; integration test `crates/brain-run/tests/story4_tests.rs` (FR-030 to FR-032)
