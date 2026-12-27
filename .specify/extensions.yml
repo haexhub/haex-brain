@@ -21,3 +21,21 @@ hooks:
     prompt: Execute speckit.reuse.tasks?
     description: Check that the tasks carry out the Reuse section
     condition: null
+  before_implement:
+  - extension: reuse
+    command: speckit.reuse.tasks
+    enabled: true
+    optional: false
+    priority: 10
+    prompt: Execute speckit.reuse.tasks?
+    description: Check the tasks against the Reuse section before implementing them
+    condition: null
+  before_taskstoissues:
+  - extension: reuse
+    command: speckit.reuse.tasks
+    enabled: true
+    optional: false
+    priority: 10
+    prompt: Execute speckit.reuse.tasks?
+    description: Check the tasks against the Reuse section before exporting them
+    condition: null
