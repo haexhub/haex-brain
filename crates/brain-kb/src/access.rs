@@ -1,6 +1,6 @@
-//! The levels of contracts/knowledge-access.md: an agent reads only with `read`, proposes only
-//! with `read_propose`, and never integrates, decides, rates, removes or creates pages. The user
-//! and the assistant act with their own rights.
+//! The levels of contracts/knowledge-access.md: an agent reads only with `read`, which causes no
+//! fetch and no write, proposes and re-checks only with `read_propose`, and never integrates,
+//! decides, rates, removes or creates pages. The user and the assistant act with their own rights.
 
 use brain_core::actor::Actor;
 

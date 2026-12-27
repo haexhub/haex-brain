@@ -7,8 +7,10 @@ The interface of `brain-kb`. It has no dependency on a language model. The assis
 | Level (rights group `knowledge`) | May do |
 |---|---|
 | `off` (default for every agent except the user) | Nothing |
-| `read` | ask, search, where_from, recheck_quote, disagreements, viewpoints, open_page, page_history, find_pages, graph |
-| `read_propose` | everything in `read`, plus `propose` and listing that agent's own proposals |
+| `read` | ask, search, where_from, disagreements, viewpoints, open_page, page_history, find_pages, graph |
+| `read_propose` | everything in `read`, plus `propose`, `recheck_quote` and listing that agent's own proposals |
+
+Level `read` only reads: nothing done at this level writes to the knowledge base or fetches a source.
 
 The user and the vault's own assistant act with their own rights (the assistant is a normal client with `read_propose`; page creation remains a user-authorized vault action, and tools that decide, rate, export or promote stay with the user's approval). No agent can create pages, integrate, decide a disagreement, rate a source, request a full copy, export, remove or change a frame.
 
@@ -16,7 +18,7 @@ The user and the vault's own assistant act with their own rights (the assistant 
 
 | Operation | Input | Result |
 |---|---|---|
-| `ask` | question text, optional expert | Claims relevant to the question, ordered deterministically; each with quote and evidence excerpt, source version, re-check state, credibility and its explanation, frame, validity, evidence status, open disagreements with the id of the other claim; for every disagreement or position set, all sides; stated gaps |
+| `ask` | question text, optional expert | Claims relevant to the question, ordered deterministically; each with quote and evidence excerpt, source version, re-check state, credibility and its explanation, frame, validity, evidence status, open disagreements with the id of the other claim; for every disagreement or position set, all sides; stated gaps. An expired claim is revalidated only for a caller that may propose; an agent at level `read` gets it with the warning |
 | `search` | terms or structured query (subject, property, scope) | Ranked claim ids with the same fields as `ask` |
 | `where_from` | claim id | Quote with evidence excerpt and position (page; file path and lines for repositories), source-version fingerprint (original hash, size, content type, commit id or page count where they apply) and source-extraction fingerprint (text hash, extractor version, extraction identity), retrieval details, re-check state (last successful verification with date, device and version, including verification against a matching full copy; "verified on <date> against version <hash>, original no longer reachable" only when the last re-fetch failed and no matching local full copy was available), chain to the primary source; only for a source with a full copy, the last confirmed holder and location-confirmation date when its report is current or `unknown` with the last confirmation date when known |
 | `recheck_quote` | quote id | The quote checked against its source fetched again (FR-097). The one fetch records a check for every quote of the same document (for a repository, the same file), and the result is that of the given quote: verified, quote missing, or source changed (a new version); when the last two occur, the claims citing the quote are to be rechecked. When the source is unreachable, the check is made against a local full copy with the same hash (verified against the full copy, or quote missing); without one, the outcome is unreachable, shown with the last successful verification (FR-098). A source that is not permitted is not fetched |

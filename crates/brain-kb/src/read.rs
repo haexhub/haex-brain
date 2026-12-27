@@ -4,8 +4,8 @@
 //! answer (FR-042). A claim never comes without the ones that disagree with it.
 //!
 //! `ask` uses claims for a task: an expired claim is revalidated by fetching its sources again
-//! when they are permitted, otherwise it is delivered with a visible warning (FR-049). `search`
-//! and the others only read and show an expired claim with its warning.
+//! when they are permitted and the caller may propose, otherwise it is delivered with a visible
+//! warning (FR-049). `search` and the others only read and show an expired claim with its warning.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -79,10 +79,13 @@ pub fn ask(
         if wiki.is_some_and(|wiki| view.page.wiki_id != wiki) {
             return Ok(None);
         }
-        let view = if view.freshness.is_expired() {
+        // Revalidating fetches and records, which an agent that may only read never causes.
+        let view = if !view.freshness.is_expired() {
+            view
+        } else if actor.may_propose() {
             use_expired(db, env, &mut checked, view)?
         } else {
-            view
+            with_expiry_warning(view)
         };
         let positions = if is_position(&view.claim) && topics.insert(view.page.id) {
             db.read(|r| positions_on(r, view.page.id))?
