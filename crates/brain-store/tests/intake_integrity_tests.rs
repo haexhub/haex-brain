@@ -1,5 +1,5 @@
-//! Review regressions for recording intake decisions: a release only applies to the content that
-//! was checked (FR-058), and a proposal id belongs to one proposal (FR-005).
+//! Review regressions for recording intake decisions: a duplicate only applies to the content that
+//! was checked (FR-004, FR-058), and a proposal id belongs to one proposal (FR-005).
 
 mod common;
 
@@ -15,26 +15,33 @@ use common::TestDb;
 
 const POSITION: &str = "Das Pendel wird ausgelenkt.";
 
-/// A position about the pendulum that the checks matched, after which the user wants to release
-/// it as a fact.
-fn position_and_release(test: &TestDb, version: brain_core::ids::SourceVersionId) -> Proposal {
+/// A checked duplicate that either adds evidence or releases the position as a fact.
+fn position_and_duplicate(
+    test: &TestDb,
+    version: brain_core::ids::SourceVersionId,
+    release: FactRelease,
+) -> Proposal {
     let mut position = draft(version, 100, Content::FreeText(POSITION.into()));
     position.ty = ClaimType::Event;
     position.position = free_text_position(version, 100).position;
     position.quotes[0].text = OTHER_QUOTE.into();
     record(test, 1, &integrated(version, position.clone(), &[])).unwrap();
 
-    let mut release = position;
-    release.claim_id = claim_id(101);
-    release.release = FactRelease::UserReleased;
-    release.quotes[0].text = "Ende.".into();
+    let mut duplicate = position;
+    duplicate.claim_id = claim_id(101);
+    duplicate.release = release;
+    duplicate.quotes[0].text = "Ende.".into();
     let existing = test
         .read(|db| wiki_repo::existing_claims(db, uuid(2)))
         .unwrap();
-    let mut proposal = check(version, release, &existing);
+    let mut proposal = check(version, duplicate, &existing);
     assert_eq!(
         proposal.checked().unwrap().disposition,
-        Disposition::ReleaseExisting { to: claim_id(100) }
+        if release == FactRelease::UserReleased {
+            Disposition::ReleaseExisting { to: claim_id(100) }
+        } else {
+            Disposition::AttachSupport { to: claim_id(100) }
+        }
     );
     proposal.integrate(&Actor::User, now()).unwrap();
     proposal
@@ -67,41 +74,60 @@ fn revise(test: &TestDb, text: &str) {
     .unwrap();
 }
 
-// ---- a release applies to the content that was checked ----
-
 #[test]
-fn a_release_is_not_applied_to_content_that_changed_after_the_duplicate_check() {
-    let (test, version) = seeded();
-    let proposal = position_and_release(&test, version);
-    revise(&test, "Das Pendel schwingt gedämpft.");
+fn a_duplicate_is_not_applied_to_content_that_changed_after_the_check() {
+    for release in [FactRelease::None, FactRelease::UserReleased] {
+        let (test, version) = seeded();
+        let proposal = position_and_duplicate(&test, version, release);
+        revise(&test, "Das Pendel schwingt gedämpft.");
 
-    let result = record(&test, 2, &proposal);
+        let result = record(&test, 2, &proposal);
 
-    assert!(result.is_err(), "{result:?}");
-    let target = test.read(|db| wiki_repo::claim(db, claim_id(100))).unwrap();
-    assert_eq!(target.kind, ClaimKind::Position, "not promoted");
-    assert_eq!(target.fact_release, FactRelease::None);
-    assert_eq!(
-        test.read(|db| wiki_repo::quotes_of_claim(db, claim_id(100)))
-            .unwrap()
-            .len(),
-        1,
-        "the quotes checked against the old text are not attached to the new text"
-    );
-    assert_eq!(test.rows("proposal"), 1, "nothing of the decision stays");
+        assert!(
+            matches!(
+                result,
+                Err(StoreError::Invalid {
+                    field: "decision",
+                    ..
+                })
+            ),
+            "{result:?}"
+        );
+        let target = test.read(|db| wiki_repo::claim(db, claim_id(100))).unwrap();
+        assert_eq!(target.kind, ClaimKind::Position, "not promoted");
+        assert_eq!(target.fact_release, FactRelease::None);
+        assert_eq!(
+            test.read(|db| wiki_repo::quotes_of_claim(db, claim_id(100)))
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(test.rows("proposal"), 1, "nothing of the decision stays");
+    }
 }
 
 #[test]
-fn a_release_still_applies_when_a_later_revision_kept_the_checked_content() {
-    let (test, version) = seeded();
-    let proposal = position_and_release(&test, version);
-    revise(&test, POSITION);
+fn a_duplicate_still_applies_when_a_later_revision_kept_the_checked_content() {
+    for (release, kind) in [
+        (FactRelease::None, ClaimKind::Position),
+        (FactRelease::UserReleased, ClaimKind::Fact),
+    ] {
+        let (test, version) = seeded();
+        let proposal = position_and_duplicate(&test, version, release);
+        revise(&test, POSITION);
 
-    assert!(record(&test, 2, &proposal).is_ok());
+        record(&test, 2, &proposal).unwrap();
 
-    let target = test.read(|db| wiki_repo::claim(db, claim_id(100))).unwrap();
-    assert_eq!(target.kind, ClaimKind::Fact);
-    assert_eq!(target.fact_release, FactRelease::UserReleased);
+        let target = test.read(|db| wiki_repo::claim(db, claim_id(100))).unwrap();
+        assert_eq!(target.kind, kind);
+        assert_eq!(target.fact_release, release);
+        assert_eq!(
+            test.read(|db| wiki_repo::quotes_of_claim(db, claim_id(100)))
+                .unwrap()
+                .len(),
+            2
+        );
+    }
 }
 
 // ---- one proposal id, one proposal ----

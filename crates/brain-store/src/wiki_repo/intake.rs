@@ -146,12 +146,7 @@ fn integrate(
             }
             Recorded::NewClaim(new.id)
         }
-        Disposition::AttachSupport { to } => {
-            claim(tx, *to)?;
-            attach_quotes(tx, *to, checked, record.evidence)?;
-            Recorded::AttachedSupport { to: *to }
-        }
-        Disposition::ReleaseExisting { to } => {
+        Disposition::AttachSupport { to } | Disposition::ReleaseExisting { to } => {
             let target = claim(tx, *to)?;
             let draft = proposal.draft();
             let checked_key = match &draft.content {
@@ -166,9 +161,14 @@ fn integrate(
                     "the existing claim changed after the duplicate check",
                 ));
             }
-            release_as_fact(tx, *to)?;
+            let outcome = if matches!(checked.disposition, Disposition::ReleaseExisting { .. }) {
+                release_as_fact(tx, *to)?;
+                Recorded::ReleasedExisting { to: *to }
+            } else {
+                Recorded::AttachedSupport { to: *to }
+            };
             attach_quotes(tx, *to, checked, record.evidence)?;
-            Recorded::ReleasedExisting { to: *to }
+            outcome
         }
     };
     let claim_id = match &recorded {
