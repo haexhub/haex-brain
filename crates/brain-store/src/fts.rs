@@ -168,9 +168,13 @@ pub fn search(
         return Ok(Vec::new());
     };
     let rows = db.query_map(
-        "SELECT claim_id, rank FROM claim_fts_no_sync
-         WHERE claim_fts_no_sync MATCH ?1 AND vault_device_uuid = ?2
-         ORDER BY rank, claim_id LIMIT ?3",
+        // A synced retirement can arrive before this device rebuilds its index.
+        &format!(
+            "SELECT claim_id, rank FROM claim_fts_no_sync
+         JOIN claim c ON c.id = claim_id
+         WHERE claim_fts_no_sync MATCH ?1 AND vault_device_uuid = ?2 AND c.status IN {LIVE}
+         ORDER BY rank, claim_id LIMIT ?3"
+        ),
         params![expression, device, i64::try_from(limit).unwrap_or(i64::MAX)],
         |row| Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?)),
     )?;

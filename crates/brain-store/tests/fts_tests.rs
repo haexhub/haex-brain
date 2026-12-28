@@ -129,9 +129,10 @@ fn a_retired_claim_leaves_the_index_when_it_is_reindexed() {
     test.write(|tx| fts::rebuild(tx, DEVICE)).unwrap();
     test.write(|tx| wiki_repo::set_claim_status(tx, claim, ClaimStatus::Retired))
         .unwrap();
+    assert!(hits(&test, DEVICE, "pendel").is_empty());
     test.write(|tx| fts::reindex_claim(tx, DEVICE, claim))
         .unwrap();
-    assert!(hits(&test, DEVICE, "pendel").is_empty());
+    assert_eq!(test.rows("claim_fts_no_sync"), 0);
 
     test.write(|tx| wiki_repo::set_claim_status(tx, claim, ClaimStatus::Integrated))
         .unwrap();
