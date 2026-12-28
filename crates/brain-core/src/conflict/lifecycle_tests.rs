@@ -1,3 +1,4 @@
+use crate::ports::Timestamp;
 use std::collections::BTreeSet;
 
 use super::super::test_helpers_tests::*;
@@ -93,18 +94,27 @@ fn an_incomplete_decision_changes_nothing() {
 }
 
 #[test]
-fn a_settled_disagreement_is_not_settled_again() {
+fn a_correction_replaces_the_settlement_and_comes_after_it() {
     let mut dispute = open(1, 2);
     dispute.dismiss(&Actor::User, at(7)).unwrap();
     assert_eq!(dispute.status, Status::DismissedAsFalseAlarm { at: at(7) });
+
+    dispute
+        .decide(&Actor::User, Decision::HoldBoth, "new evidence", at(9))
+        .unwrap();
     assert_eq!(
-        dispute.decide(&Actor::User, Decision::HoldBoth, "why", at(8)),
-        Err(ConflictError::AlreadySettled)
+        dispute.status,
+        Status::Decided {
+            decision: Decision::HoldBoth,
+            reason: "new evidence".into(),
+            at: at(9),
+        }
     );
-    assert_eq!(
-        dispute.dismiss(&Actor::User, at(8)),
-        Err(ConflictError::AlreadySettled)
-    );
+
+    // A clock that is behind must not leave the corrected settlement in force.
+    dispute.dismiss(&Actor::User, at(3)).unwrap();
+    let after = Timestamp::from_unix_seconds(at(9).unix_seconds() + 1);
+    assert_eq!(dispute.status, Status::DismissedAsFalseAlarm { at: after });
 }
 
 #[test]

@@ -347,7 +347,7 @@ A user opens a page of their wiki and reads its text. They follow links to relat
 - **FR-014**: Before any claim is integrated, the system MUST check it against the existing claims of the wiki for contradictions.
 - **FR-015**: A contradicting factual claim MAY be integrated alongside the existing one; the pair MUST then be marked as a disagreement, each claim MUST stay attributed to its own sources, and neither MUST be changed or removed by the system.
 - **FR-016**: The system MUST tell the user about every disagreement between factual claims, showing the claims, their sources, credibility and dates, and MUST keep reminding the user while it is unresolved and relevant to a task.
-- **FR-017**: The user MUST be able to resolve a disagreement by trusting one claim, holding both open, or recording their own position; the decision MUST be stored with date and reason and MUST NOT alter the underlying claims or sources.
+- **FR-017**: The user MUST be able to resolve a disagreement by trusting one claim, holding both open, or recording their own position; the decision MUST be stored with date and reason and MUST NOT alter the underlying claims or sources. The user MUST be able to correct a decision later, since new insights can make it wrong; the newest decision holds and the earlier ones stay on record. *(extended 2026-12-28)*
 - **FR-018**: A claim that differs only by scope, time or definition MUST be proposed as a scoped claim rather than as a disagreement, and the user MUST be able to overrule that proposal.
 - **FR-019**: When a free-text claim appears to contradict a structured fact and the check is unsure, it MUST raise a possible disagreement for the user rather than pass silently.
 

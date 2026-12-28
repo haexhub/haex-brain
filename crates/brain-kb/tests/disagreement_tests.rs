@@ -13,7 +13,7 @@ use brain_kb::decide::{decide, dismiss};
 use brain_kb::json::{disagreements_json, finding_json, proposal_json, viewpoints_json};
 use brain_kb::propose::{propose, ProposalOutcome};
 use brain_kb::ratings::rate_source;
-use brain_kb::read::{disagreements, held_by, viewpoints, where_from};
+use brain_kb::read::{all_disagreements, disagreements, held_by, viewpoints, where_from};
 use brain_kb::{upkeep, KbError};
 use brain_store::db::Transactions;
 use brain_store::wiki_repo;
@@ -150,8 +150,6 @@ fn the_users_decision_is_kept_and_returns_both_claims_unchanged() {
         .read(|db| disagreements(db, &world.env(), &Actor::User, None))
         .unwrap()
         .is_empty());
-    let again = test.write(|tx| dismiss(tx, &world.env(), &Actor::User, dispute.id));
-    assert!(matches!(again, Err(KbError::Invalid(_))), "{again:?}");
 }
 
 #[test]
@@ -414,4 +412,56 @@ fn a_failed_upkeep_is_reported_and_does_not_hide_that_the_proposal_was_recorded(
     let claim = new_claim(&outcome);
     assert_eq!(standing(&test, claim), SINGLE, "it is stored");
     assert_eq!(proposal_json(&outcome, None)["upkeep_failed"], reason);
+}
+
+/// Later insights can make a decision wrong. The clock of the test stands still, so every
+/// correction must still count.
+#[test]
+fn the_user_corrects_a_decision_and_the_earlier_ones_stay_on_record() {
+    let (test, world) = (test_db(), World::new());
+    let (first, _, dispute) = disputed(&test, &world);
+    let settle = |decision, reason| {
+        test.write(|tx| decide(tx, &world.env(), &Actor::User, dispute.id, decision, reason))
+            .unwrap()
+    };
+    let own = || {
+        let shown = test
+            .read(|db| viewpoints(db, &world.env(), &Actor::User, "Pendel Masse"))
+            .unwrap();
+        let all = shown.iter().flat_map(|overview| &overview.own_positions);
+        all.map(|position| position.text.clone())
+            .collect::<Vec<_>>()
+    };
+    settle(Decision::OwnPosition("etwa 0,6 kg".into()), "geschätzt");
+    settle(Decision::Trust(first), "nachgewogen");
+
+    assert_eq!(own(), Vec::<String>::new(), "the estimate no longer holds");
+    let listed = test
+        .read(|db| all_disagreements(db, &world.env(), &Actor::User, None))
+        .unwrap();
+    let json = disagreements_json(&listed);
+    let shown = &json["disagreements"][0];
+    assert_eq!(shown["decision_reason"], "nachgewogen", "{shown}");
+    assert_eq!(shown["replaced"][0]["decision_reason"], "geschätzt");
+    assert_eq!(shown["replaced"][0]["decision"]["text"], "etwa 0,6 kg");
+
+    let dismissed = test
+        .write(|tx| dismiss(tx, &world.env(), &Actor::User, dispute.id))
+        .unwrap();
+    let listed = test
+        .read(|db| all_disagreements(db, &world.env(), &Actor::User, None))
+        .unwrap();
+    assert_eq!(listed[0].disagreement.status, dismissed.status);
+    assert_eq!(listed[0].replaced.len(), 2);
+    let open = test
+        .read(|db| disagreements(db, &world.env(), &Actor::User, None))
+        .unwrap();
+    assert!(open.is_empty(), "a correction does not reopen it");
+
+    let reader = Actor::agent("helfer", AccessLevel::Read).unwrap();
+    let refused = test.read(|db| all_disagreements(db, &world.env(), &reader, None));
+    assert!(
+        matches!(refused, Err(KbError::NotAllowed { .. })),
+        "the user's reasons are not for other agents"
+    );
 }

@@ -83,15 +83,19 @@ impl Disagreement {
         }
     }
 
-    fn check_can_settle(&self, by: &Actor) -> Result<(), ConflictError> {
+    /// When a settlement by `by` at `at` counts. A correction comes after what it corrects, also
+    /// when the clock of its device is behind, or the earlier one would still hold.
+    fn settlement_time(&self, by: &Actor, at: Timestamp) -> Result<Timestamp, ConflictError> {
         check_user(by)?;
-        match self.status {
-            Status::Open => Ok(()),
-            _ => Err(ConflictError::AlreadySettled),
-        }
+        Ok(match self.status {
+            Status::Open => at,
+            Status::Decided { at: before, .. } | Status::DismissedAsFalseAlarm { at: before } => {
+                at.max(Timestamp::from_unix_seconds(before.unix_seconds() + 1))
+            }
+        })
     }
 
-    /// Stores the user's decision with its reason and date (FR-017).
+    /// Stores the user's decision with its reason and date, also in place of an earlier one (FR-017).
     pub fn decide(
         &mut self,
         by: &Actor,
@@ -99,7 +103,7 @@ impl Disagreement {
         reason: &str,
         at: Timestamp,
     ) -> Result<(), ConflictError> {
-        self.check_can_settle(by)?;
+        let at = self.settlement_time(by, at)?;
         if reason.trim().is_empty() {
             return Err(ConflictError::MissingReason);
         }
@@ -122,7 +126,7 @@ impl Disagreement {
 
     /// The user says that the claims do not contradict each other.
     pub fn dismiss(&mut self, by: &Actor, at: Timestamp) -> Result<(), ConflictError> {
-        self.check_can_settle(by)?;
+        let at = self.settlement_time(by, at)?;
         self.status = Status::DismissedAsFalseAlarm { at };
         Ok(())
     }
