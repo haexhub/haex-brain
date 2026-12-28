@@ -10,6 +10,7 @@
 mod disagreements;
 
 use std::cmp::Reverse;
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use brain_core::actor::Actor;
@@ -179,10 +180,8 @@ pub struct ViewpointOverview {
     pub own_positions: Vec<UserPosition>,
 }
 
-/// Who holds which position on what is asked. A page with a position that holds a word of the
-/// question is shown with all its positions, so that a differing one in other words is not left out.
-/// The pages come in the order of how much of the question their positions hold; the positions
-/// themselves are never ranked (FR-055).
+/// A matching position or a live claim with a current user position opens its page.
+/// Pages rank by the best such match. Positions themselves are never ranked (FR-055).
 pub fn viewpoints(
     db: &mut impl brain_store::db::Query,
     env: &Env<'_>,
@@ -190,20 +189,31 @@ pub fn viewpoints(
     question: &str,
 ) -> KbResult<Vec<ViewpointOverview>> {
     require_read(actor, "show viewpoints")?;
-    let mut pages: BTreeMap<PageId, u32> = BTreeMap::new();
+    let mut pages = BTreeMap::new();
     for (id, relevance) in relevant_claims(db, env, question)? {
         let claim = wiki_repo::claim(db, id)?;
-        // The index of this device may still hold a claim that another device retired.
-        if is_position(&claim) {
-            let best = pages.entry(claim.page_id).or_default();
+        if !claim.is_live() {
+            continue;
+        }
+        let page = claim.page_id;
+        let (best, own) = match pages.entry(page) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                entry.insert((0, disagreement_repo::user_positions_on_page(db, page)?))
+            }
+        };
+        if is_position(&claim) || own.iter().any(|position| position.about.contains(&id)) {
             *best = (*best).max(relevance);
         }
     }
-    let mut pages: Vec<(PageId, u32)> = pages.into_iter().collect();
-    pages.sort_by_key(|(id, relevance)| (Reverse(*relevance), *id));
+    let mut pages: Vec<_> = pages
+        .into_iter()
+        .filter(|(_, (best, _))| *best > 0)
+        .collect();
+    pages.sort_by_key(|(id, (best, _))| (Reverse(*best), *id));
     pages
         .into_iter()
-        .map(|(id, _)| overview(db, env, actor, id))
+        .map(|(id, (_, own))| overview(db, env, actor, id, own))
         .collect()
 }
 
@@ -212,6 +222,7 @@ fn overview(
     env: &Env<'_>,
     actor: &Actor,
     page: PageId,
+    own_positions: Vec<UserPosition>,
 ) -> KbResult<ViewpointOverview> {
     let mut positions = Vec::new();
     for id in positions_on(db, page)? {
@@ -228,7 +239,7 @@ fn overview(
     Ok(ViewpointOverview {
         page: wiki_repo::page(db, page)?,
         positions,
-        own_positions: disagreement_repo::user_positions_on_page(db, page)?,
+        own_positions,
     })
 }
 
