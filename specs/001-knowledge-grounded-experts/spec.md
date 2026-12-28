@@ -10,6 +10,12 @@
 
 ## Clarifications
 
+### Session 2026-12-28
+
+- Owner's decision: no source is permitted by default. Permitting stays an act of the user (FR-028).
+- Owner's request: the product must make the start easy by shipping suggested sources that the user can add and that show what a permitted source is and how it works.
+- Consequence: a permission of exactly one address cannot express a suggestion such as an encyclopedia or a documentation site, so a permitted source gets a reach (FR-113), and the suggestions are a shipped catalog (FR-114).
+
 ### Session 2026-12-12
 
 - Q: Should claims from a not yet rated source be integrated immediately or held back until the source is rated? → A: Integrate immediately, marked "unrated"; every answer relying on such a claim says so.
@@ -365,6 +371,8 @@ A user opens a page of their wiki and reads its text. They follow links to relat
 
 - **FR-027**: The system MUST be able to research missing knowledge from permitted sources and send the resulting proposals through the same intake as manual proposals.
 - **FR-028**: External sources MUST be opt-in per project: the system MUST NOT fetch from any source that the project has not explicitly permitted.
+- **FR-113**: A permitted web source MUST have a reach chosen by the user: `page` (exactly the address), `path` (the address and everything below it, compared by whole path segments) or `site` (every address of the same scheme, host and port; a subdomain is another site). Addresses MUST be normalised before they are compared, including dot segments in their encoded forms. Every redirect target MUST be permitted too, checked before it is requested. An entry without a reach is a `page`. The reach MUST be shown with the entry. Permission says only what may be fetched; content fetched under `path` or `site` is data (FR-029) and passes the same intake checks.
+- **FR-114**: The system MUST ship a catalog of suggested sources, grouped by topic, each with name, address, reach, language, kind of publisher and, only where verified, its license (FR-077). A suggestion permits nothing until the user adds it; the user MUST be able to add one source or all sources of a topic in one action, sees address and reach before doing so, and removes an added source like any other. Adding it MUST NOT fetch anything. The catalog's kind of publisher applies to the credibility of sources fetched under the entry; the user's rating takes precedence (FR-044). A changed catalog MUST NOT change what a user has already permitted.
 - **FR-029**: Content obtained from external sources MUST be treated as data and MUST NOT be able to give instructions to the system.
 
 **Verification and evaluation**
