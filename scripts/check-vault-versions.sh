@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# FR-100: every version this workspace locks of a crate haex-vault also locks must be one of the
-# vault's versions, so embedding the brain crates adds no second version to the vault.
+# FR-100: a shared crate may only use versions already locked by haex-vault.
+# A brain-only crate may have one version. Requires Python 3.11+ for tomllib.
 #
 #   scripts/check-vault-versions.sh [VAULT_CARGO_LOCK]
 #
@@ -20,7 +20,7 @@ if [[ -z "$vault_lock" ]]; then
     vault_lock="$tmp_dir/vault.lock"
     curl -fsSL --retry 5 --retry-all-errors "$url" -o "$vault_lock"
 fi
-if [[ ! -r "$vault_lock" ]] || ! grep -qs '^name = ' "$vault_lock"; then
+if [[ ! -r "$vault_lock" ]]; then
     echo "no readable locked packages in $vault_lock" >&2
     exit 2
 fi
@@ -29,48 +29,39 @@ if [[ ! -r "$root/Cargo.lock" ]]; then
     exit 2
 fi
 
-# One "name version" line per locked package.
-packages() { awk -F'"' '$1 == "name = " { name = $2 } $1 == "version = " { print name, $2 }' "$1"; }
-if ! packages "$vault_lock" > "$tmp_dir/vault-packages"; then
-    echo "cannot parse vault lockfile: $vault_lock" >&2
-    exit 2
-fi
-if [[ ! -s "$tmp_dir/vault-packages" ]]; then
-    echo "no parseable packages in vault lockfile: $vault_lock" >&2
-    exit 2
-fi
-if ! packages "$root/Cargo.lock" > "$tmp_dir/brain-packages"; then
-    echo "cannot parse workspace lockfile: $root/Cargo.lock" >&2
-    exit 2
-fi
-if [[ ! -s "$tmp_dir/brain-packages" ]]; then
-    echo "no parseable packages in workspace lockfile: $root/Cargo.lock" >&2
-    exit 2
-fi
+python3 - "$vault_lock" "$root/Cargo.lock" <<'PY'
+import sys
+import tomllib
 
-awk '
-    FNR == NR { vault[$1] = vault[$1] " " $2; next }
-    {
-        brain[$1] = brain[$1] " " $2
-        version_key = $1 SUBSEP $2
-        if (!(version_key in brain_versions)) {
-            brain_versions[version_key] = 1
-            brain_version_count[$1]++
-        }
-    }
-    END {
-        for (name in brain) {
-            count = split(brain[name], versions, " ")
-            if (name in vault) {
-                for (i = 1; i <= count; i++) if (!index(vault[name] " ", " " versions[i] " ")) {
-                    print name ": haex-brain locks " versions[i] ", haex-vault locks" vault[name]
-                    failed = 1
-                }
-            } else if (brain_version_count[name] > 1) {
-                print name ": haex-brain locks multiple versions absent from haex-vault: " substr(brain[name], 2)
-                failed = 1
-            }
-        }
-        exit failed
-    }
-' "$tmp_dir/vault-packages" "$tmp_dir/brain-packages" | sort
+vault: dict[str, set[str]] = {}
+brain: dict[str, set[str]] = {}
+for label, path, versions in (("vault", sys.argv[1], vault), ("workspace", sys.argv[2], brain)):
+    try:
+        with open(path, "rb") as lock:
+            packages = tomllib.load(lock).get("package", [])
+        if not isinstance(packages, list) or not packages:
+            print(f"no parseable packages in {label} lockfile: {path}", file=sys.stderr)
+            sys.exit(2)
+        for package in packages:
+            name, version = package["name"], package["version"]
+            if not all(
+                isinstance(s, str) and s and not any(c.isspace() for c in s)
+                for s in (name, version)
+            ):
+                raise ValueError("invalid package name or version")
+            versions.setdefault(name, set()).add(version)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"cannot parse {label} lockfile: {path}: {error}", file=sys.stderr)
+        sys.exit(2)
+
+failed = False
+for name, locked in sorted(brain.items()):
+    if name in vault:
+        for version in sorted(locked - vault[name]):
+            print(f"{name}: haex-brain locks {version}, haex-vault locks {' '.join(sorted(vault[name]))}")
+            failed = True
+    elif len(locked) > 1:
+        print(f"{name}: haex-brain locks multiple versions absent from haex-vault: {' '.join(sorted(locked))}")
+        failed = True
+sys.exit(int(failed))
+PY
