@@ -5,10 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use brain_core::conflict::{Decision, Disagreement, Reason, Status};
-use brain_core::ids::{
-    derive_disagreement_settlement_id, derive_user_position_claim_id, ClaimId, DisagreementId,
-    PageId,
-};
+use brain_core::ids::{derive_user_position_claim_id, new_id, ClaimId, DisagreementId, PageId};
 use brain_core::ports::Timestamp;
 use haex_crdt::CrdtTransaction;
 use rusqlite::{params, Row};
@@ -71,9 +68,10 @@ pub fn add_disagreement(tx: &mut CrdtTransaction<'_>, found: &Disagreement) -> S
     Ok(())
 }
 
-/// Records how the user settled an open disagreement; a settled one is refused. The user's own words become a user position
-/// with the id `position_id`, about both claims (FR-017). The claims' states are the caller's to
-/// restate, since they also follow from other disagreements and from the sources.
+/// Records how the user settled a disagreement, next to any earlier settlement of it, which stays.
+/// The user's own words become a user position with the id `position_id`, about both claims
+/// (FR-017). The claims' states are the caller's to restate, since they also follow from other
+/// disagreements and from the sources.
 pub fn save_settlement(
     tx: &mut CrdtTransaction<'_>,
     settled: &Disagreement,
@@ -103,7 +101,7 @@ pub fn save_settlement(
                                               decision_reason, at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
-            derive_disagreement_settlement_id(settled.id).to_string(),
+            new_id().to_string(),
             settled.id.to_string(),
             status,
             decision,
@@ -144,7 +142,9 @@ const DISAGREEMENT_QUERY: &str = "SELECT d.id, d.claim_a, d.claim_b, d.reason, d
         d.certainty, d.detector, d.detected_at, s.status, s.decision, s.decision_ref,
         s.decision_reason, s.at, u.text, d.model_record_id
      FROM disagreement d
-     LEFT JOIN disagreement_settlement s ON s.disagreement_id = d.id
+     LEFT JOIN disagreement_settlement s ON s.id = (
+         SELECT id FROM disagreement_settlement WHERE disagreement_id = d.id
+         ORDER BY length(at) DESC, at DESC, id DESC LIMIT 1)
      LEFT JOIN user_position u ON u.id = s.decision_ref";
 
 fn disagreement_from(row: &Row<'_>) -> rusqlite::Result<StoreResult<Disagreement>> {
@@ -260,6 +260,55 @@ pub fn open_disagreements(
     .collect()
 }
 
+/// The open and the settled disagreements, each with what holds now; only those of `wiki_id` when
+/// one is given.
+pub fn all_disagreements(
+    db: &mut impl Query,
+    wiki_id: Option<Uuid>,
+) -> StoreResult<Vec<Disagreement>> {
+    db.query_map(
+        &format!(
+            "{DISAGREEMENT_QUERY}
+             WHERE ?1 IS NULL OR EXISTS (
+                 SELECT 1 FROM claim c JOIN page p ON p.id = c.page_id
+                 WHERE c.id IN (d.claim_a, d.claim_b) AND p.wiki_id = ?1)
+             ORDER BY d.detected_at, d.id"
+        ),
+        &[&wiki_id.map(|id| id.to_string())],
+        disagreement_from,
+    )?
+    .into_iter()
+    .collect()
+}
+
+/// The settlements of `id` that a later one replaced, oldest first.
+pub fn replaced_settlements(db: &mut impl Query, id: DisagreementId) -> StoreResult<Vec<Status>> {
+    let mut all = db
+        .query_map(
+            "SELECT s.status, s.decision, s.decision_ref, s.decision_reason, s.at, u.text
+             FROM disagreement_settlement s
+             LEFT JOIN user_position u ON u.id = s.decision_ref
+             WHERE s.disagreement_id = ?1
+             ORDER BY length(s.at), s.at, s.id",
+            &[&id.to_string()],
+            |row| {
+                let status: String = row.get(0)?;
+                let settled = [
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ];
+                Ok(status_from(&status, settled))
+            },
+        )?
+        .into_iter()
+        .collect::<StoreResult<Vec<_>>>()?;
+    all.pop();
+    Ok(all)
+}
+
 /// Every disagreement ever recorded, settled ones included, so that none is raised twice.
 pub fn known_disagreements(db: &mut impl Query) -> StoreResult<BTreeSet<DisagreementId>> {
     db.query_map("SELECT id FROM disagreement", &[], |row| {
@@ -288,7 +337,7 @@ pub fn open_disagreements_of(
     .collect()
 }
 
-/// The user's positions about any claim of `page`.
+/// The user's positions about any claim of `page`, without those of a corrected settlement.
 pub fn user_positions_on_page(db: &mut impl Query, page: PageId) -> StoreResult<Vec<UserPosition>> {
     let rows = db.query_map(
         "SELECT u.id, u.text, u.at, l.claim_id
@@ -296,6 +345,12 @@ pub fn user_positions_on_page(db: &mut impl Query, page: PageId) -> StoreResult<
          WHERE EXISTS (
              SELECT 1 FROM user_position_claim o JOIN claim c ON c.id = o.claim_id
              WHERE o.user_position_id = u.id AND c.page_id = ?1)
+         AND NOT EXISTS (
+             SELECT 1 FROM disagreement_settlement old
+             WHERE old.decision_ref = u.id AND old.id <> (
+                 SELECT id FROM disagreement_settlement
+                 WHERE disagreement_id = old.disagreement_id
+                 ORDER BY length(at) DESC, at DESC, id DESC LIMIT 1))
          ORDER BY u.at, u.id, l.claim_id",
         &[&page.to_string()],
         |row| {

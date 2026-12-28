@@ -30,9 +30,9 @@ fn decision_json(decision: &Decision) -> Value {
     }
 }
 
-/// A disagreement with the ids of its claims. A `possible` one is not certain (FR-019).
-pub fn disagreement_json(disagreement: &Disagreement) -> Value {
-    let (status, decision, reason, at) = match &disagreement.status {
+/// The fields of a disagreement that say how it was settled.
+fn settlement_json(status: &Status) -> Value {
+    let (status_name, decision, reason, at) = match status {
         Status::Open => ("open", None, None, None),
         Status::Decided {
             decision,
@@ -47,6 +47,22 @@ pub fn disagreement_json(disagreement: &Disagreement) -> Value {
         Status::DismissedAsFalseAlarm { at } => ("dismissed_as_false_alarm", None, None, Some(at)),
     };
     json!({
+        "status": status_name,
+        "decision": decision,
+        "decision_reason": reason,
+        "settled_at": at.map(|at| time(*at)),
+    })
+}
+
+fn merge(into: &mut Value, fields: Value) {
+    if let (Value::Object(into), Value::Object(fields)) = (into, fields) {
+        into.extend(fields);
+    }
+}
+
+/// A disagreement with the ids of its claims. A `possible` one is not certain (FR-019).
+pub fn disagreement_json(disagreement: &Disagreement) -> Value {
+    let mut value = json!({
         "id": disagreement.id.to_string(),
         "claims": disagreement.claims.map(|claim| claim.to_string()),
         "reason": disagreement.reason.as_str(),
@@ -54,11 +70,9 @@ pub fn disagreement_json(disagreement: &Disagreement) -> Value {
         "certainty": name(&disagreement.certainty),
         "detector": name(&disagreement.detector),
         "detected_at": time(disagreement.detected_at),
-        "status": status,
-        "decision": decision,
-        "decision_reason": reason,
-        "settled_at": at.map(|at| time(*at)),
-    })
+    });
+    merge(&mut value, settlement_json(&disagreement.status));
+    value
 }
 
 /// An open disagreement on the card of a claim: which claim says otherwise.
@@ -88,13 +102,16 @@ pub fn finding_json(finding: &Finding) -> Value {
     }
 }
 
-/// The open disagreements, each with both claims in full.
+/// Disagreements, each with both claims in full and the settlements a later one replaced.
 pub fn disagreements_json(views: &[DisagreementView]) -> Value {
     let all: Vec<Value> = views
         .iter()
         .map(|view| {
             let mut value = disagreement_json(&view.disagreement);
             value["claims"] = json!(view.claims.each_ref().map(claim_json));
+            if !view.replaced.is_empty() {
+                value["replaced"] = view.replaced.iter().map(settlement_json).collect();
+            }
             value
         })
         .collect();

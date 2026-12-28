@@ -7,12 +7,13 @@
 //! when they are permitted and the caller may propose, otherwise it is delivered with a visible
 //! warning (FR-049). `search` and the others only read and show an expired claim with its warning.
 
+mod disagreements;
+
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use brain_core::actor::Actor;
 use brain_core::claim::{Atom, Claim, ClaimKind, Position};
-use brain_core::conflict::{Disagreement, Reason};
 use brain_core::freshness::Freshness;
 use brain_core::ids::{ClaimId, PageId, QuoteId};
 use brain_core::intake::Content;
@@ -30,6 +31,8 @@ use crate::error::{KbError, KbResult};
 use crate::page_search::words;
 use crate::recheck::{revalidate_claim, Checked, Revalidation};
 use crate::view::{claim_view, origin, ClaimView, QuoteView, Warning};
+
+pub use disagreements::{all_disagreements, disagreements, DisagreementView};
 
 /// Most hits read from the full-text index per word or query.
 const SEARCH_LIMIT: usize = 10_000;
@@ -163,44 +166,6 @@ pub fn where_from(
 ) -> KbResult<ClaimView> {
     require_read(actor, "show where a claim comes from")?;
     Ok(with_expiry_warning(claim_view(db, env, claim)?).for_actor(actor))
-}
-
-/// An open disagreement with both claims in full (FR-016).
-#[derive(Debug, Clone)]
-pub struct DisagreementView {
-    pub disagreement: Disagreement,
-    /// In the order of `disagreement.claims`.
-    pub claims: [ClaimView; 2],
-}
-
-/// The open disagreements, oldest first, only those of `expert` when one is given. An agent gets no
-/// explanation of a model: it may repeat words of a quote the agent may not see (FR-076).
-pub fn disagreements(
-    db: &mut impl brain_store::db::Query,
-    env: &Env<'_>,
-    actor: &Actor,
-    expert: Option<&str>,
-) -> KbResult<Vec<DisagreementView>> {
-    require_read(actor, "list disagreements")?;
-    let wiki = expert_wiki(db, expert)?;
-    disagreement_repo::open_disagreements(db, wiki)?
-        .into_iter()
-        .map(|mut disagreement| {
-            if let (Actor::Agent { .. }, Reason::Suggested { explanation, .. }) =
-                (actor, &mut disagreement.reason)
-            {
-                explanation.clear();
-            }
-            let [a, b] = disagreement.claims;
-            Ok(DisagreementView {
-                claims: [
-                    where_from(db, env, actor, a)?,
-                    where_from(db, env, actor, b)?,
-                ],
-                disagreement,
-            })
-        })
-        .collect()
 }
 
 /// The positions on one topic, side by side (FR-055, FR-060).

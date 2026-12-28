@@ -82,8 +82,6 @@ pub enum IntakeError {
 pub enum ConflictError {
     #[error("only the user settles a disagreement")]
     NotPermitted,
-    #[error("the disagreement is already settled")]
-    AlreadySettled,
     #[error("claim {0} is not part of the disagreement")]
     ClaimNotInvolved(ClaimId),
     #[error("a decision needs a reason")]

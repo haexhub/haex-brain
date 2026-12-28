@@ -204,12 +204,21 @@ fn every_settlement_reads_back_and_leaves_the_list() {
             Vec::<Disagreement>::new()
         );
         assert_eq!(open_of(&test, 100), []);
-        assert!(
-            test.write(|tx| save_settlement(tx, &found, uuid(9_001)))
-                .is_err(),
-            "a settled one is not settled again"
-        );
     }
+}
+
+/// The times are stored as text, where the year 10000 sorts before 9999.
+#[test]
+fn a_correction_holds_also_past_the_year_9999() {
+    let test = common::test_db();
+    let mut found = contradicting(&test, None);
+    test.write(|tx| add_disagreement(tx, &found)).unwrap();
+    for (row, clock) in [(9_000, 253_402_300_799), (9_001, 0)] {
+        found.dismiss(&Actor::User, at(clock)).unwrap();
+        test.write(|tx| save_settlement(tx, &found, uuid(row)))
+            .unwrap();
+    }
+    assert_eq!(stored(&test, &found), found);
 }
 
 #[test]
@@ -267,6 +276,8 @@ fn two_devices_that_settle_the_same_disagreement_agree_after_a_sync() {
     assert_eq!(stored(&a, &found), stored(&b, &found));
     assert_eq!(stored(&a, &found).status, last.status);
     assert!(matches!(last.status, Status::DismissedAsFalseAlarm { .. }));
+    let replaced = a.read(|db| replaced_settlements(db, found.id)).unwrap();
+    assert_eq!(replaced.len(), 1, "both devices' settlements are on record");
 }
 
 #[test]
@@ -297,11 +308,6 @@ fn the_schema_changes_and_deletes_nothing() {
                                        detected_at)
              VALUES ('dg2', 'c2', 'c1', 'unclear', 'possible', 'structured_rule', 't')",
             "CHECK",
-        ),
-        (
-            "INSERT INTO disagreement_settlement (id, disagreement_id, status, at)
-             VALUES ('ds2', 'dg1', 'decided', 't')",
-            "UNIQUE",
         ),
         (
             "INSERT INTO user_position (id, text, holder, at) VALUES ('up2', 'x', 'agent', 't')",
