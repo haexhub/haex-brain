@@ -54,3 +54,22 @@ assert_status 2 "$checker" "$vault_lock" | grep -F 'cannot read workspace lockfi
 : > "$brain_lock"
 printf 'name = "incomplete"\n' > "$vault_lock"
 assert_status 2 "$checker" "$vault_lock" | grep -F 'no parseable packages in vault lockfile'
+
+write_lock "$vault_lock" shared 1.0.0
+write_lock "$brain_lock" shared 1.0.0
+printf '[[package]]\nname = "unfinished"\n' >> "$brain_lock"
+assert_status 2 "$checker" "$vault_lock" | grep -F 'cannot parse workspace lockfile'
+
+write_lock "$brain_lock" shared 1.0.0
+printf '[[package]\n' >> "$vault_lock"
+assert_status 2 "$checker" "$vault_lock" | grep -F 'cannot parse vault lockfile'
+
+printf '[[package]]\nversion="2.0.0"\nname="shared"\n' > "$vault_lock"
+assert_status 1 "$checker" "$vault_lock" | grep -F 'shared: haex-brain locks 1.0.0'
+
+rm "$vault_lock"
+assert_status 2 "$checker" "$vault_lock" | grep -F 'no readable locked packages'
+
+write_lock "$vault_lock" shared 1.0.0 shared 2.0.0
+write_lock "$brain_lock" shared 2.0.0 shared 1.0.0 local 1.0.0
+assert_status 0 "$checker" "$vault_lock"
