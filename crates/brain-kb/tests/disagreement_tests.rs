@@ -420,31 +420,23 @@ fn a_failed_upkeep_is_reported_and_does_not_hide_that_the_proposal_was_recorded(
 fn the_user_corrects_a_decision_and_the_earlier_ones_stay_on_record() {
     let (test, world) = (test_db(), World::new());
     let (first, _, dispute) = disputed(&test, &world);
-    // Own positions show only on a page that has a position, and after its last correction.
-    let page = stored(&test, first).page_id;
-    let held = "Pendeluhren gehen genau genug.";
-    integrate(
-        &test,
-        &world,
-        opinion(&world, page, "notes/b.txt", "Zoe", held),
-    );
+    let reader = Actor::agent("helfer", AccessLevel::Read).unwrap();
     let settle = |decision, reason| {
         test.write(|tx| decide(tx, &world.env(), &Actor::User, dispute.id, decision, reason))
             .unwrap()
     };
     let own = || {
-        let shown = test
-            .read(|db| viewpoints(db, &world.env(), &Actor::User, "Pendeluhren"))
-            .unwrap();
-        let all = shown.iter().flat_map(|overview| &overview.own_positions);
-        all.map(|position| position.text.clone())
-            .collect::<Vec<_>>()
+        test.read(|db| viewpoints(db, &world.env(), &reader, "Masse"))
+            .unwrap()
     };
     settle(Decision::OwnPosition("etwa 0,6 kg".into()), "geschätzt");
-    assert_eq!(own(), ["etwa 0,6 kg"]);
+    let shown = own();
+    assert_eq!(shown.len(), 1);
+    assert!(shown[0].positions.is_empty());
+    assert_eq!(shown[0].own_positions[0].text, "etwa 0,6 kg");
     settle(Decision::Trust(first), "nachgewogen");
 
-    assert_eq!(own(), Vec::<String>::new(), "the estimate no longer holds");
+    assert!(own().is_empty(), "the estimate no longer holds");
     let listed = test
         .read(|db| all_disagreements(db, &world.env(), &Actor::User, None))
         .unwrap();
@@ -467,7 +459,6 @@ fn the_user_corrects_a_decision_and_the_earlier_ones_stay_on_record() {
         .unwrap();
     assert!(open.is_empty(), "a correction does not reopen it");
 
-    let reader = Actor::agent("helfer", AccessLevel::Read).unwrap();
     let refused = test.read(|db| all_disagreements(db, &world.env(), &reader, None));
     assert!(
         matches!(refused, Err(KbError::NotAllowed { .. })),
