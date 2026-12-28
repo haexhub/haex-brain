@@ -144,7 +144,7 @@ const DISAGREEMENT_QUERY: &str = "SELECT d.id, d.claim_a, d.claim_b, d.reason, d
      FROM disagreement d
      LEFT JOIN disagreement_settlement s ON s.id = (
          SELECT id FROM disagreement_settlement WHERE disagreement_id = d.id
-         ORDER BY at DESC, id DESC LIMIT 1)
+         ORDER BY length(at) DESC, at DESC, id DESC LIMIT 1)
      LEFT JOIN user_position u ON u.id = s.decision_ref";
 
 fn disagreement_from(row: &Row<'_>) -> rusqlite::Result<StoreResult<Disagreement>> {
@@ -289,7 +289,7 @@ pub fn replaced_settlements(db: &mut impl Query, id: DisagreementId) -> StoreRes
              FROM disagreement_settlement s
              LEFT JOIN user_position u ON u.id = s.decision_ref
              WHERE s.disagreement_id = ?1
-             ORDER BY s.at, s.id",
+             ORDER BY length(s.at), s.at, s.id",
             &[&id.to_string()],
             |row| {
                 let status: String = row.get(0)?;
@@ -350,7 +350,7 @@ pub fn user_positions_on_page(db: &mut impl Query, page: PageId) -> StoreResult<
              WHERE old.decision_ref = u.id AND old.id <> (
                  SELECT id FROM disagreement_settlement
                  WHERE disagreement_id = old.disagreement_id
-                 ORDER BY at DESC, id DESC LIMIT 1))
+                 ORDER BY length(at) DESC, at DESC, id DESC LIMIT 1))
          ORDER BY u.at, u.id, l.claim_id",
         &[&page.to_string()],
         |row| {

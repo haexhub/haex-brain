@@ -207,6 +207,20 @@ fn every_settlement_reads_back_and_leaves_the_list() {
     }
 }
 
+/// The times are stored as text, where the year 10000 sorts before 9999.
+#[test]
+fn a_correction_holds_also_past_the_year_9999() {
+    let test = common::test_db();
+    let mut found = contradicting(&test, None);
+    test.write(|tx| add_disagreement(tx, &found)).unwrap();
+    for (row, clock) in [(9_000, 253_402_300_799), (9_001, 0)] {
+        found.dismiss(&Actor::User, at(clock)).unwrap();
+        test.write(|tx| save_settlement(tx, &found, uuid(row)))
+            .unwrap();
+    }
+    assert_eq!(stored(&test, &found), found);
+}
+
 #[test]
 fn the_users_own_position_stands_next_to_both_claims() {
     let test = common::test_db();

@@ -89,9 +89,10 @@ impl Disagreement {
         check_user(by)?;
         Ok(match self.status {
             Status::Open => at,
-            Status::Decided { at: before, .. } | Status::DismissedAsFalseAlarm { at: before } => {
-                at.max(Timestamp::from_unix_seconds(before.unix_seconds() + 1))
-            }
+            Status::Decided { at: before, .. } | Status::DismissedAsFalseAlarm { at: before } => at
+                .max(Timestamp::from_unix_seconds(
+                    before.unix_seconds().saturating_add(1),
+                )),
         })
     }
 

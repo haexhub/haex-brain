@@ -10,3 +10,5 @@
 DROP INDEX disagreement_settlement_merge;
 --> statement-breakpoint
 CREATE INDEX disagreement_settlement_history ON disagreement_settlement (disagreement_id, at);
+--> statement-breakpoint
+CREATE INDEX disagreement_settlement_decision ON disagreement_settlement (decision_ref);
