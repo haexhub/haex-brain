@@ -90,6 +90,14 @@ fn a_side_brings_its_own_other_sides_too() {
     let mut expected = vec![half, seven, nine];
     expected.sort();
     assert_eq!(all, expected);
+
+    // The local index and the open disagreement still refer to the retired side.
+    test.write(|tx| wiki_repo::set_claim_status(tx, seven, ClaimStatus::Retired))
+        .unwrap();
+    for found in [asked(&test, &world, "9"), searched(&test, &world, "9")] {
+        assert_eq!(ids(&found), [nine]);
+        assert_eq!(found[0].disagreements[0].other, seven);
+    }
 }
 
 #[test]
@@ -141,6 +149,8 @@ fn a_position_brings_every_other_position_on_its_page_but_no_other_claim() {
     state(elsewhere, "notes/d.txt", "Ida", "Wagen rollen gut.");
     test.write(|tx| wiki_repo::set_claim_status(tx, retired, ClaimStatus::Retired))
         .unwrap();
+    assert!(asked(&test, &world, "veraltet").is_empty());
+    assert!(searched(&test, &world, "veraltet").is_empty());
     let found = asked(&test, &world, "Pendeluhren");
     assert_eq!(ids(&found), [zoe, anna], "the hit first");
     let holders: Vec<&str> = found

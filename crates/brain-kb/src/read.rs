@@ -1,7 +1,7 @@
 //! Reading the knowledge base without a model (FR-088): `ask`, `search`, `where_from`,
 //! `disagreements` and `viewpoints` of contracts/knowledge-access.md. Search results come in the
 //! order of `brain-core::search_rank`, so the same wiki and the same question always give the same
-//! answer (FR-042). A claim never comes without the ones that disagree with it.
+//! answer (FR-042). A claim comes with the live claims that disagree with it.
 //!
 //! `ask` uses claims for a task: an expired claim is revalidated by fetching its sources again
 //! when they are permitted and the caller may propose, otherwise it is delivered with a visible
@@ -79,7 +79,7 @@ pub fn ask(
         // Read claim by claim: a revalidation of an earlier claim may have checked this one's
         // quotes too.
         let view = db.read(|r| claim_view(r, env, id))?;
-        if wiki.is_some_and(|wiki| view.page.wiki_id != wiki) {
+        if !view.claim.is_live() || wiki.is_some_and(|wiki| view.page.wiki_id != wiki) {
             return Ok(None);
         }
         // Revalidating fetches and records, which an agent that may only read never causes.
@@ -395,6 +395,10 @@ fn with_other_sides(
         let Some((view, mut beside)) = read(id)? else {
             continue;
         };
+        // Revalidation may have read the claim again after another device retired it.
+        if !view.claim.is_live() {
+            continue;
+        }
         candidates.push(Candidate {
             claim: id,
             relevance,
