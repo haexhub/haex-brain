@@ -1,0 +1,5 @@
+[
+  ["Pendel", 1, 2], ["Wagen", 5, 7], ["Kugel", 7, 6], ["Feder", 3, 4],
+  ["Scheibe", 9, 12], ["Sensor", 15, 14], ["Rotor", 25, 26],
+  ["Achse", 1, 10], ["Rad", 16, 8], ["Motor", 30, 21]
+]

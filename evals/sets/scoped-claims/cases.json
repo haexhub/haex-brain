@@ -1,0 +1,7 @@
+[
+  ["Kiste", "leer", "beladen"], ["Flasche", "leer", "gefüllt"],
+  ["Zug", "morgens", "abends"], ["Probe", "nass", "trocken"],
+  ["Wagen", "gestern", "heute"], ["Paket", "verpackt", "unverpackt"],
+  ["Boot", "leer", "beladen"], ["Rad", "vorher", "nachher"],
+  ["Tank", "voll", "leer"], ["Schnee", "frisch", "geschmolzen"]
+]
