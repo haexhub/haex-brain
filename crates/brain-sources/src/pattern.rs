@@ -49,9 +49,13 @@ impl AddressPattern {
         };
         let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
         let (authority, tail) = rest.split_at(authority_end);
-        let (subdomains, host) = match authority.strip_prefix("*.") {
+        let (user, server) = match authority.rsplit_once('@') {
+            Some((user, server)) => (Some(user), server),
+            None => (None, authority),
+        };
+        let (subdomains, host) = match server.strip_prefix("*.") {
             Some(host) => (true, host),
-            None => (false, authority),
+            None => (false, server),
         };
         if host.contains('*') {
             return Err(PatternError::MisplacedWildcard);
@@ -59,6 +63,9 @@ impl AddressPattern {
         let below = !tail.contains(['?', '#']) && tail.ends_with("/*");
         if !subdomains && !below {
             return Ok(Self::Exact(normalized));
+        }
+        if user.is_some() {
+            return Err(PatternError::Unreadable);
         }
         let tail = if below { &tail[..tail.len() - 1] } else { tail };
         let base =
@@ -105,14 +112,16 @@ impl Wildcard {
         } else {
             host == permitted
         };
-        let path = url.path().trim_end_matches('/');
-        let base_path = base.path().trim_end_matches('/');
         host_matches
             && if self.below {
-                path.strip_prefix(base_path)
+                // Only the slash before the `*` goes; further ones are segments of the path.
+                let permitted = base.path().strip_suffix('/').unwrap_or(base.path());
+                url.path()
+                    .strip_prefix(permitted)
                     .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
             } else {
-                path == base_path && url.query() == base.query()
+                url.path().trim_end_matches('/') == base.path().trim_end_matches('/')
+                    && url.query() == base.query()
             }
     }
 }

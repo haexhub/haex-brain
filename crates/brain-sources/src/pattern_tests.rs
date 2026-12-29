@@ -95,3 +95,18 @@ fn a_wildcard_on_a_public_suffix_or_in_the_wrong_place_is_refused() {
     }
     assert!(AddressPattern::parse("https://*.someone.github.io/*").is_ok());
 }
+
+#[test]
+fn a_doubled_slash_in_a_path_wildcard_is_a_segment_of_its_own() {
+    let entry = "https://example.org/docs//*";
+    assert!(permits(entry, "https://example.org/docs//a"));
+    assert!(!permits(entry, "https://example.org/docs/a"));
+}
+
+#[test]
+fn a_star_in_the_user_information_of_an_exact_address_is_an_ordinary_character() {
+    let entry = "https://user:pa*ss@example.org/report";
+    assert!(permits(entry, entry));
+    assert!(AddressPattern::parse("https://user:pa*ss@example.org/*").is_err());
+    assert!(AddressPattern::parse("https://user@*.example.org/a").is_err());
+}
