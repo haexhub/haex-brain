@@ -309,3 +309,47 @@ fn step_7_only_a_source_added_with_keep_full_copy_has_a_copy_and_a_location_repo
     assert_eq!(report(&kept), 1);
     assert_eq!(report(&plain), 0);
 }
+
+#[test]
+fn vault_pilot_files_give_one_disagreement_through_the_chat_input() {
+    let (test, world) = (test_db(), World::new());
+    seed(&test);
+    let sources = [
+        (
+            "messung-a.txt",
+            include_str!("../../../evals/vault-pilot/messung-a.txt"),
+            0.5,
+        ),
+        (
+            "messung-b.txt",
+            include_str!("../../../evals/vault-pilot/messung-b.txt"),
+            0.7,
+        ),
+    ];
+    for (path, text, kg) in sources {
+        world.permit.allow(path);
+        world.serve(path, text);
+        let mut payload = proposal(text.trim());
+        payload["quotes"][0]["source"] = json!(path);
+        payload["structured"]["value"]["value"]["value"] = json!(kg);
+        let input = test
+            .read(|db| proposal_input(db, &Actor::User, &payload))
+            .unwrap();
+        integrate(&test, &world, input);
+    }
+    let answer = ask(&test, &world.env(), &Actor::User, "Masse", Some("Physik")).unwrap();
+    assert_eq!(answer.claims.len(), 2);
+    for (path, text, _) in sources {
+        let view = answer
+            .claims
+            .iter()
+            .find(|view| only_origin(view).source.locator == path)
+            .unwrap();
+        assert_eq!(only_origin(view).quote.text, text.trim());
+        assert_eq!(view.disagreements.len(), 1);
+    }
+    assert_eq!(
+        answer.claims[0].disagreements[0].id,
+        answer.claims[1].disagreements[0].id
+    );
+}

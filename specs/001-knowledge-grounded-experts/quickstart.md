@@ -9,6 +9,8 @@ How to see each story work once the matching tasks are done. The vault is the on
 
 ## Story 1: a claim carries its origin
 
+For the manual walkthrough of Stories 1 and 2, use the [German Vault pilot with two local sources](../../evals/vault-pilot/README.md).
+
 Integration test: `crates/brain-kb/tests/story1_tests.rs`. In the vault: `brain_add_page`, `brain_propose`, `brain_where_from`, `brain_verify` and `brain_keep_full_copy`.
 
 1. Create an expert and its first page through the user-authorized `brain_add_page` action. Add a small text file as a source and propose a structured, frame-independent claim with a quote from it.
