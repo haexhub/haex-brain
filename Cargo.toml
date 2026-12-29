@@ -50,6 +50,8 @@ rusqlite = { version = "0.40", features = [
 ] }
 
 # Source edge; versions of reqwest, pdf-extract, lopdf and html5ever follow haex-vault
+# Public suffixes, so no wildcard permits sites of different owners; haex-vault's version
+psl = "2"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
 # gix 0.91 needs parking_lot 0.13, jiff 1, faster-hex 2 and winreg 0.56, which haex-vault does
 # not use (FR-100); 0.90 is the oldest release with the reqwest client hook the stall limit uses.

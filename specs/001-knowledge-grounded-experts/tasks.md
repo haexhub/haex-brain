@@ -384,6 +384,13 @@ Added 2026-12-22 (spec Story 10, FR-101 to FR-111, SC-041 to SC-045; [plan.md](p
 
 ---
 
+## Phase 10b: Permitted sources with wildcards and a catalog (Session 2026-12-28)
+
+- [x] T180 Tests and matcher for FR-113 in `crates/brain-sources/src/pattern.rs` and `pattern_tests.rs`; `permit.rs` reads the settings entries as patterns
+- [x] T181 Catalog of FR-114 in `data/sources/catalog.toml` and `crates/brain-sources/src/catalog.rs`; publisher kind `legal_publication` in `data/credibility/rules.toml`
+- [x] T182 A source without a rating takes the publisher kind of the catalog (`crates/brain-kb/src/view.rs`, `tests/catalog_rating_tests.rs`)
+- [ ] T183 Vault: check an entry with `AddressPattern::parse` when the user adds it and offer the catalog on the sources view (haex-vault spec 130, User Story 2)
+
 ## Phase 11: Polish & Cross-Cutting Concerns
 
 - [ ] T134 [P] Run every scenario of [quickstart.md](quickstart.md) as its integration test; run it by hand in the vault chat only when that workflow has a planned vault interface, and record deviations and deferred manual steps in `docs/integration.md` under "Open items"

@@ -17,6 +17,11 @@ level = "high"
 reason = "A standards body or specification publishes the definition itself."
 
 [[publisher_kind]]
+id = "legal_publication"
+level = "high"
+reason = "A public authority publishes the text of its laws."
+
+[[publisher_kind]]
 id = "peer_reviewed_journal"
 level = "high"
 reason = "Peer review checks the article before publication."

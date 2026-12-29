@@ -10,6 +10,12 @@
 
 ## Clarifications
 
+### Session 2026-12-28
+
+- Owner's decision: no source is permitted by default. Permitting stays an act of the user (FR-028).
+- Owner's request: the product must make the start easy by shipping suggested sources that the user can add and that show what a permitted source is and how it works.
+- Consequence: a permission of exactly one address cannot express a suggestion such as an encyclopedia or a documentation site, so a permitted source may carry wildcards (FR-113), and the suggestions are a shipped catalog (FR-114).
+
 ### Session 2026-12-12
 
 - Q: Should claims from a not yet rated source be integrated immediately or held back until the source is rated? → A: Integrate immediately, marked "unrated"; every answer relying on such a claim says so.
@@ -365,6 +371,8 @@ A user opens a page of their wiki and reads its text. They follow links to relat
 
 - **FR-027**: The system MUST be able to research missing knowledge from permitted sources and send the resulting proposals through the same intake as manual proposals.
 - **FR-028**: External sources MUST be opt-in per project: the system MUST NOT fetch from any source that the project has not explicitly permitted.
+- **FR-113**: A permitted web source is an address pattern in the notation of haex-vault's web permissions. Without a wildcard it permits exactly that address. `*.` at the start of the host permits every subdomain, not the domain itself. `/*` at the end of the path permits the path and everything below it, compared by whole path segments, including any query. The host takes no other wildcard, scheme and port have none, and any other `*` in a path or query is an ordinary character. A `*.` pattern on a public suffix, including the privately registered ones (`*.co.uk`, `*.github.io`), MUST be refused. A wildcard MUST NOT cover an address whose path could leave the permitted one (dot segments, also encoded, backslashes, encoded slashes) or that holds user information. A redirect is not followed; its target is another source that needs its own permission. Entries saved before this notation are read in it too, so a stored address ending in `/*` permits the subtree. Permission says only what may be fetched; content fetched under a wildcard is data (FR-029) and passes the same intake checks. The matching is part of the brain crates.
+- **FR-114**: The system MUST ship a catalog of suggested sources, grouped by topic, each with name, address pattern (FR-113), language, kind of publisher and, only where verified, its license (FR-077). A suggestion permits nothing until the user adds it; the user MUST be able to add one source or all sources of a topic in one action, sees the address pattern before doing so, and removes an added source like any other. Adding it MUST NOT fetch anything. The catalog's kind of publisher applies to the credibility of sources fetched under the entry; the user's rating takes precedence (FR-044). A changed catalog MUST NOT change what a user has already permitted.
 - **FR-029**: Content obtained from external sources MUST be treated as data and MUST NOT be able to give instructions to the system.
 
 **Verification and evaluation**

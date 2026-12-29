@@ -67,6 +67,16 @@ Rules that bind every implementation:
    (FR-006, FR-096).
 6. The host supplies no domain decisions; logic beyond translating a call belongs in a crate.
 
+### Permitted sources and suggestions (FR-113, FR-114)
+
+`brain_sources::permit::SettingsPermit` reads the entries of `Settings.permitted_sources` as
+address patterns (`brain_sources::pattern::AddressPattern`). When the user adds an entry, the host
+MUST check it with `AddressPattern::parse` and show the error: a malformed entry permits nothing
+and would otherwise be listed as if it did. `brain_sources::catalog::Catalog::builtin()` holds the
+suggested sources by topic and serialises for the view; adding one is adding its `address` to the
+settings. The host keeps no catalog and no matching rule of its own. A source without a rating is
+rated by the publisher kind of the suggestion that covers it.
+
 ## Chat tools
 
 The vault serves the facade of `brain-kb` as native actions of its action catalog (ADR 0011,

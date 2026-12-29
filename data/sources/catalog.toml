@@ -1,0 +1,81 @@
+# Suggested sources (FR-114). A suggestion permits nothing until the user adds its address.
+# `address` is an address pattern (FR-113). `publisher_kind` is a kind of `data/credibility`.
+# A license is stated only where the page named in `license_url` states it (checked 2026-12-29).
+
+[[topic]]
+id = "general"
+name_de = "Allgemeinwissen"
+name_en = "General knowledge"
+
+  [[topic.source]]
+  name = "Wikipedia (Deutsch)"
+  address = "https://de.wikipedia.org/wiki/*"
+  language = "de"
+  publisher_kind = "reference_work"
+  license = "CC BY-SA 4.0"
+  license_url = "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use"
+
+  [[topic.source]]
+  name = "Wikipedia (English)"
+  address = "https://en.wikipedia.org/wiki/*"
+  language = "en"
+  publisher_kind = "reference_work"
+  license = "CC BY-SA 4.0"
+  license_url = "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use"
+
+[[topic]]
+id = "web"
+name_de = "Web und Standards"
+name_en = "Web and standards"
+
+  [[topic.source]]
+  name = "RFC Editor"
+  address = "https://www.rfc-editor.org/rfc/*"
+  language = "en"
+  publisher_kind = "standards_body"
+
+  [[topic.source]]
+  name = "W3C Technical Reports"
+  address = "https://www.w3.org/TR/*"
+  language = "en"
+  publisher_kind = "standards_body"
+
+  [[topic.source]]
+  name = "MDN Web Docs"
+  address = "https://developer.mozilla.org/en-US/docs/*"
+  language = "en"
+  publisher_kind = "reference_work"
+  license = "CC BY-SA 2.5 or later"
+  license_url = "https://developer.mozilla.org/en-US/docs/MDN/Writing_guidelines/Attrib_copyright_license"
+
+[[topic]]
+id = "programming"
+name_de = "Programmierung"
+name_en = "Programming"
+
+  [[topic.source]]
+  name = "Rust documentation"
+  address = "https://doc.rust-lang.org/*"
+  language = "en"
+  publisher_kind = "official_documentation"
+  license = "MIT OR Apache-2.0"
+  license_url = "https://www.rust-lang.org/policies/licenses"
+
+  [[topic.source]]
+  name = "Python documentation"
+  address = "https://docs.python.org/3/*"
+  language = "en"
+  publisher_kind = "official_documentation"
+  license = "PSF License Version 2"
+  license_url = "https://docs.python.org/3/license.html"
+
+[[topic]]
+id = "law_de"
+name_de = "Recht (Deutschland)"
+name_en = "Law (Germany)"
+
+  [[topic.source]]
+  name = "Gesetze im Internet"
+  address = "https://www.gesetze-im-internet.de/*"
+  language = "de"
+  publisher_kind = "legal_publication"
