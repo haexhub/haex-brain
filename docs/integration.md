@@ -75,9 +75,9 @@ built-in agent only until the rights group `knowledge` below exists:
 
 | Scope | Tools | Runs as |
 |---|---|---|
-| `knowledge.read` | `brain_ask`, `brain_search`, `brain_where_from`, `brain_verify` | the assistant |
+| `knowledge.read` | `brain_ask`, `brain_search`, `brain_where_from`, `brain_verify`, `brain_disagreements`, `brain_viewpoints` | the assistant |
 | `knowledge.propose` | `brain_propose`, `brain_proposals` | the assistant |
-| `knowledge.user` | `brain_add_page`, `brain_rate_source`, `brain_keep_full_copy` | the user, asked for every call in every permission mode (`NativeExecutor::always_asking_action_ids()`) |
+| `knowledge.user` | `brain_add_page`, `brain_rate_source`, `brain_keep_full_copy`, `brain_decide` | the user, asked for every call in every permission mode (`NativeExecutor::always_asking_action_ids()`) |
 
 `brain_verify` fetches and records. When the rights group `knowledge` exists, it belongs to
 `read_propose`: an agent at level `read` causes no fetch and no write, and `brain_ask` gives it an
@@ -86,7 +86,7 @@ expired claim with its warning.
 Every write goes through the vault's `Transactions`, so haex-crdt stamps and signs it. A fetch
 needs both the brain's `PermitPort` and the browser rights group of the built-in agent's profile
 (host-ports rule 3); a source refused by either is reported as not permitted, a local file needs
-no grant. Answers are the views of `brain_kb::json` (T063w), the list of `brain_proposals`
+no browser grant but still needs an exact permitted source and permission to record. Answers are the views of `brain_kb::json` (T063w), the list of `brain_proposals`
 included (T063y). Every answer counts as foreign content for the conversation.
 Every quoted source carries its license in `source.license` (`known` with the name, or
 `unknown`). For an agent other than the assistant, a quote whose source has a known license that
@@ -158,4 +158,41 @@ page types; attached files; block references; whiteboards; journal pages, namesp
 queries in the text and PDF marking (spec, Session 2026-12-23). The vault wiki app is its own
 specification in the vault repository (T172).
 
-## Open items
+## Knowledge pilot and search measurements
+
+Start with the [two-file Vault walkthrough](../evals/vault-pilot/README.md).
+The [automated evaluation sets](../evals/sets/README.md) cover the corresponding
+intake and retrieval behavior. The offline test uses a scripted fetch of the
+project's credibility rules and two temporary databases. The reader retains the
+original quote, excerpt and version when the author flags the changed source
+and the reader catches up.
+
+### Search over 20,000 claims (T136)
+
+Run `cargo test --workspace --test search_measure_tests -- --ignored --nocapture`.
+The measurement checks result counts and one origin per result. Timing is diagnostic.
+
+Linux on a Core i7-12800HX, unoptimized test build with debug info disabled,
+workspace tests running concurrently. Each row covers seven calls to
+`brain_kb::read::search` with a term restricted to Physik after a local index
+rebuild (3.36 s). Each call includes loading the evidence. The 20,000 distinct
+free-text positions share one page and one source version.
+
+| Hits | Median (ms) | Maximum (ms) |
+| ---: | ---: | ---: |
+| 0 | 1.47 | 15.27 |
+| 1 | 3.90 | 29.77 |
+| 20 | 19.82 | 28.37 |
+| 200 | 166.92 | 179.43 |
+| 2,000 | 1,743.24 | 2,329.02 |
+
+The working target of less than one second held through 200 hits in this run.
+Returning 2,000 complete results missed it. Profile loading claims and their
+origins before changing how many results a caller receives. These numbers
+exclude chat, model inference, serialization and the Vault UI.
+
+The same test copies 1,000 claims to a second haex-crdt database, then scans
+all rows again at 20,000 to apply the remaining changes. It rebuilds the
+device-local index and checks a new claim and its origin after each transfer.
+The timer covers local scan and apply with the test signer. Index rebuilds,
+transport and network latency are outside the timer.
