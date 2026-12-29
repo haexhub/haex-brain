@@ -29,6 +29,11 @@ if [[ ! -r "$root/Cargo.lock" ]]; then
     exit 2
 fi
 
+if ! python3 -c 'import tomllib' >/dev/null 2>&1; then
+    echo "Python 3.11 or newer is required to parse Cargo.lock files" >&2
+    exit 2
+fi
+
 python3 - "$vault_lock" "$root/Cargo.lock" <<'PY'
 import sys
 import tomllib
