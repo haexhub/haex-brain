@@ -14,6 +14,7 @@ use brain_core::quote::normalize_for_reading;
 use brain_core::recheck::{
     recheck_state, CheckResult, QuoteRecord, RecheckState, RecordedCheck, StoredCheck,
 };
+use brain_sources::catalog::Catalog;
 use brain_store::archive_report::{location_of, ArchiveLocation};
 use brain_store::db::Query;
 use brain_store::history_removal::{removal_marker, Reference, RemovedKind, RemovedMarker};
@@ -480,5 +481,8 @@ pub(crate) fn current_rating(
         .find(|rating| rating.set_by == RatedBy::User)
         .or_else(|| ratings.last())
         .cloned()
-        .unwrap_or_else(|| env.rules.rate_publisher(None, version.retrieved_at))
+        .unwrap_or_else(|| {
+            let kind = Catalog::builtin().publisher_kind(&version.retrieved_from);
+            env.rules.rate_publisher(kind, version.retrieved_at)
+        })
 }
