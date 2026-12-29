@@ -25,16 +25,13 @@ use brain_store::source_repo::SourceType;
 use brain_store::wiki_repo::{self, Author, NewPageVersion, PageKind, Recorded};
 use uuid::Uuid;
 
-/// The haex-crdt test database of the brain-store tests, from its one file.
-#[path = "../../../brain-store/tests/common/crdt_db.rs"]
-mod crdt_db;
+/// Use the same databases and device registrations as the store's replica tests.
+#[path = "../../../brain-store/tests/common/mod.rs"]
+pub mod store;
 
 pub mod page_wiki;
 
-pub use crdt_db::TestDb;
-
-pub const DEVICE: &str = "0b6c1a52-3f1e-4d34-9d3a-6c1b7e3c9a10";
-pub const OTHER_DEVICE: &str = "5f0e0c8a-9a52-4a0e-8c2f-0a5d9d5f7b11";
+pub use store::{TestDb, DEVICE, OTHER_DEVICE};
 
 pub const LOCATOR: &str = "notes/pendel.txt";
 pub const SOURCE_TEXT: &str = "Vorwort.\n\nEin mathematisches Pendel mit der Länge l = 1,00 m und der Masse m = 0,50 kg wird im Schwerefeld mit g = 9,81 m/s² ausgelenkt. Ende.\n\nNachwort.";
