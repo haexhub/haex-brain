@@ -7,7 +7,7 @@ and no network. Counts are regression checks on these fixtures only.
 
 | Set | What the test checks | Limit |
 | --- | --- | --- |
-| translation-pairs (SC-013) | 12 pairs in both directions, each with a faulty proposal and an accepted control | Numbers, qualifiers and negation. Unsupported scale words can fail for lack of a numeric quantity. Controls use digits there. No translation model is scored. |
+| translation-pairs (SC-013) | 12 pairs tested in both languages, each with a faulty proposal and an accepted control | Numbers, qualifiers and negation. Unsupported scale words can fail for lack of a numeric quantity. Controls use digits there. No translation model is scored. |
 | seeded-contradictions (SC-003, SC-017) | Ten independent batches of ten mass claims. Each has one conflicting pair, one scoped pair and six unrelated claims. Count confirmed conflicts and false alarms per 100 additions. Check both citations. | Structured inputs with a shared property. |
 | scoped-claims (SC-004) | Ten pairs in those same batches should yield scope differences. | Time and context are supplied as explicit scopes. |
 | opinions (SC-018) | Three pairs of opinions retain attribution and quotes without a disagreement. | The input labels opinions. |
