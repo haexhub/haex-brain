@@ -9,10 +9,12 @@ use brain_core::ids::{ClaimId, ModelIdentityId};
 use brain_kb::full_copy::keep_full_copy;
 use brain_kb::json::claim_json;
 use brain_kb::read::where_from;
-use brain_kb::removal::{removable_versions, removal_target, remove_permanently};
+use brain_kb::removal::{
+    removable_versions, removal_target, remove_permanently, remove_version_as_named,
+};
 use brain_kb::KbError;
 use brain_store::db::{Query, Transactions};
-use brain_store::history_removal::RemovalTarget;
+use brain_store::history_removal::{NamedVersion, RemovalTarget};
 use common::*;
 use uuid::Uuid;
 
@@ -188,4 +190,39 @@ fn the_listing_leaves_out_what_is_recorded_as_removed_but_not_yet_applied() {
         .read(|db| removable_versions(db, &Actor::User))
         .unwrap();
     assert!(listed.is_empty(), "{listed:?}");
+}
+
+#[test]
+fn a_version_that_holds_something_else_than_named_stays_untouched() {
+    let (test, world) = (test_db(), World::new());
+    let (claim, version) = claim_and_version(&test, &world);
+    let source = test
+        .read(|db| removable_versions(db, &Actor::User))
+        .unwrap()[0]
+        .source_id;
+    let named = NamedVersion {
+        quotes: 1,
+        full_copy: false,
+    };
+    let remove = |named| {
+        remove_version_as_named(&test, &world.env(), &Actor::User, version, "Test", named).unwrap()
+    };
+    // A full copy made after the confirmation was shown.
+    keep_full_copy(&test, &world.env(), &Actor::User, source).unwrap();
+    assert!(remove(named).is_none());
+    let too_few = NamedVersion {
+        quotes: 0,
+        full_copy: true,
+    };
+    assert!(remove(too_few).is_none());
+    assert_eq!(count(&test, "SELECT count(*) FROM removed_content"), 0);
+    assert_eq!(count(&test, "SELECT count(*) FROM full_copy"), 1);
+    assert_eq!(quote_json(&test, &world, claim)["text"], QUOTE);
+
+    let now = NamedVersion {
+        quotes: 1,
+        full_copy: true,
+    };
+    assert!(remove(now).is_some());
+    assert!(remove(now).is_none(), "gone");
 }

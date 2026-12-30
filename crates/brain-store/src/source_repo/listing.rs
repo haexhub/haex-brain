@@ -26,6 +26,22 @@ pub struct VersionOverview {
 /// that is recorded as removed is left out, also while its row is still there: a removal that
 /// arrived by sync may not be applied yet.
 pub fn version_overviews(db: &mut impl Query) -> StoreResult<Vec<VersionOverview>> {
+    overviews(db, None)
+}
+
+/// The one of [`version_overviews`] for `version`; `None` when it is not stored or is recorded as
+/// removed.
+pub fn version_overview(
+    db: &mut impl Query,
+    version: SourceVersionId,
+) -> StoreResult<Option<VersionOverview>> {
+    Ok(overviews(db, Some(version))?.pop())
+}
+
+fn overviews(
+    db: &mut impl Query,
+    only: Option<SourceVersionId>,
+) -> StoreResult<Vec<VersionOverview>> {
     db.query_map(
         "SELECT s.id, s.locator, v.id, v.retrieved_at, v.revision,
                 (SELECT count(*) FROM quote q
@@ -34,9 +50,9 @@ pub fn version_overviews(db: &mut impl Query) -> StoreResult<Vec<VersionOverview
                    AND q.id NOT IN (SELECT id FROM removed_content)),
                 EXISTS (SELECT 1 FROM full_copy f WHERE f.source_version_id = v.id)
          FROM source_version v JOIN source s ON s.id = v.source_id
-         WHERE v.id NOT IN (SELECT id FROM removed_content)
+         WHERE v.id NOT IN (SELECT id FROM removed_content) AND (?1 IS NULL OR v.id = ?1)
          ORDER BY s.locator, s.id, v.retrieved_at, v.id",
-        &[],
+        &[&only.map(|version| version.to_string())],
         overview_from,
     )?
     .into_iter()

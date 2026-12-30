@@ -2,12 +2,14 @@
 //! (FR-090), with a reason. The id names a source version, an earlier version of a page's text or
 //! an earlier claim revision. The host
 //! offers what [`removable_versions`] lists and asks for the confirmation, naming what goes,
-//! before it calls [`remove_permanently`] (haex-vault T068a); brain asks nothing.
+//! before it calls [`remove_version_as_named`] (haex-vault T068a); brain asks nothing.
 
 use brain_core::actor::Actor;
 use brain_core::ids::{PageVersionId, SourceVersionId};
 use brain_store::db::{Query, Transactions};
-use brain_store::history_removal::{self, OwnerRemoval, RemovalOutcome, RemovalTarget};
+use brain_store::history_removal::{
+    self, NamedVersion, OwnerRemoval, RemovalOutcome, RemovalTarget,
+};
 use brain_store::source_repo::{self, VersionOverview};
 use brain_store::{wiki_repo, StoreError};
 use uuid::Uuid;
@@ -61,9 +63,7 @@ pub fn remove_permanently(
     reason: &str,
 ) -> KbResult<RemovalOutcome> {
     require_user(actor, OPERATION)?;
-    if reason.trim().is_empty() {
-        return Err(KbError::Invalid("a removal needs a reason".into()));
-    }
+    require_reason(reason)?;
     let target = db.read(|r| removal_target(r, actor, id))?;
     let request = OwnerRemoval {
         actor,
@@ -73,4 +73,38 @@ pub fn remove_permanently(
     Ok(history_removal::remove_permanently(
         db, env.blobs, env.device, &request, target,
     )?)
+}
+
+/// [`remove_permanently`] for a source version, only while it holds what the confirmation named:
+/// compared in the transaction that removes. `None`, with nothing written, when it does not.
+pub fn remove_version_as_named(
+    db: &impl Transactions,
+    env: &Env<'_>,
+    actor: &Actor,
+    id: Uuid,
+    reason: &str,
+    named: NamedVersion,
+) -> KbResult<Option<RemovalOutcome>> {
+    require_user(actor, OPERATION)?;
+    require_reason(reason)?;
+    let request = OwnerRemoval {
+        actor,
+        reason,
+        at: env.clock.now(),
+    };
+    Ok(history_removal::remove_version_as_named(
+        db,
+        env.blobs,
+        env.device,
+        &request,
+        SourceVersionId::from_uuid(id),
+        named,
+    )?)
+}
+
+fn require_reason(reason: &str) -> KbResult<()> {
+    if reason.trim().is_empty() {
+        return Err(KbError::Invalid("a removal needs a reason".into()));
+    }
+    Ok(())
 }

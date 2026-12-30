@@ -76,6 +76,10 @@ fn the_removal_module_exposes_exactly_the_owner_actions() {
     deleting.sort_unstable();
     assert_eq!(
         deleting,
-        vec!["apply_pending_removals", "remove_permanently"]
+        vec![
+            "apply_pending_removals",
+            "remove_permanently",
+            "remove_version_as_named",
+        ]
     );
 }
