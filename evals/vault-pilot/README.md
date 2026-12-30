@@ -33,7 +33,11 @@ Falls die Assistenz nur Fließtext gespeichert hat, halte das als Fehler fest. D
 
 > Zeige mir zuerst den offenen Widerspruch. Ich entscheide mich für die Aussage aus Messung B. Mein Grund lautet „B ist die Referenzmessung für diesen Test“. Speichere diese Entscheidung mit brain_decide erst nach meiner Bestätigung.
 
-Prüfe vor der Bestätigung, ob die ausgewählte Aussage wirklich aus B stammt.
+Prüfe vor der Bestätigung, ob die ausgewählte Aussage wirklich aus B stammt. Fragt die Assistenz im Chat nach, statt gleich die Freigabe anzuzeigen, antworte:
+
+> Ja, speichere die Entscheidung so.
+
+Wähle dann in der Freigabe **Erlauben**. Schicke die nächste Nachricht erst, wenn die Entscheidung gespeichert ist.
 
 > Zeige mir mit brain_disagreements und settled=true die Entscheidung, meinen Grund und die beiden ursprünglichen Belege.
 
