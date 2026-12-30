@@ -8,14 +8,14 @@
     ".review-state/ledger_threads.py": "sha256:b733c8c1fa20968107f17555868e9cae1dac2f27d75463f980d6d4c5bc7ef735",
     ".review-state/review_state.py": "sha256:506ce1e84f9392c280d70dd19fbb8c707dd16514f4a962ebc796166188ec685c"
   },
-  "generation_id": "g_20261227T192047Z_e3b0",
+  "generation_id": "g_20261230T225358Z_e3b0",
   "molecules": [
     {
       "id": "com.github.haexmas.atoms.ast-grep",
       "paths": [
         ".spaex/constitution.md"
       ],
-      "revision": "e18970099c95ab11f90a34a8fd1f80bb3c795f47",
+      "revision": "206be7d5dddf00c5e88cf8a5ed2faa5cabadd148",
       "source": "https://github.com/haexmas/atoms"
     },
     {
@@ -27,7 +27,7 @@
         ".code-checks/python_scan.py",
         ".code-checks/rust_scan.py"
       ],
-      "revision": "e18970099c95ab11f90a34a8fd1f80bb3c795f47",
+      "revision": "206be7d5dddf00c5e88cf8a5ed2faa5cabadd148",
       "source": "https://github.com/haexmas/atoms"
     },
     {
@@ -35,7 +35,7 @@
       "paths": [
         ".spaex/constitution.md"
       ],
-      "revision": "e18970099c95ab11f90a34a8fd1f80bb3c795f47",
+      "revision": "206be7d5dddf00c5e88cf8a5ed2faa5cabadd148",
       "source": "https://github.com/haexmas/atoms"
     },
     {
@@ -43,7 +43,7 @@
       "paths": [
         ".spaex/constitution.md"
       ],
-      "revision": "e18970099c95ab11f90a34a8fd1f80bb3c795f47",
+      "revision": "206be7d5dddf00c5e88cf8a5ed2faa5cabadd148",
       "source": "https://github.com/haexmas/atoms"
     },
     {
@@ -51,7 +51,7 @@
       "paths": [
         ".spaex/constitution.md"
       ],
-      "revision": "e18970099c95ab11f90a34a8fd1f80bb3c795f47",
+      "revision": "206be7d5dddf00c5e88cf8a5ed2faa5cabadd148",
       "source": "https://github.com/haexmas/atoms"
     },
     {
@@ -59,7 +59,7 @@
       "paths": [
         ".spaex/constitution.md"
       ],
-      "revision": "e18970099c95ab11f90a34a8fd1f80bb3c795f47",
+      "revision": "206be7d5dddf00c5e88cf8a5ed2faa5cabadd148",
       "source": "https://github.com/haexmas/atoms"
     },
     {
@@ -68,7 +68,7 @@
       "paths": [
         ".spaex/constitution.md"
       ],
-      "revision": "e18970099c95ab11f90a34a8fd1f80bb3c795f47",
+      "revision": "206be7d5dddf00c5e88cf8a5ed2faa5cabadd148",
       "source": "https://github.com/haexmas/atoms"
     },
     {
@@ -76,14 +76,14 @@
       "paths": [
         ".spaex/constitution.md"
       ],
-      "revision": "e18970099c95ab11f90a34a8fd1f80bb3c795f47",
+      "revision": "206be7d5dddf00c5e88cf8a5ed2faa5cabadd148",
       "source": "https://github.com/haexmas/atoms"
     },
     {
       "hook_status": "ok",
       "id": "com.github.haexmas.atoms.plan-reuse",
       "paths": [],
-      "revision": "e18970099c95ab11f90a34a8fd1f80bb3c795f47",
+      "revision": "206be7d5dddf00c5e88cf8a5ed2faa5cabadd148",
       "source": "https://github.com/haexmas/atoms"
     },
     {
@@ -91,7 +91,7 @@
       "paths": [
         ".spaex/constitution.md"
       ],
-      "revision": "e18970099c95ab11f90a34a8fd1f80bb3c795f47",
+      "revision": "206be7d5dddf00c5e88cf8a5ed2faa5cabadd148",
       "source": "https://github.com/haexmas/atoms"
     },
     {
@@ -99,7 +99,7 @@
       "paths": [
         ".spaex/constitution.md"
       ],
-      "revision": "e18970099c95ab11f90a34a8fd1f80bb3c795f47",
+      "revision": "206be7d5dddf00c5e88cf8a5ed2faa5cabadd148",
       "source": "https://github.com/haexmas/atoms"
     },
     {
@@ -107,7 +107,7 @@
       "paths": [
         ".spaex/constitution.md"
       ],
-      "revision": "e18970099c95ab11f90a34a8fd1f80bb3c795f47",
+      "revision": "206be7d5dddf00c5e88cf8a5ed2faa5cabadd148",
       "source": "https://github.com/haexmas/atoms"
     },
     {
@@ -118,7 +118,7 @@
         ".review-state/review_state.py",
         ".spaex/constitution.md"
       ],
-      "revision": "e18970099c95ab11f90a34a8fd1f80bb3c795f47",
+      "revision": "206be7d5dddf00c5e88cf8a5ed2faa5cabadd148",
       "source": "https://github.com/haexmas/atoms"
     },
     {
@@ -126,61 +126,23 @@
       "paths": [
         ".spaex/constitution.md"
       ],
-      "revision": "e18970099c95ab11f90a34a8fd1f80bb3c795f47",
+      "revision": "206be7d5dddf00c5e88cf8a5ed2faa5cabadd148",
       "source": "https://github.com/haexmas/atoms"
     },
     {
       "id": "com.github.haexmas.atoms.speckit",
       "paths": [],
-      "revision": "e18970099c95ab11f90a34a8fd1f80bb3c795f47",
+      "revision": "206be7d5dddf00c5e88cf8a5ed2faa5cabadd148",
       "source": "https://github.com/haexmas/atoms",
       "speckit": {
-        "cli_version": "not-run",
-        "declaration_fingerprint": "sha256:0b6c1019db9cbe9fdeaf7dfb893ff58cea4e7951577d915b17c902297d19b039",
+        "cli_version": "1.0.11",
+        "declaration_fingerprint": "sha256:03a23c9f83131ba349ba32f79cf3b77669c267218e26476f62edfa8827b827de",
         "outcomes": {
-          "agy": "skipped",
-          "alquimia": "skipped",
-          "amp": "skipped",
-          "auggie": "skipped",
-          "bob": "skipped",
-          "claude": "skipped",
-          "cline": "skipped",
-          "codebuddy": "skipped",
-          "codex": "skipped",
-          "command-code": "skipped",
-          "copilot": "skipped",
-          "cursor-agent": "skipped",
-          "devin": "skipped",
-          "docker-agent": "skipped",
-          "droid": "skipped",
-          "dsh": "skipped",
-          "firebender": "skipped",
-          "forge": "skipped",
-          "gemini": "skipped",
-          "generic": "skipped",
-          "goose": "skipped",
-          "grok": "skipped",
-          "hermes": "skipped",
-          "junie": "skipped",
-          "kilocode": "skipped",
-          "kimi": "skipped",
-          "kiro-cli": "skipped",
-          "lingma": "skipped",
-          "muse": "skipped",
-          "omp": "skipped",
-          "opencode": "skipped",
-          "pi": "skipped",
-          "qodercli": "skipped",
-          "qwen": "skipped",
-          "rovodev": "skipped",
-          "shai": "skipped",
-          "tabnine": "skipped",
-          "trae": "skipped",
-          "vibe": "skipped",
-          "zcode": "skipped",
-          "zed": "skipped"
+          "claude": "installed"
         },
-        "selected": []
+        "selected": [
+          "claude"
+        ]
       }
     }
   ],
