@@ -1,14 +1,15 @@
 //! Permanent removal from the history (FR-061): an explicit owner action, the user's alone
 //! (FR-090), with a reason. The id names a source version, an earlier version of a page's text or
 //! an earlier claim revision. The host
-//! asks for the confirmation, naming what [`removal_target`] found, before it calls
-//! [`remove_permanently`] (haex-vault T068a); brain asks nothing.
+//! offers what [`removable_versions`] lists and asks for the confirmation, naming what goes,
+//! before it calls [`remove_permanently`] (haex-vault T068a); brain asks nothing.
 
 use brain_core::actor::Actor;
 use brain_core::ids::{PageVersionId, SourceVersionId};
 use brain_store::db::{Query, Transactions};
 use brain_store::history_removal::{self, OwnerRemoval, RemovalOutcome, RemovalTarget};
-use brain_store::{source_repo, wiki_repo, StoreError};
+use brain_store::source_repo::{self, VersionOverview};
+use brain_store::{wiki_repo, StoreError};
 use uuid::Uuid;
 
 use crate::access::require_user;
@@ -17,6 +18,12 @@ use crate::error::{KbError, KbResult};
 use crate::json::time;
 
 const OPERATION: &str = "remove content permanently";
+
+/// Every stored source version with its quotes and whether it has a full copy.
+pub fn removable_versions(db: &mut impl Query, actor: &Actor) -> KbResult<Vec<VersionOverview>> {
+    require_user(actor, OPERATION)?;
+    Ok(source_repo::version_overviews(db)?)
+}
 
 /// What `id` names: a source version, a page version, otherwise an earlier claim revision. Content that was
 /// already removed is refused with the date of its removal.
