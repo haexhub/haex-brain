@@ -14,7 +14,9 @@
 mod apply;
 mod late;
 mod model_output;
+mod named;
 mod page_version;
+mod references;
 
 use brain_core::ids::{
     derive_proposal_payload_removal_id, derive_removed_content_blob_id, PageVersionId,
@@ -33,6 +35,8 @@ use crate::wiki_repo::drafts_of_removed_revisions;
 use brain_core::actor::Actor;
 
 pub use apply::{apply_pending_removals, ApplyReport};
+pub use named::{remove_version_as_named, NamedVersion};
+pub use references::{dangling_references, DanglingReference};
 
 /// The record that content was permanently removed. References to the content read as "removed".
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,56 +124,6 @@ pub fn resolve(db: &mut impl Query, kind: RemovedKind, id: &str) -> StoreResult<
     } else {
         Reference::Missing
     })
-}
-
-/// A logical reference whose target is neither stored nor recorded as removed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DanglingReference {
-    pub table: &'static str,
-    pub column: &'static str,
-    pub id: String,
-}
-
-const REFERENCES: [(&str, &str, &str); 7] = [
-    ("quote", "source_extraction_id", "source_extraction"),
-    ("claim_quote", "quote_id", "quote"),
-    ("quote_check", "quote_id", "quote"),
-    (
-        "quote_check",
-        "observed_source_version_id",
-        "source_version",
-    ),
-    (
-        "quote_check",
-        "observed_source_extraction_id",
-        "source_extraction",
-    ),
-    ("claim_revision", "parent_revision_id", "claim_revision"),
-    ("page_version_parent", "parent_version_id", "page_version"),
-];
-
-/// Every logical reference (the ones the schema leaves without a foreign key) that points at
-/// content that is neither there nor recorded as removed. Empty on a sound database.
-pub fn dangling_references(db: &mut impl Query) -> StoreResult<Vec<DanglingReference>> {
-    let mut found = Vec::new();
-    for (table, column, target) in REFERENCES {
-        let ids = db.query_map(
-            &format!(
-                "SELECT DISTINCT {column} FROM {table}
-                 WHERE {column} IS NOT NULL
-                   AND {column} NOT IN (SELECT id FROM {target})
-                   AND {column} NOT IN (SELECT id FROM removed_content)
-                 ORDER BY {column}"
-            ),
-            &[],
-            |row| row.get::<_, String>(0),
-        )?;
-        found.extend(
-            ids.into_iter()
-                .map(|id| DanglingReference { table, column, id }),
-        );
-    }
-    Ok(found)
 }
 
 /// Content the owner can remove permanently. What is made from it names it, to go with it.
@@ -312,14 +266,31 @@ pub fn remove_permanently(
     request: &OwnerRemoval<'_>,
     target: RemovalTarget,
 ) -> StoreResult<RemovalOutcome> {
+    remove_if(db, blobs, device, request, target, |_| Ok(true))?
+        .ok_or_else(|| not_found("removal target", target.id()))
+}
+
+/// [`remove_permanently`], unless `still_wanted` says no in the transaction that would remove:
+/// then nothing is written.
+fn remove_if(
+    db: &impl Transactions,
+    blobs: &dyn BlobPort,
+    device: &str,
+    request: &OwnerRemoval<'_>,
+    target: RemovalTarget,
+    still_wanted: impl FnOnce(&mut CrdtTransaction<'_>) -> StoreResult<bool>,
+) -> StoreResult<Option<RemovalOutcome>> {
     if !request.actor.may_decide() {
         return Err(StoreError::NotOwner);
     }
     if request.reason.trim().is_empty() {
         return Err(invalid("reason", "a removal needs a reason"));
     }
-    let (removed, hashes) = db.write(|tx| -> StoreResult<_> {
+    let written = db.write(|tx| -> StoreResult<_> {
         require_device(tx, device)?;
+        if !still_wanted(tx)? {
+            return Ok(None);
+        }
         let (mut removed, hashes) = match target {
             RemovalTarget::SourceVersion(id) => remove_source_version(tx, request, id)?,
             RemovalTarget::ClaimRevision(id) => (remove_revision(tx, request, id)?, Vec::new()),
@@ -332,10 +303,13 @@ pub fn remove_permanently(
         removed.extend(model_output::remove_outputs_made_from(
             tx, request, &content,
         )?);
-        Ok((removed, hashes))
+        Ok(Some((removed, hashes)))
     })?;
+    let Some((removed, hashes)) = written else {
+        return Ok(None);
+    };
     let files = apply::apply_hashes(db, blobs, device, request.at, &hashes)?;
-    Ok(RemovalOutcome { removed, files })
+    Ok(Some(RemovalOutcome { removed, files }))
 }
 
 fn remove_source_version(

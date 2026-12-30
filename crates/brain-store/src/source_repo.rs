@@ -9,6 +9,7 @@
 
 mod extractions;
 mod full_copy;
+mod listing;
 mod locations;
 mod ratings;
 
@@ -28,6 +29,7 @@ pub use extractions::{
     add_extraction, extraction, extractions_of, NewExtraction, StoredExtraction,
 };
 pub use full_copy::{add_full_copy, full_copy, NewFullCopy, StoredFullCopy};
+pub use listing::{version_overview, version_overviews, VersionOverview};
 pub use locations::{blob_location, mark_blob_absent, record_blob_location, BlobLocation};
 pub use ratings::{add_rating, add_relies_on, ratings, relies_on};
 
