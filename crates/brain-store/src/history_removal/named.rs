@@ -15,9 +15,10 @@ pub struct NamedVersion {
     pub full_copy: bool,
 }
 
-/// [`super::remove_permanently`] for the version `id`, comparing it with `named` in the write
-/// transaction, so nothing that arrived after the confirmation goes unnamed. `None`, with nothing
-/// written, when the version holds something else by now or is gone.
+/// [`super::remove_permanently`] for the version `id`, comparing its number of quotes and whether
+/// it has a full copy with `named` in the write transaction. Nothing else is compared: a further
+/// text of the full copy, for one, goes with it. `None`, with nothing written, when one of the two
+/// differs by now or the version is gone.
 pub fn remove_version_as_named(
     db: &impl Transactions,
     blobs: &dyn BlobPort,
