@@ -112,6 +112,10 @@ No tool removes content permanently: that is the owner action of T068a.
 
 ## Knowledge rights group
 
+The vault splits the group into three rights of an agent profile instead of one level:
+`knowledge.read`, `knowledge.propose` and `knowledge.user` (the user's decisions, asked for on
+every call). Its own assistant uses them; no knowledge tool is offered to external agents yet (T132).
+
 ## Size of whole-text page versions (T173)
 
 Measured with `crates/brain-store/tests/page_text_measure_tests.rs` (`cargo test -p brain-store
