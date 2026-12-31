@@ -6,11 +6,53 @@ use brain_core::ids::{PageId, PageVersionId};
 use brain_core::page_text::parse;
 use brain_core::ports::Timestamp;
 use brain_store::db::Transactions;
-use brain_store::wiki_repo::{self, Author, NewPageVersion, StoredPageVersion};
+use brain_store::wiki_repo::{
+    self, Author, NewExpert, NewPage, NewPageVersion, PageKind, StoredPageVersion,
+};
 use brain_store::StoreError;
 
 use super::fixtures::{at, uuid, vocabulary};
-use super::TestDb;
+use super::{test_db, TestDb};
+
+/// An expert with its wiki (id 2) and no page.
+pub fn wiki() -> TestDb {
+    let test = test_db();
+    add_wiki(&test, 1, 2, "Physik");
+    test
+}
+
+pub fn add_wiki(test: &TestDb, expert: u128, wiki: u128, name: &str) {
+    test.write(|tx| {
+        wiki_repo::create_expert_with_wiki(
+            tx,
+            &NewExpert {
+                expert_id: uuid(expert),
+                wiki_id: uuid(wiki),
+                name,
+                domain_description: "x",
+            },
+        )
+    })
+    .unwrap();
+}
+
+/// A page whose id derives from its title, as `[[Title]]` links resolve it.
+pub fn add(test: &TestDb, wiki: u128, title: &str) -> PageId {
+    let id = PageId::derive(uuid(wiki), title);
+    test.write(|tx| {
+        wiki_repo::add_page(
+            tx,
+            &NewPage {
+                id,
+                wiki_id: uuid(wiki),
+                title,
+                kind: PageKind::Concept,
+            },
+        )
+    })
+    .unwrap();
+    id
+}
 
 pub fn version_id(n: u128) -> PageVersionId {
     PageVersionId::from_uuid(uuid(n))

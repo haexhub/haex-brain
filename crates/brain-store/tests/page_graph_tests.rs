@@ -1,62 +1,19 @@
 //! What the page versions say about a wiki (T150, FR-105, FR-107, SC-042): backlinks, unlinked
-//! mentions, the tag and property filters and the edges of the graph, over the heads only, with
-//! every head counting while a page is in conflict.
+//! mentions and the edges of the graph, over the heads only, with every
+//! head counting while a page is in conflict.
 
 mod common;
 
 use brain_core::ids::{ClaimId, PageId};
 use brain_store::db::Transactions;
 use brain_store::page_fts;
-use brain_store::wiki_repo::{
-    self, Backlink, ClaimEdge, NewExpert, NewPage, PageEdge, PageKind, StoredLink,
-};
+use brain_store::wiki_repo::{self, Backlink, ClaimEdge, PageEdge, StoredLink};
 use common::fixtures::*;
-use common::page_versions::{save, version_id};
-use common::{read_both, test_db, TestDb, DEVICE};
-use uuid::Uuid;
+use common::page_versions::{add, add_wiki, save, version_id, wiki};
+use common::{read_both, TestDb, DEVICE};
 
 const CLAIM: &str = "0192f1d6-7c1a-7b3e-9d6e-5a1c2b3d4e5f";
 const OTHER_CLAIM: &str = "0192f1d6-7c1a-7b3e-9d6e-5a1c2b3d4e60";
-
-/// An expert with its wiki (id 2) and no page.
-fn wiki() -> TestDb {
-    let test = test_db();
-    add_wiki(&test, 1, 2, "Physik");
-    test
-}
-
-fn add_wiki(test: &TestDb, expert: u128, wiki: u128, name: &str) {
-    test.write(|tx| {
-        wiki_repo::create_expert_with_wiki(
-            tx,
-            &NewExpert {
-                expert_id: uuid(expert),
-                wiki_id: uuid(wiki),
-                name,
-                domain_description: "x",
-            },
-        )
-    })
-    .unwrap();
-}
-
-/// A page whose id derives from its title, as `[[Title]]` links resolve it.
-fn add(test: &TestDb, wiki: u128, title: &str) -> PageId {
-    let id = PageId::derive(uuid(wiki), title);
-    test.write(|tx| {
-        wiki_repo::add_page(
-            tx,
-            &NewPage {
-                id,
-                wiki_id: uuid(wiki),
-                title,
-                kind: PageKind::Concept,
-            },
-        )
-    })
-    .unwrap();
-    id
-}
 
 fn backlinks(test: &TestDb, page: PageId) -> Vec<Backlink> {
     read_both!(test, |db| wiki_repo::backlinks(db, page).unwrap())
@@ -251,98 +208,6 @@ fn an_earlier_version_that_named_the_title_is_no_mention() {
         .unwrap();
 
     assert!(found.is_empty());
-}
-
-// ---- tags and properties ----
-
-#[test]
-fn the_tag_and_property_filters_list_exactly_the_pages_whose_heads_match() {
-    let test = wiki();
-    add_wiki(&test, 3, 4, "Chemie");
-    let (a, b, c, d, e) = (
-        add(&test, 2, "A"),
-        add(&test, 2, "B"),
-        add(&test, 2, "C"),
-        add(&test, 2, "D"),
-        add(&test, 4, "E"),
-    );
-    save(
-        &test,
-        a,
-        1,
-        &[],
-        "---\nstatus: entwurf\nautoren: [Anna, Ben]\n---\nText #Physik/Mechanik.",
-    )
-    .unwrap();
-    save(&test, b, 2, &[], "---\nstatus: fertig\n---\nText #physik.").unwrap();
-    save(&test, c, 3, &[], "Alt #physik.").unwrap();
-    save(&test, c, 4, &[3], "Neu ohne Tag.").unwrap();
-    save(&test, d, 5, &[], "Nur #chemie.").unwrap();
-    save(&test, e, 6, &[], "Fremde Seite #physik.\n").unwrap();
-    let wiki_id = Some(uuid(2));
-
-    let by_tag = |tag: &str, wiki: Option<Uuid>| {
-        read_both!(test, |db| wiki_repo::pages_by_tag(db, wiki, tag).unwrap())
-    };
-    let by_property = |key: &str, value: &str, wiki: Option<Uuid>| {
-        read_both!(test, |db| wiki_repo::pages_by_property(
-            db, wiki, key, value
-        )
-        .unwrap())
-    };
-
-    assert_eq!(
-        by_tag("physik", wiki_id),
-        vec![b],
-        "c's tag is in an earlier version only"
-    );
-    assert_eq!(
-        by_tag("#Physik", wiki_id),
-        vec![b],
-        "case and a leading # do not matter"
-    );
-    assert_eq!(by_tag("physik/mechanik", wiki_id), vec![a]);
-    assert_eq!(by_tag("physik", None), sorted(vec![b, e]), "every wiki");
-    assert!(by_tag("unbekannt", None).is_empty());
-    assert_eq!(by_property("status", "entwurf", wiki_id), vec![a]);
-    assert_eq!(by_property("status", "fertig", None), vec![b]);
-    assert_eq!(
-        by_property("autoren", "Ben", None),
-        vec![a],
-        "one value of a list counts"
-    );
-    assert!(
-        by_property("status", "Entwurf", None).is_empty(),
-        "values are compared as written"
-    );
-}
-
-#[test]
-fn the_filters_count_every_head_of_a_conflict() {
-    let test = wiki();
-    let page = add(&test, 2, "Seite");
-    save(&test, page, 1, &[], "Ausgang.").unwrap();
-    save(&test, page, 2, &[1], "---\nstatus: a\n---\nEins #links.").unwrap();
-    save(&test, page, 3, &[1], "---\nstatus: b\n---\nZwei #rechts.").unwrap();
-
-    let found = |tag: &str| {
-        test.read(|db| wiki_repo::pages_by_tag(db, None, tag))
-            .unwrap()
-    };
-    let status = |value: &str| {
-        test.read(|db| wiki_repo::pages_by_property(db, None, "status", value))
-            .unwrap()
-    };
-    assert_eq!(found("links"), vec![page]);
-    assert_eq!(found("rechts"), vec![page]);
-    assert_eq!(status("a"), vec![page]);
-    assert_eq!(status("b"), vec![page]);
-
-    save(&test, page, 4, &[2, 3], "Zusammengeführt #links.").unwrap();
-
-    assert_eq!(found("links"), vec![page]);
-    assert!(found("rechts").is_empty());
-    assert!(status("a").is_empty());
 }
 
 // ---- graph edges ----
