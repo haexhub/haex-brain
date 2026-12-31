@@ -37,8 +37,9 @@ pub use browse::{
 };
 pub use intake::{record_decision, FromModel, IntakeRecord, Recorded};
 pub use page_graph::{
-    backlinks, graph_edges, links_of_version, pages_by_property, pages_by_tag, unlinked_mentions,
-    Backlink, ClaimEdge, PageEdge, PageGraph, StoredLink,
+    backlinks, graph_edges, links_of_version, pages_by_property, pages_by_tag, properties_in_use,
+    tags_in_use, unlinked_mentions, Backlink, ClaimEdge, PageEdge, PageGraph, PropertyInUse,
+    StoredLink, TagInUse,
 };
 pub use page_text::{
     append_page_version, current_text, heads, page_version, page_versions, NewPageVersion,

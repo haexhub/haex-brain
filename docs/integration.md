@@ -154,8 +154,8 @@ What the brain crates provide for pages with prose; the JSON views (T169) and th
 - `brain-store`: page versions are immutable whole texts with parents; the heads are the versions
   no other version names as parent, and more than one head is a conflict. Links, claim
   references, tags and properties are rows derived from each version on save. The graph queries
-  read the heads only: `backlinks`, `unlinked_mentions`, `pages_by_tag`, `pages_by_property` and
-  `graph_edges`. A link to a page that does not exist yet is no graph edge.
+  read the heads only: `backlinks`, `unlinked_mentions`, `pages_by_tag`, `pages_by_property`,
+  `tags_in_use` and `properties_in_use` (each with its number of pages) and `graph_edges`. A link to a page that does not exist yet is no graph edge.
 - `brain-store::page_fts`: a device-local prose index over the head texts, a rebuildable cache.
   `save_page_text` and `merge_page_text` update it for the page they write. **The vault calls
   `page_fts::reindex_page` for every page whose versions arrived by synchronisation, and

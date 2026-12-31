@@ -1,5 +1,5 @@
 //! What the derived rows of the page versions say about a wiki (Story 10, FR-105, FR-107, R18):
-//! backlinks, unlinked mentions, pages by tag and by property, and the edges of the graph.
+//! backlinks, unlinked mentions, the tags and properties in use and their pages, and the edges of the graph.
 //!
 //! Only the heads of a page count. One head is the current text; while a page is in conflict,
 //! every head counts, so nothing is hidden, and after the merge only the merge version does. All of
@@ -222,6 +222,70 @@ pub fn pages_by_property(
         |row| row.get::<_, String>(0),
     )?;
     ids.iter().map(|id| page_id(id)).collect()
+}
+
+/// A tag that a head of at least one page carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagInUse {
+    /// In lower case, without its `#`.
+    pub tag: String,
+    /// How many pages [`pages_by_tag`] lists for it.
+    pub pages: u32,
+}
+
+/// One value of a property that a head of at least one page has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PropertyInUse {
+    pub key: String,
+    /// As written; empty for a key without a value.
+    pub value: String,
+    /// How many pages [`pages_by_property`] lists for it.
+    pub pages: u32,
+}
+
+/// Every tag of the pages of `wiki` (every wiki for `None`) with its number of pages, by tag.
+pub fn tags_in_use(db: &mut impl Query, wiki: Option<Uuid>) -> StoreResult<Vec<TagInUse>> {
+    db.query_map(
+        &format!(
+            "SELECT t.tag, COUNT(DISTINCT v.page_id) FROM page_version_tag t
+             JOIN page_version v ON v.id = t.version_id
+             JOIN page p ON p.id = v.page_id
+             WHERE (?1 IS NULL OR p.wiki_id = ?1) AND {HEAD}
+             GROUP BY t.tag ORDER BY t.tag"
+        ),
+        &[&wiki.map(|wiki| wiki.to_string())],
+        |row| {
+            Ok(TagInUse {
+                tag: row.get(0)?,
+                pages: row.get(1)?,
+            })
+        },
+    )
+}
+
+/// Every property value of the pages of `wiki` (every wiki for `None`) with its number of pages,
+/// by key, then value.
+pub fn properties_in_use(
+    db: &mut impl Query,
+    wiki: Option<Uuid>,
+) -> StoreResult<Vec<PropertyInUse>> {
+    db.query_map(
+        &format!(
+            "SELECT q.key, q.value, COUNT(DISTINCT v.page_id) FROM page_version_property q
+             JOIN page_version v ON v.id = q.version_id
+             JOIN page p ON p.id = v.page_id
+             WHERE (?1 IS NULL OR p.wiki_id = ?1) AND {HEAD}
+             GROUP BY q.key, q.value ORDER BY q.key, q.value"
+        ),
+        &[&wiki.map(|wiki| wiki.to_string())],
+        |row| {
+            Ok(PropertyInUse {
+                key: row.get(0)?,
+                value: row.get(1)?,
+                pages: row.get(2)?,
+            })
+        },
+    )
 }
 
 /// A link from one page to another page that exists. A page pair is one edge, however many links
