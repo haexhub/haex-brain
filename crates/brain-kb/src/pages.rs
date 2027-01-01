@@ -10,7 +10,7 @@ use brain_store::StoreError;
 
 use crate::access::{require_own, require_read};
 use crate::error::{KbError, KbResult};
-use crate::page_state::{refuse_trashed, taken};
+use crate::page_state::taken;
 
 #[derive(Debug, Clone)]
 pub struct PageView {
@@ -77,7 +77,7 @@ fn create_expert(tx: &mut CrdtTransaction<'_>, name: &str) -> KbResult<StoredExp
 }
 
 /// The page that has or had this title in the wiki of `expert`, both trimmed as when the page was
-/// added. In the trash it is refused for the user and not found for anyone else.
+/// added. In the trash it is found only by the user (FR-116).
 pub fn find_page(
     db: &mut impl Query,
     actor: &Actor,
@@ -99,7 +99,6 @@ pub fn find_page(
     if found.trashed && !actor.may_decide() {
         return Err(missing("page", title));
     }
-    refuse_trashed(&found)?;
     Ok(found)
 }
 

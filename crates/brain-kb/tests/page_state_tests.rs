@@ -11,7 +11,9 @@ use brain_kb::decide::decide;
 use brain_kb::json::{claim_json, page_json};
 use brain_kb::page_search::{find_pages, search_with_prose, PageFilter};
 use brain_kb::page_state::{rename_page, restore_page, trash_page, trashed_pages};
-use brain_kb::page_text::{open_page, page_history, save_page_text, Mark, ReferenceState};
+use brain_kb::page_text::{
+    open_page, open_page_by_title, page_history, save_page_text, Mark, ReferenceState,
+};
 use brain_kb::pages::{add_page, find_page, page_view};
 use brain_kb::propose::{propose, propose_with, FetchedProposal, ModelShare};
 use brain_kb::read::{ask, disagreements, viewpoints, where_from, Query};
@@ -99,9 +101,31 @@ fn a_title_another_page_has_or_had_is_refused_with_the_reason() {
         refusal(rename(test, world, wiki.page, "Oszillation")),
         refusal(add(test, "Oszillation")),
         refusal(rename(test, world, wiki.target, "Neu")),
-        refusal(test.read(|db| find_page(db, &Actor::User, "Physik", "Oszillation"))),
     ] {
         assert!(reason.contains("in the trash"), "{reason}");
+    }
+}
+
+#[test]
+fn a_page_in_the_trash_is_opened_by_its_titles_only_for_the_user() {
+    let wiki = wiki();
+    let (test, world) = (&wiki.test, &wiki.world);
+    rename(test, world, wiki.target, "Oszillation").unwrap();
+    trash(test, world, wiki.target);
+    for title in ["Schwingung", "Oszillation"] {
+        let opened = |actor: &Actor| {
+            test.read(|db| open_page_by_title(db, &world.env(), actor, "Physik", title))
+        };
+        let page = opened(&Actor::User).unwrap().page;
+        assert!(page.id == wiki.target && page.trashed, "{title}");
+        let hidden = opened(&assistant());
+        assert!(
+            matches!(
+                hidden,
+                Err(KbError::Store(StoreError::NotFound { what: "page", .. }))
+            ),
+            "{title}"
+        );
     }
 }
 

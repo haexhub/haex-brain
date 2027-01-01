@@ -161,3 +161,56 @@ fn the_last_of_trash_and_restore_counts_and_an_edit_meanwhile_is_kept() {
         },
     );
 }
+
+#[test]
+fn a_page_in_the_trash_has_the_time_of_the_last_move_also_when_the_clock_stood_still() {
+    in_both_orders(
+        |one, other, thread, _| {
+            trash(one, thread, true, 100);
+            sync(one, other);
+            trash(one, thread, false, 100);
+            trash(other, thread, false, 200);
+            trash(one, thread, true, 100);
+        },
+        |test, thread, _| {
+            let trashed = test.read(|db| wiki_repo::trashed_pages(db, None)).unwrap();
+            assert_eq!(trashed.len(), 1);
+            assert_eq!((trashed[0].page.id, trashed[0].at), (thread, at(102)));
+        },
+    );
+}
+
+#[test]
+fn claims_and_links_of_a_page_survive_a_rename_here_and_the_trash_there() {
+    for first_sends in [true, false] {
+        let (one, other) = (replica("one"), replica("other"));
+        seed_wiki(&one);
+        let version = seed_source(&one);
+        let claim = add_structured_claim(&one, version, 1, 0.5);
+        let (thread, page) = (add(&one, 2, "Faden"), page_id(PAGE));
+        save(&one, page, 1, &[], "Am [[Faden]].").unwrap();
+        sync(&one, &other);
+        name(&one, thread, "Schnur", 10);
+        trash(&other, page, true, 20);
+        let both = if first_sends {
+            [(&one, &other), (&other, &one)]
+        } else {
+            [(&other, &one), (&one, &other)]
+        };
+        both.iter().for_each(|(from, to)| sync(from, to));
+        let claim = |test: &TestDb| test.read(|db| wiki_repo::claim(db, claim)).unwrap();
+        let links = |test: &TestDb| test.read(|db| wiki_repo::backlinks(db, thread)).unwrap();
+        for test in [&one, &other] {
+            assert!(claim(test).resting);
+            assert!(links(test).is_empty());
+        }
+        trash(&one, page, false, 30);
+        both.iter().for_each(|(from, to)| sync(from, to));
+        for test in [&one, &other] {
+            assert!(claim(test).is_live());
+            assert_eq!(links(test).len(), 1);
+            assert_eq!(links(test)[0].page_id, page);
+            assert_eq!(title(test, thread), "Schnur");
+        }
+    }
+}

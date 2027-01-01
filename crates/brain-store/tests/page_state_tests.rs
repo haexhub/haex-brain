@@ -230,12 +230,23 @@ fn the_claims_of_a_page_in_the_trash_rest_and_keep_their_state() {
         )
     };
     let stored = |test: &TestDb| read_both!(test, |db| wiki_repo::claim(db, claim).unwrap());
+    // Another page refers to it, and to a claim this device does not have.
+    let note = add(&test, 2, "Notiz");
+    let (known, missing) = (claim.to_string(), claim_id(999).to_string());
+    let text = format!("Es ist schwer {{{{claim:{known}}}}} {{{{claim:{missing}}}}}.");
+    save(&test, note, 1, &[], &text).unwrap();
+    let claim_edges = |test: &TestDb| {
+        let graph = read_both!(test, |db| wiki_repo::graph_edges(db, None).unwrap());
+        graph.claim_edges.len()
+    };
+    assert_eq!(claim_edges(&test), 2);
     assert_eq!(seen(&test), (1, 1, 1, 1));
     let before = stored(&test);
     assert!(before.is_live());
 
     trash(&test, page_id(PAGE), true, 10);
     assert_eq!(seen(&test), (0, 0, 0, 0));
+    assert_eq!(claim_edges(&test), 1, "only the one that is not here");
     let resting = stored(&test);
     assert!(resting.resting && !resting.is_live());
     assert_eq!(resting.status, before.status);
@@ -246,6 +257,7 @@ fn the_claims_of_a_page_in_the_trash_rest_and_keep_their_state() {
 
     trash(&test, page_id(PAGE), false, 20);
     assert_eq!(seen(&test), (1, 1, 1, 1));
+    assert_eq!(claim_edges(&test), 2);
     assert_eq!(stored(&test), before);
 }
 

@@ -329,7 +329,7 @@ pub struct PageGraph {
 
 /// The edges of the pages of `wiki` (every wiki for `None`): page to page, from both link
 /// tables, and page to claim. Links to a page that does not exist yet are no edge until it
-/// does, a page's link to itself is none, and a page in the trash has none.
+/// does, a page's link to itself is none, and a page in the trash and its claims have none.
 pub fn graph_edges(db: &mut impl Query, wiki: Option<Uuid>) -> StoreResult<PageGraph> {
     let wiki = wiki.map(|wiki| wiki.to_string());
     let mut pairs: BTreeMap<(Uuid, Uuid), (bool, bool)> = BTreeMap::new();
@@ -375,6 +375,8 @@ pub fn graph_edges(db: &mut impl Query, wiki: Option<Uuid>) -> StoreResult<PageG
              JOIN page_version v ON v.id = r.version_id
              JOIN page f ON f.id = v.page_id
              WHERE (?1 IS NULL OR f.wiki_id = ?1) AND f.id NOT IN {TRASHED} AND {HEAD}
+               AND NOT EXISTS (
+                 SELECT 1 FROM claim c WHERE c.id = r.claim_id AND c.page_id IN {TRASHED})
              ORDER BY v.page_id, r.claim_id, r.embed"
         ),
         &[&wiki],

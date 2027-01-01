@@ -9,7 +9,7 @@ use rusqlite::params;
 use uuid::Uuid;
 
 use super::browse::{page_from, StoredPage};
-use crate::codec::{exists, timestamp, uuid};
+use crate::codec::{timestamp, uuid};
 use crate::db::Query;
 use crate::error::StoreResult;
 use crate::time;
@@ -47,6 +47,16 @@ pub struct TrashedPage {
     pub at: Timestamp,
 }
 
+/// `at`, or the second after `before` when the clock went back behind it.
+fn after(before: Option<&str>, what: &'static str, at: Timestamp) -> StoreResult<Timestamp> {
+    Ok(match before {
+        Some(before) => at.max(Timestamp::from_unix_seconds(
+            timestamp(what, before)?.unix_seconds() + 1,
+        )),
+        None => at,
+    })
+}
+
 /// Gives a page the title `title`, trimmed by the caller, which also checks that no other page has
 /// or had it. The title it had stays as an earlier one. The newest name counts, so this one is
 /// dated after the others also when the clock went back.
@@ -63,12 +73,7 @@ pub fn name_page(
         &[&page.to_string()],
         |row| row.get(0),
     )?;
-    let at = match newest {
-        Some(newest) => at.max(Timestamp::from_unix_seconds(
-            timestamp("named_at", &newest)?.unix_seconds() + 1,
-        )),
-        None => at,
-    };
+    let at = after(newest.as_deref(), "named_at", at)?;
     tx.execute(
         "INSERT INTO page_name (id, title_id, page_id, title, named_at)
          VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -83,7 +88,9 @@ pub fn name_page(
     Ok(())
 }
 
-/// Moves a page to the trash or takes it out. A page that is already there keeps its time.
+/// Moves a page to the trash or takes it out. A page that is already there keeps its time. A move is
+/// dated after the one before also when the clock went back: a value that stays the same is no write
+/// for the synchronisation, and the state would end up with the time of another device's move.
 pub fn set_trashed(
     tx: &mut CrdtTransaction<'_>,
     page: PageId,
@@ -94,8 +101,13 @@ pub fn set_trashed(
         return Ok(());
     }
     let id = page.to_string();
+    let before: Option<String> =
+        tx.query_row("SELECT at FROM page_trash WHERE id = ?1", &[&id], |row| {
+            row.get(0)
+        })?;
+    let at = after(before.as_deref(), "trash time", at)?;
     let values = params![id, trashed, time::to_text(at)];
-    if exists(tx, "SELECT 1 FROM page_trash WHERE id = ?1", &[&id])? {
+    if before.is_some() {
         tx.execute(
             "UPDATE page_trash SET trashed = ?2, at = ?3 WHERE id = ?1",
             values,
