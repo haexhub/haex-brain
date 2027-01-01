@@ -11,7 +11,14 @@ use common::synced_rows::{self, ROWS};
 use rusqlite::Connection;
 
 /// Synchronised tables without any update rule: every column may change in place.
-const UNGUARDED: &[&str] = &["expert", "wiki", "page", "archive_location_report"];
+const UNGUARDED: &[&str] = &[
+    "expert",
+    "wiki",
+    "page",
+    "archive_location_report",
+    "page_name",
+    "page_trash",
+];
 
 /// The columns that change in place in a guarded table; every other column is immutable.
 const MUTABLE: &[(&str, &[&str])] = &[

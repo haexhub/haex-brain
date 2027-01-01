@@ -15,10 +15,11 @@ fn a_page_names_its_id_title_and_kind() {
         wiki_id: Uuid::max(),
         title: "Pendel".into(),
         kind: PageKind::Concept,
+        trashed: false,
     };
     assert_eq!(
         page_json(&page),
-        json!({ "id": Uuid::nil().to_string(), "title": "Pendel", "kind": "concept" })
+        json!({ "id": Uuid::nil().to_string(), "title": "Pendel", "kind": "concept", "trashed": false })
     );
 }
 

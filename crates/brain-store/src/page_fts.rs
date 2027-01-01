@@ -15,7 +15,7 @@ use crate::codec::{require_device, uuid};
 use crate::db::Query;
 use crate::error::StoreResult;
 use crate::fts::match_expression;
-use crate::wiki_repo::heads;
+use crate::wiki_repo::{heads, TRASHED};
 
 /// The text indexed for a page, or `None` for a page without prose: the text of each head,
 /// newest first, one blank line apart.
@@ -88,7 +88,7 @@ pub struct PageHit {
 }
 
 /// Pages on `device` whose indexed prose contains every word of `query`, best first, ties by
-/// page id. Text that has no word gives no hits.
+/// page id. Text that has no word gives no hits. A page in the trash is none, while its entry stays.
 pub fn search(
     db: &mut impl Query,
     device: &str,
@@ -99,9 +99,12 @@ pub fn search(
         return Ok(Vec::new());
     };
     let rows = db.query_map(
-        "SELECT page_id, rank FROM page_fts_no_sync
-         WHERE page_fts_no_sync MATCH ?1 AND vault_device_uuid = ?2
-         ORDER BY rank, page_id LIMIT ?3",
+        &format!(
+            "SELECT page_id, rank FROM page_fts_no_sync
+             WHERE page_fts_no_sync MATCH ?1 AND vault_device_uuid = ?2
+               AND page_id NOT IN {TRASHED}
+             ORDER BY rank, page_id LIMIT ?3"
+        ),
         params![expression, device, i64::try_from(limit).unwrap_or(i64::MAX)],
         |row| Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?)),
     )?;

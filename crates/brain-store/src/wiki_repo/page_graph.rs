@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use brain_core::ids::{ClaimId, PageId, PageVersionId};
 use uuid::Uuid;
 
+use super::page_state::{NAME_COUNTS, TRASHED};
 use super::{heads, page};
 use crate::codec::uuid;
 use crate::db::Query;
@@ -34,12 +35,16 @@ pub struct Backlink {
     pub prose: bool,
 }
 
-/// The pages that link to `page`, by page id. A page does not link to itself.
+/// The pages that link to `page` by the title it has or had, by page id. A page does not link to
+/// itself, and one in the trash links to none.
 pub fn backlinks(db: &mut impl Query, page: PageId) -> StoreResult<Vec<Backlink>> {
     let target = page.to_string();
     let mut found: BTreeMap<Uuid, (bool, bool)> = BTreeMap::new();
     let structural = db.query_map(
-        "SELECT from_page FROM page_link WHERE to_page = ?1 AND from_page <> ?1",
+        &format!(
+            "SELECT from_page FROM page_link
+             WHERE to_page = ?1 AND from_page <> ?1 AND from_page NOT IN {TRASHED}"
+        ),
         &[&target],
         |row| row.get::<_, String>(0),
     )?;
@@ -50,7 +55,9 @@ pub fn backlinks(db: &mut impl Query, page: PageId) -> StoreResult<Vec<Backlink>
         &format!(
             "SELECT DISTINCT v.page_id FROM page_version_link l
              JOIN page_version v ON v.id = l.version_id
-             WHERE l.to_page_id = ?1 AND v.page_id <> ?1 AND {HEAD}"
+             WHERE (l.to_page_id = ?1 OR l.to_page_id IN (
+                     SELECT n.id FROM page_name n WHERE n.page_id = ?1 AND {NAME_COUNTS}))
+               AND v.page_id <> ?1 AND v.page_id NOT IN {TRASHED} AND {HEAD}"
         ),
         &[&target],
         |row| row.get::<_, String>(0),
@@ -71,6 +78,7 @@ pub fn backlinks(db: &mut impl Query, page: PageId) -> StoreResult<Vec<Backlink>
 /// A link as one version's text holds it. `None` for no heading or no alias.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredLink {
+    /// The id of the title as written; after a rename the page has another one (see [`super::find_page`]).
     pub to_page: PageId,
     pub heading: Option<String>,
     pub alias: Option<String>,
@@ -151,7 +159,7 @@ pub fn unlinked_mentions(
             .collect()
     } else {
         let ids = db.query_map(
-            "SELECT id FROM page WHERE wiki_id = ?1 ORDER BY id",
+            &format!("SELECT id FROM page WHERE wiki_id = ?1 AND id NOT IN {TRASHED} ORDER BY id"),
             &[&stored.wiki_id.to_string()],
             |row| row.get::<_, String>(0),
         )?;
@@ -190,7 +198,8 @@ pub fn pages_by_tag(
             "SELECT DISTINCT v.page_id FROM page_version_tag t
              JOIN page_version v ON v.id = t.version_id
              JOIN page p ON p.id = v.page_id
-             WHERE t.tag = ?1 AND (?2 IS NULL OR p.wiki_id = ?2) AND {HEAD}
+             WHERE t.tag = ?1 AND (?2 IS NULL OR p.wiki_id = ?2)
+               AND p.id NOT IN {TRASHED} AND {HEAD}
              ORDER BY v.page_id"
         ),
         &[
@@ -215,7 +224,8 @@ pub fn pages_by_property(
             "SELECT DISTINCT v.page_id FROM page_version_property q
              JOIN page_version v ON v.id = q.version_id
              JOIN page p ON p.id = v.page_id
-             WHERE q.key = ?1 AND q.value = ?2 AND (?3 IS NULL OR p.wiki_id = ?3) AND {HEAD}
+             WHERE q.key = ?1 AND q.value = ?2 AND (?3 IS NULL OR p.wiki_id = ?3)
+               AND p.id NOT IN {TRASHED} AND {HEAD}
              ORDER BY v.page_id"
         ),
         &[&key, &value, &wiki.map(|wiki| wiki.to_string())],
@@ -250,7 +260,8 @@ pub fn tags_in_use(db: &mut impl Query, wiki: Option<Uuid>) -> StoreResult<Vec<T
             "SELECT t.tag, COUNT(DISTINCT v.page_id) FROM page_version_tag t
              JOIN page_version v ON v.id = t.version_id
              JOIN page p ON p.id = v.page_id
-             WHERE (?1 IS NULL OR p.wiki_id = ?1) AND {HEAD}
+             WHERE (?1 IS NULL OR p.wiki_id = ?1)
+               AND p.id NOT IN {TRASHED} AND {HEAD}
              GROUP BY t.tag ORDER BY t.tag"
         ),
         &[&wiki.map(|wiki| wiki.to_string())],
@@ -274,7 +285,8 @@ pub fn properties_in_use(
             "SELECT q.key, q.value, COUNT(DISTINCT v.page_id) FROM page_version_property q
              JOIN page_version v ON v.id = q.version_id
              JOIN page p ON p.id = v.page_id
-             WHERE (?1 IS NULL OR p.wiki_id = ?1) AND {HEAD}
+             WHERE (?1 IS NULL OR p.wiki_id = ?1)
+               AND p.id NOT IN {TRASHED} AND {HEAD}
              GROUP BY q.key, q.value ORDER BY q.key, q.value"
         ),
         &[&wiki.map(|wiki| wiki.to_string())],
@@ -317,13 +329,16 @@ pub struct PageGraph {
 
 /// The edges of the pages of `wiki` (every wiki for `None`): page to page, from both link
 /// tables, and page to claim. Links to a page that does not exist yet are no edge until it
-/// does, and a page's link to itself is none.
+/// does, a page's link to itself is none, and a page in the trash has none.
 pub fn graph_edges(db: &mut impl Query, wiki: Option<Uuid>) -> StoreResult<PageGraph> {
     let wiki = wiki.map(|wiki| wiki.to_string());
     let mut pairs: BTreeMap<(Uuid, Uuid), (bool, bool)> = BTreeMap::new();
     let structural = db.query_map(
-        "SELECT l.from_page, l.to_page FROM page_link l JOIN page f ON f.id = l.from_page
-         WHERE l.from_page <> l.to_page AND (?1 IS NULL OR f.wiki_id = ?1)",
+        &format!(
+            "SELECT l.from_page, l.to_page FROM page_link l JOIN page f ON f.id = l.from_page
+             WHERE l.from_page <> l.to_page AND (?1 IS NULL OR f.wiki_id = ?1)
+               AND l.from_page NOT IN {TRASHED} AND l.to_page NOT IN {TRASHED}"
+        ),
         &[&wiki],
         |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
     )?;
@@ -335,11 +350,14 @@ pub fn graph_edges(db: &mut impl Query, wiki: Option<Uuid>) -> StoreResult<PageG
     }
     let prose = db.query_map(
         &format!(
-            "SELECT DISTINCT v.page_id, l.to_page_id FROM page_version_link l
+            "SELECT DISTINCT v.page_id, t.id FROM page_version_link l
              JOIN page_version v ON v.id = l.version_id
              JOIN page f ON f.id = v.page_id
-             JOIN page t ON t.id = l.to_page_id
-             WHERE v.page_id <> l.to_page_id AND (?1 IS NULL OR f.wiki_id = ?1) AND {HEAD}"
+             JOIN page t ON t.id = COALESCE(
+                 (SELECT n.page_id FROM page_name n WHERE n.id = l.to_page_id AND {NAME_COUNTS}),
+                 l.to_page_id)
+             WHERE v.page_id <> t.id AND (?1 IS NULL OR f.wiki_id = ?1)
+               AND f.id NOT IN {TRASHED} AND t.id NOT IN {TRASHED} AND {HEAD}"
         ),
         &[&wiki],
         |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
@@ -355,7 +373,7 @@ pub fn graph_edges(db: &mut impl Query, wiki: Option<Uuid>) -> StoreResult<PageG
             "SELECT DISTINCT v.page_id, r.claim_id, r.embed FROM page_version_claim_ref r
              JOIN page_version v ON v.id = r.version_id
              JOIN page f ON f.id = v.page_id
-             WHERE (?1 IS NULL OR f.wiki_id = ?1) AND {HEAD}
+             WHERE (?1 IS NULL OR f.wiki_id = ?1) AND f.id NOT IN {TRASHED} AND {HEAD}
              ORDER BY v.page_id, r.claim_id, r.embed"
         ),
         &[&wiki],

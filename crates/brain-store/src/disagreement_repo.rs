@@ -147,6 +147,13 @@ const DISAGREEMENT_QUERY: &str = "SELECT d.id, d.claim_a, d.claim_b, d.reason, d
          ORDER BY length(at) DESC, at DESC, id DESC LIMIT 1)
      LEFT JOIN user_position u ON u.id = s.decision_ref";
 
+/// Neither claim of `d` rests in the trash (FR-116).
+const NONE_RESTS: &str = concat!(
+    "NOT EXISTS (SELECT 1 FROM claim r WHERE r.id IN (d.claim_a, d.claim_b) AND r.page_id IN ",
+    wiki_repo::trashed_sql!(),
+    ")"
+);
+
 fn disagreement_from(row: &Row<'_>) -> rusqlite::Result<StoreResult<Disagreement>> {
     let found: [String; 7] = [
         row.get(0)?,
@@ -240,7 +247,7 @@ pub fn disagreement(db: &mut impl Query, id: DisagreementId) -> StoreResult<Disa
     .ok_or_else(|| not_found("disagreement", id))?
 }
 
-/// The open disagreements, only those of `wiki_id` when one is given.
+/// The open disagreements, only those of `wiki_id` when one is given. None whose claim rests.
 pub fn open_disagreements(
     db: &mut impl Query,
     wiki_id: Option<Uuid>,
@@ -248,7 +255,7 @@ pub fn open_disagreements(
     db.query_map(
         &format!(
             "{DISAGREEMENT_QUERY}
-             WHERE s.id IS NULL AND (?1 IS NULL OR EXISTS (
+             WHERE s.id IS NULL AND {NONE_RESTS} AND (?1 IS NULL OR EXISTS (
                  SELECT 1 FROM claim c JOIN page p ON p.id = c.page_id
                  WHERE c.id IN (d.claim_a, d.claim_b) AND p.wiki_id = ?1))
              ORDER BY d.detected_at, d.id"
@@ -261,7 +268,7 @@ pub fn open_disagreements(
 }
 
 /// The open and the settled disagreements, each with what holds now; only those of `wiki_id` when
-/// one is given.
+/// one is given. None whose claim rests.
 pub fn all_disagreements(
     db: &mut impl Query,
     wiki_id: Option<Uuid>,
@@ -269,9 +276,9 @@ pub fn all_disagreements(
     db.query_map(
         &format!(
             "{DISAGREEMENT_QUERY}
-             WHERE ?1 IS NULL OR EXISTS (
+             WHERE {NONE_RESTS} AND (?1 IS NULL OR EXISTS (
                  SELECT 1 FROM claim c JOIN page p ON p.id = c.page_id
-                 WHERE c.id IN (d.claim_a, d.claim_b) AND p.wiki_id = ?1)
+                 WHERE c.id IN (d.claim_a, d.claim_b) AND p.wiki_id = ?1))
              ORDER BY d.detected_at, d.id"
         ),
         &[&wiki_id.map(|id| id.to_string())],
@@ -319,7 +326,7 @@ pub fn known_disagreements(db: &mut impl Query) -> StoreResult<BTreeSet<Disagree
     .collect()
 }
 
-/// The open disagreements that name the claim.
+/// The open disagreements that name the claim, none while either side rests.
 pub fn open_disagreements_of(
     db: &mut impl Query,
     claim: ClaimId,
@@ -327,7 +334,7 @@ pub fn open_disagreements_of(
     db.query_map(
         &format!(
             "{DISAGREEMENT_QUERY}
-             WHERE s.id IS NULL AND (d.claim_a = ?1 OR d.claim_b = ?1)
+             WHERE s.id IS NULL AND {NONE_RESTS} AND (d.claim_a = ?1 OR d.claim_b = ?1)
              ORDER BY d.detected_at, d.id"
         ),
         &[&claim.to_string()],

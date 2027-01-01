@@ -18,7 +18,7 @@ use uuid::Uuid;
 const LAST_INLINE: u32 = 4;
 
 /// Synchronised tables that later migrations add; an upgrade has nothing to keep in them.
-const ADDED: [&str; 7] = [
+const ADDED: [&str; 9] = [
     "disagreement",
     "disagreement_settlement",
     "model_identity",
@@ -26,6 +26,8 @@ const ADDED: [&str; 7] = [
     "model_record_input",
     "user_position",
     "user_position_claim",
+    "page_name",
+    "page_trash",
 ];
 
 /// The vault's migration source with the brain migrations up to `last`.

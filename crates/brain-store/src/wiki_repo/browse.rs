@@ -9,6 +9,7 @@ use rusqlite::{params, Row};
 use uuid::Uuid;
 
 use super::draft::basis_from;
+use super::page_state::{PAGE_COLUMNS, TRASHED};
 use super::quotes::{quote_ref, QuoteRef};
 use super::{claim_from, PageKind, CLAIM_COLUMNS};
 use crate::codec::{parse_enum, uuid};
@@ -27,8 +28,11 @@ pub struct StoredExpert {
 pub struct StoredPage {
     pub id: PageId,
     pub wiki_id: Uuid,
+    /// The title it has now; a page that was renamed was created with another one (FR-115).
     pub title: String,
     pub kind: PageKind,
+    /// In the trash (FR-116): not listed or found anywhere, but still readable by its id.
+    pub trashed: bool,
 }
 
 fn expert_from(row: &Row<'_>) -> rusqlite::Result<StoreResult<StoredExpert>> {
@@ -68,32 +72,38 @@ pub fn find_expert(db: &mut impl Query, name: &str) -> StoreResult<Option<Stored
     .transpose()
 }
 
-fn page_from(row: &Row<'_>) -> rusqlite::Result<StoreResult<StoredPage>> {
+pub(super) fn page_from(row: &Row<'_>) -> rusqlite::Result<StoreResult<StoredPage>> {
     let (id, wiki, title, kind): (String, String, String, String) =
         (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
+    let trashed = row.get(4)?;
     Ok((|| {
         Ok(StoredPage {
             id: PageId::from_uuid(uuid("page id", &id)?),
             wiki_id: uuid("wiki id", &wiki)?,
             title,
             kind: parse_enum("page kind", &kind)?,
+            trashed,
         })
     })())
 }
 
+/// The page with this id, in the trash or not.
 pub fn page(db: &mut impl Query, id: PageId) -> StoreResult<StoredPage> {
     db.query_row(
-        "SELECT id, wiki_id, title, kind FROM page WHERE id = ?1",
+        &format!("SELECT {PAGE_COLUMNS} FROM page p WHERE p.id = ?1"),
         &[&id.to_string()],
         page_from,
     )?
     .ok_or_else(|| not_found("page", id))?
 }
 
-/// The pages of a wiki, by title and then id.
+/// The pages of a wiki that are not in the trash, by title and then id.
 pub fn pages_of_wiki(db: &mut impl Query, wiki_id: Uuid) -> StoreResult<Vec<StoredPage>> {
     db.query_map(
-        "SELECT id, wiki_id, title, kind FROM page WHERE wiki_id = ?1 ORDER BY title, id",
+        &format!(
+            "SELECT {PAGE_COLUMNS} FROM page p WHERE p.wiki_id = ?1 AND p.id NOT IN {TRASHED}
+             ORDER BY current_title, p.id"
+        ),
         &[&wiki_id.to_string()],
         page_from,
     )?

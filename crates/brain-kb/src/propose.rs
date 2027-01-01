@@ -38,6 +38,7 @@ use uuid::Uuid;
 use crate::access::require_propose;
 use crate::env::Env;
 use crate::error::{KbError, KbResult};
+use crate::page_state::refuse_trashed;
 use crate::recheck::recheck_against;
 use crate::sources::{fetch_and_record, FetchedSource, SourceRequest};
 use crate::standing::CONFIRMED_FRAMES;
@@ -146,6 +147,7 @@ impl FetchedProposal {
     ) -> KbResult<Self> {
         require_propose(actor, "propose")?;
         let page = db.read(|r| wiki_repo::page(r, input.page))?;
+        refuse_trashed(&page)?;
         for quote in &input.quotes {
             env.vocabulary.language(&quote.language)?;
         }
