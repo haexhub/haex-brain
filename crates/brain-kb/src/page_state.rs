@@ -3,7 +3,7 @@
 
 use brain_core::actor::Actor;
 use brain_core::ids::PageId;
-use brain_store::db::{CrdtTransaction, Query};
+use brain_store::db::{CrdtTransaction, Query, Transactions};
 use brain_store::wiki_repo::{self, StoredPage, TrashedPage};
 
 use crate::access::require_user;
@@ -40,32 +40,58 @@ pub fn rename_page(
     Ok(wiki_repo::page(tx, page)?)
 }
 
-/// Moves a page to the trash. Its claims rest there: they keep their state and are in no search,
-/// answer or contradiction check. Upkeep runs with it, since a claim elsewhere may now be undisputed.
-pub fn trash_page(
-    tx: &mut CrdtTransaction<'_>,
-    env: &Env<'_>,
-    actor: &Actor,
-    page: PageId,
-) -> KbResult<StoredPage> {
-    require_user(actor, "move a page to the trash")?;
-    wiki_repo::set_trashed(tx, page, true, env.clock.now())?;
-    upkeep::run(tx, env)?;
-    Ok(wiki_repo::page(tx, page)?)
+/// A page that was moved to the trash or out of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovedPage {
+    pub page: StoredPage,
+    /// The page was moved, but the upkeep that follows failed; the next one makes up for it.
+    pub upkeep_failed: Option<String>,
 }
 
-/// Takes a page out of the trash, with everything it had. Upkeep runs with it: it finds what a claim
-/// taken in meanwhile contradicts. For a page another device restored, the next upkeep does.
-pub fn restore_page(
-    tx: &mut CrdtTransaction<'_>,
+/// Moves a page to the trash. Its claims rest there: they keep their state and are in no search,
+/// answer or contradiction check.
+pub fn trash_page(
+    db: &impl Transactions,
     env: &Env<'_>,
     actor: &Actor,
     page: PageId,
-) -> KbResult<StoredPage> {
+) -> KbResult<MovedPage> {
+    require_user(actor, "move a page to the trash")?;
+    move_page(db, env, page, true)
+}
+
+/// Takes a page out of the trash, with everything it had.
+pub fn restore_page(
+    db: &impl Transactions,
+    env: &Env<'_>,
+    actor: &Actor,
+    page: PageId,
+) -> KbResult<MovedPage> {
     require_user(actor, "restore a page")?;
-    wiki_repo::set_trashed(tx, page, false, env.clock.now())?;
-    upkeep::run(tx, env)?;
-    Ok(wiki_repo::page(tx, page)?)
+    move_page(db, env, page, false)
+}
+
+/// Upkeep follows: a claim elsewhere may now be undisputed, or contradicted by one that came back.
+/// A failure of it, which can concern any claim, does not undo the user's action. For a page that
+/// another device moved, the next upkeep here does the same.
+fn move_page(
+    db: &impl Transactions,
+    env: &Env<'_>,
+    page: PageId,
+    trashed: bool,
+) -> KbResult<MovedPage> {
+    let page = db.write(|tx| -> KbResult<_> {
+        wiki_repo::set_trashed(tx, page, trashed, env.clock.now())?;
+        Ok(wiki_repo::page(tx, page)?)
+    })?;
+    let upkeep_failed = db
+        .write(|tx| upkeep::run(tx, env))
+        .err()
+        .map(|error| error.to_string());
+    Ok(MovedPage {
+        page,
+        upkeep_failed,
+    })
 }
 
 /// The pages in the trash of every wiki, the latest first.

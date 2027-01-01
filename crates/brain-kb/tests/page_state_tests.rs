@@ -5,14 +5,16 @@ mod common;
 
 use brain_core::actor::{AccessLevel, Actor};
 use brain_core::claim::ClaimStatus;
+use brain_core::conflict::Decision;
 use brain_core::ids::{ClaimId, PageId};
+use brain_kb::decide::decide;
 use brain_kb::json::{claim_json, page_json};
 use brain_kb::page_search::{find_pages, search_with_prose, PageFilter};
 use brain_kb::page_state::{rename_page, restore_page, trash_page, trashed_pages};
 use brain_kb::page_text::{open_page, page_history, save_page_text, Mark, ReferenceState};
 use brain_kb::pages::{add_page, find_page, page_view};
 use brain_kb::propose::{propose, propose_with, FetchedProposal, ModelShare};
-use brain_kb::read::{ask, disagreements, where_from, Query};
+use brain_kb::read::{ask, disagreements, viewpoints, where_from, Query};
 use brain_kb::{KbError, KbResult};
 use brain_store::db::Transactions;
 use brain_store::wiki_repo::{self, PageKind, StoredPage};
@@ -25,13 +27,13 @@ fn rename(test: &TestDb, world: &World, page: PageId, title: &str) -> KbResult<S
 }
 
 fn trash(test: &TestDb, world: &World, page: PageId) {
-    let trashed = test.write(|tx| trash_page(tx, &world.env(), &Actor::User, page));
-    assert!(trashed.unwrap().trashed);
+    let moved = trash_page(test, &world.env(), &Actor::User, page).unwrap();
+    assert!(moved.page.trashed && moved.upkeep_failed.is_none());
 }
 
 fn restore(test: &TestDb, world: &World, page: PageId) {
-    let restored = test.write(|tx| restore_page(tx, &world.env(), &Actor::User, page));
-    assert!(!restored.unwrap().trashed);
+    let moved = restore_page(test, &world.env(), &Actor::User, page).unwrap();
+    assert!(!moved.page.trashed && moved.upkeep_failed.is_none());
 }
 
 fn add(test: &TestDb, title: &str) -> KbResult<StoredPage> {
@@ -63,8 +65,8 @@ fn only_the_user_renames_trashes_restores_and_sees_the_trash() {
         };
         let test = &wiki.test;
         refused(test.write(|tx| rename_page(tx, &env, &actor, wiki.target, "Neu")));
-        refused(test.write(|tx| trash_page(tx, &env, &actor, wiki.target)));
-        refused(test.write(|tx| restore_page(tx, &env, &actor, wiki.target)));
+        refused(trash_page(test, &env, &actor, wiki.target).map(|moved| moved.page));
+        refused(restore_page(test, &env, &actor, wiki.target).map(|moved| moved.page));
         let listed = test.read(|db| trashed_pages(db, &actor));
         assert!(matches!(listed, Err(KbError::NotAllowed { .. })));
     }
@@ -170,6 +172,7 @@ fn a_page_in_the_trash_is_open_to_the_user_only() {
     wiki.save(&wiki.first_text(), None);
     trash(&wiki.test, &wiki.world, wiki.page);
     let env = wiki.world.env();
+    let proposer = agent(AccessLevel::ReadPropose);
     let opened = wiki.open(wiki.page);
     assert_eq!(page_json(&opened.page)["trashed"], true);
     for actor in [assistant(), agent(AccessLevel::Read)] {
@@ -182,6 +185,7 @@ fn a_page_in_the_trash_is_open_to_the_user_only() {
         gone(test.read(|db| page_view(db, &actor, wiki.page).map(drop)));
         gone(test.read(|db| page_history(db, &actor, wiki.page).map(drop)));
         gone(test.read(|db| find_page(db, &actor, "Physik", "Pendel").map(drop)));
+        gone(propose(test, &env, &proposer, pendulum(wiki.page)).map(drop));
         gone(test.read(|db| where_from(db, &env, &actor, wiki.pendulum).map(drop)));
     }
 }
@@ -290,4 +294,27 @@ fn restoring_a_page_finds_what_contradicts_a_claim_taken_in_meanwhile() {
     assert!(open().unwrap().is_empty());
     restore(&test, &world, page);
     assert_eq!(open().unwrap().len(), 1);
+}
+
+#[test]
+fn an_own_position_names_no_claim_that_rests() {
+    let (test, world) = (test_db(), World::new());
+    let page = seed(&test);
+    let other = add(&test, "Gewicht").unwrap().id;
+    let half = integrate(&test, &world, pendulum(page));
+    let seven = weighed(&world, other, "notes/sieben.txt", "7,00", 7.0);
+    integrate(&test, &world, seven);
+    let env = world.env();
+    let listed = test.read(|db| disagreements(db, &env, &Actor::User, None));
+    let id = listed.unwrap()[0].disagreement.id;
+    let own = Decision::OwnPosition("etwa 0,6 kg".into());
+    test.write(|tx| decide(tx, &env, &Actor::User, id, own, "geschätzt"))
+        .unwrap();
+    let about = || {
+        let shown = test.read(|db| viewpoints(db, &env, &Actor::User, "Pendel"));
+        shown.unwrap()[0].own_positions[0].about.clone()
+    };
+    assert_eq!(about().len(), 2);
+    trash(&test, &world, other);
+    assert_eq!(about(), [half]);
 }

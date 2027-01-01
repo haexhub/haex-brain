@@ -15,7 +15,7 @@ use crate::codec::{enum_text, parse_enum, timestamp, uuid};
 use crate::db::Query;
 use crate::error::{invalid, not_found, StoreError, StoreResult};
 use crate::time;
-use crate::wiki_repo;
+use crate::wiki_repo::{self, TRASHED};
 
 /// What the user holds about some claims, next to them and never in their place.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -344,12 +344,17 @@ pub fn open_disagreements_of(
     .collect()
 }
 
-/// The user's positions about any claim of `page`, without those of a corrected settlement.
+/// The user's positions about any claim of `page`, without those of a corrected settlement. A claim
+/// that rests in the trash is not named.
 pub fn user_positions_on_page(db: &mut impl Query, page: PageId) -> StoreResult<Vec<UserPosition>> {
     let rows = db.query_map(
-        "SELECT u.id, u.text, u.at, l.claim_id
+        &format!(
+            "SELECT u.id, u.text, u.at, l.claim_id
          FROM user_position u JOIN user_position_claim l ON l.user_position_id = u.id
-         WHERE EXISTS (
+         WHERE l.claim_id NOT IN (
+             SELECT id FROM claim
+             WHERE page_id IN {TRASHED})
+         AND EXISTS (
              SELECT 1 FROM user_position_claim o JOIN claim c ON c.id = o.claim_id
              WHERE o.user_position_id = u.id AND c.page_id = ?1)
          AND NOT EXISTS (
@@ -358,7 +363,8 @@ pub fn user_positions_on_page(db: &mut impl Query, page: PageId) -> StoreResult<
                  SELECT id FROM disagreement_settlement
                  WHERE disagreement_id = old.disagreement_id
                  ORDER BY length(at) DESC, at DESC, id DESC LIMIT 1))
-         ORDER BY u.at, u.id, l.claim_id",
+         ORDER BY u.at, u.id, l.claim_id"
+        ),
         &[&page.to_string()],
         |row| {
             Ok([

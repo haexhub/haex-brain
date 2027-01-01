@@ -39,6 +39,7 @@ use crate::access::require_propose;
 use crate::env::Env;
 use crate::error::{KbError, KbResult};
 use crate::page_state::refuse_trashed;
+use crate::pages::readable_page;
 use crate::recheck::recheck_against;
 use crate::sources::{fetch_and_record, FetchedSource, SourceRequest};
 use crate::standing::CONFIRMED_FRAMES;
@@ -147,7 +148,7 @@ impl FetchedProposal {
     ) -> KbResult<Self> {
         require_propose(actor, "propose")?;
         let page = db.read(|r| -> KbResult<_> {
-            refuse_trash(r, &input)?;
+            refuse_trash(r, actor, &input)?;
             Ok(wiki_repo::page(r, input.page)?)
         })?;
         for quote in &input.quotes {
@@ -219,7 +220,7 @@ pub fn propose_with(
     // claim commit with them.
     let (proposal, not_integrated, accepted, recorded) = db.write(|tx| -> KbResult<_> {
         // It can have been moved there during the fetches.
-        refuse_trash(tx, &input)?;
+        refuse_trash(tx, actor, &input)?;
         for c in cited.iter().filter(|c| !c.source.new_source) {
             recheck_against(tx, env, &c.source)?;
         }
@@ -297,10 +298,10 @@ pub fn propose_with(
 }
 
 /// A claim enters neither a page in the trash nor a frame there, where nobody would see it (FR-116).
-fn refuse_trash(db: &mut impl Query, input: &ProposalInput) -> KbResult<()> {
+fn refuse_trash(db: &mut impl Query, actor: &Actor, input: &ProposalInput) -> KbResult<()> {
     let frames = input.frames.iter().map(|link| link.frame);
     for id in std::iter::once(input.page).chain(frames) {
-        refuse_trashed(&wiki_repo::page(db, id)?)?;
+        refuse_trashed(&readable_page(db, actor, id)?)?;
     }
     Ok(())
 }

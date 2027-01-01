@@ -34,7 +34,7 @@ The user and the vault's own assistant act with their own rights (the assistant 
 | `merge_page_text` | page id, text, all head version ids | A version naming every head as parent; the user's own action |
 | `add_page` | expert name, page title and kind | Creates an expert and its wiki when needed, then adds a page; user-authorized in the vault and unavailable to agents |
 | `rename_page` | page id, new title | The page with its new title, or why the title is taken (by another page, as an earlier title, or by a page in the trash); the user's own action |
-| `trash_page`, `restore_page` | page id | The page with its state; the user's own action. A page in the trash is not found for any other actor, and neither is a claim of it |
+| `trash_page`, `restore_page` | page id | The page with its state; when only the upkeep that follows failed, the page is moved all the same, with the reason in `upkeep_failed`. The user's own action. A page in the trash is not found for any other actor, and neither is a claim of it |
 | `trashed_pages` | none | The pages in the trash with the time; for the user |
 
 ## Rules
