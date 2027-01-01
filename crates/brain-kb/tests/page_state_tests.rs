@@ -11,9 +11,9 @@ use brain_kb::page_search::{find_pages, search_with_prose, PageFilter};
 use brain_kb::page_state::{rename_page, restore_page, trash_page, trashed_pages};
 use brain_kb::page_text::{open_page, page_history, save_page_text, Mark, ReferenceState};
 use brain_kb::pages::{add_page, find_page, page_view};
-use brain_kb::propose::propose;
-use brain_kb::read::{ask, disagreements, Query};
-use brain_kb::{upkeep, KbError, KbResult};
+use brain_kb::propose::{propose, propose_with, FetchedProposal, ModelShare};
+use brain_kb::read::{ask, disagreements, where_from, Query};
+use brain_kb::{KbError, KbResult};
 use brain_store::db::Transactions;
 use brain_store::wiki_repo::{self, PageKind, StoredPage};
 use brain_store::StoreError;
@@ -181,6 +181,8 @@ fn a_page_in_the_trash_is_open_to_the_user_only() {
         gone(test.read(|db| open_page(db, &env, &actor, wiki.page).map(drop)));
         gone(test.read(|db| page_view(db, &actor, wiki.page).map(drop)));
         gone(test.read(|db| page_history(db, &actor, wiki.page).map(drop)));
+        gone(test.read(|db| find_page(db, &actor, "Physik", "Pendel").map(drop)));
+        gone(test.read(|db| where_from(db, &env, &actor, wiki.pendulum).map(drop)));
     }
 }
 
@@ -208,6 +210,12 @@ fn a_reference_to_a_resting_claim_says_so_and_verifies_nothing() {
         panic!("the claim is still there");
     };
     let card = claim_json(view);
+    let env = world.env();
+    let for_agent = test
+        .read(|db| open_page(db, &env, &agent(AccessLevel::Read), wiki.target))
+        .unwrap();
+    let state = &for_agent.heads[0].references[0].state;
+    assert!(matches!(state, ReferenceState::Resting), "{state:?}");
     assert_eq!(card["resting"], true);
     assert_eq!(card["page"]["title"], "Pendel");
     restore(test, world, wiki.page);
@@ -231,13 +239,55 @@ fn a_resting_claim_disputes_no_other_and_the_disagreement_comes_back_with_it() {
     assert_eq!((open(), status(half)), (1, ClaimStatus::Disagreeing));
 
     trash(&test, &world, other);
-    test.write(|tx| upkeep::run(tx, &env)).unwrap();
     assert_eq!((open(), status(half)), (0, ClaimStatus::Integrated));
     assert_eq!(asked(&test, &world), [half]);
     assert_eq!(status(seven), ClaimStatus::Disagreeing, "its state is kept");
 
     restore(&test, &world, other);
-    test.write(|tx| upkeep::run(tx, &env)).unwrap();
     assert_eq!((open(), status(half)), (1, ClaimStatus::Disagreeing));
     assert_eq!(asked(&test, &world).len(), 2);
+}
+
+#[test]
+fn a_link_to_a_page_in_the_trash_names_it_to_the_user_only() {
+    let wiki = wiki();
+    wiki.save(&wiki.first_text(), None);
+    trash(&wiki.test, &wiki.world, wiki.target);
+    let env = wiki.world.env();
+    let opened = wiki.open(wiki.page);
+    assert!(opened.heads[0].links[0].page.as_ref().unwrap().trashed);
+    let for_agent = wiki
+        .test
+        .read(|db| open_page(db, &env, &assistant(), wiki.page))
+        .unwrap();
+    assert!(for_agent.heads[0].links[0].page.is_none());
+}
+
+#[test]
+fn a_page_moved_to_the_trash_while_the_sources_are_fetched_takes_no_claim() {
+    let (test, world) = (test_db(), World::new());
+    let page = seed(&test);
+    let env = world.env();
+    let fetched = FetchedProposal::fetch(&test, &env, &Actor::User, pendulum(page)).unwrap();
+    trash(&test, &world, page);
+    let share = ModelShare::default();
+    let proposed = propose_with(&test, &env, &Actor::User, fetched, &share);
+    assert!(refusal(proposed).contains("in the trash"));
+    assert_eq!(test.rows("claim"), 0);
+}
+
+#[test]
+fn restoring_a_page_finds_what_contradicts_a_claim_taken_in_meanwhile() {
+    let (test, world) = (test_db(), World::new());
+    let page = seed(&test);
+    let other = add(&test, "Gewicht").unwrap().id;
+    integrate(&test, &world, pendulum(page));
+    trash(&test, &world, page);
+    let seven = weighed(&world, other, "notes/sieben.txt", "7,00", 7.0);
+    integrate(&test, &world, seven);
+    let env = world.env();
+    let open = || test.read(|db| disagreements(db, &env, &Actor::User, None));
+    assert!(open().unwrap().is_empty());
+    restore(&test, &world, page);
+    assert_eq!(open().unwrap().len(), 1);
 }

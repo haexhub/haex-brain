@@ -30,8 +30,8 @@ pub const ROWS: &[(&str, &str, &str)] = &[
     ("page_link", "id, from_page, to_page", "'pl1', 'p1', 'f1'"),
     (
         "page_name",
-        "id, page_id, title, named_at",
-        "'pn1', 'p1', 'Fadenpendel', 't'",
+        "id, title_id, page_id, title, named_at",
+        "'pn1', 'pt1', 'p1', 'Fadenpendel', 't'",
     ),
     ("page_trash", "id, trashed, at", "'p1', 1, 't'"),
     (

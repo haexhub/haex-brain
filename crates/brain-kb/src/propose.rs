@@ -146,8 +146,10 @@ impl FetchedProposal {
         input: ProposalInput,
     ) -> KbResult<Self> {
         require_propose(actor, "propose")?;
-        let page = db.read(|r| wiki_repo::page(r, input.page))?;
-        refuse_trashed(&page)?;
+        let page = db.read(|r| -> KbResult<_> {
+            refuse_trash(r, &input)?;
+            Ok(wiki_repo::page(r, input.page)?)
+        })?;
         for quote in &input.quotes {
             env.vocabulary.language(&quote.language)?;
         }
@@ -216,6 +218,8 @@ pub fn propose_with(
     // duplicate check sees the claims as they are now; the decision and the index entry of its
     // claim commit with them.
     let (proposal, not_integrated, accepted, recorded) = db.write(|tx| -> KbResult<_> {
+        // It can have been moved there during the fetches.
+        refuse_trash(tx, &input)?;
         for c in cited.iter().filter(|c| !c.source.new_source) {
             recheck_against(tx, env, &c.source)?;
         }
@@ -290,6 +294,15 @@ pub fn propose_with(
             .unwrap_or_default(),
         upkeep_failed,
     })
+}
+
+/// A claim enters neither a page in the trash nor a frame there, where nobody would see it (FR-116).
+fn refuse_trash(db: &mut impl Query, input: &ProposalInput) -> KbResult<()> {
+    let frames = input.frames.iter().map(|link| link.frame);
+    for id in std::iter::once(input.page).chain(frames) {
+        refuse_trashed(&wiki_repo::page(db, id)?)?;
+    }
+    Ok(())
 }
 
 /// The suspicions about claims that still say what the model read.

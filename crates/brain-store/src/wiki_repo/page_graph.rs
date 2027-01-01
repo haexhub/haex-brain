@@ -56,7 +56,7 @@ pub fn backlinks(db: &mut impl Query, page: PageId) -> StoreResult<Vec<Backlink>
             "SELECT DISTINCT v.page_id FROM page_version_link l
              JOIN page_version v ON v.id = l.version_id
              WHERE (l.to_page_id = ?1 OR l.to_page_id IN (
-                     SELECT n.id FROM page_name n WHERE n.page_id = ?1 AND {NAME_COUNTS}))
+                     SELECT n.title_id FROM page_name n WHERE n.page_id = ?1 AND {NAME_COUNTS}))
                AND v.page_id <> ?1 AND v.page_id NOT IN {TRASHED} AND {HEAD}"
         ),
         &[&target],
@@ -354,7 +354,8 @@ pub fn graph_edges(db: &mut impl Query, wiki: Option<Uuid>) -> StoreResult<PageG
              JOIN page_version v ON v.id = l.version_id
              JOIN page f ON f.id = v.page_id
              JOIN page t ON t.id = COALESCE(
-                 (SELECT n.page_id FROM page_name n WHERE n.id = l.to_page_id AND {NAME_COUNTS}),
+                 (SELECT n.page_id FROM page_name n
+                  WHERE n.title_id = l.to_page_id AND {NAME_COUNTS} LIMIT 1),
                  l.to_page_id)
              WHERE v.page_id <> t.id AND (?1 IS NULL OR f.wiki_id = ?1)
                AND f.id NOT IN {TRASHED} AND t.id NOT IN {TRASHED} AND {HEAD}"

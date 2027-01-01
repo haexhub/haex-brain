@@ -47,6 +47,8 @@ pub struct StatementView {
 
 #[derive(Debug, Clone)]
 pub enum ReferenceState {
+    /// The claim rests with its page in the trash (FR-116); only the user gets its card.
+    Resting,
     /// The claim in whatever state it is in: its status says retired or proposed, and its quotes
     /// say which sources were removed (FR-106).
     Present(Box<ClaimView>),
@@ -229,7 +231,8 @@ fn version_view(
     for link in &parsed.links {
         links.push(LinkView {
             page: match wiki_repo::find_page(db, page.wiki_id, &link.target)? {
-                Some(id) => Some(wiki_repo::page(db, id)?),
+                Some(id) => Some(wiki_repo::page(db, id)?)
+                    .filter(|target| !target.trashed || actor.may_decide()),
                 None => None,
             },
             target: link.target.clone(),
@@ -258,6 +261,7 @@ fn reference_state(
     claim: ClaimId,
 ) -> KbResult<ReferenceState> {
     match claim_view(db, env, claim) {
+        Ok(view) if view.claim.resting && !actor.may_decide() => Ok(ReferenceState::Resting),
         Ok(view) => Ok(ReferenceState::Present(Box::new(view.for_actor(actor)))),
         Err(KbError::Store(StoreError::NotFound { .. })) => Ok(ReferenceState::Missing),
         Err(error) => Err(error),

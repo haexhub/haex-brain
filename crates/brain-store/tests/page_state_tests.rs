@@ -4,6 +4,7 @@
 mod common;
 
 use brain_core::ids::PageId;
+use brain_core::intake::Content;
 use brain_store::db::Transactions;
 use brain_store::wiki_repo::{self, StoredPage};
 use brain_store::{fts, page_fts};
@@ -75,7 +76,7 @@ fn a_page_can_get_an_earlier_title_back_and_the_last_rename_counts_when_the_cloc
     assert_eq!(page(&test, thread).title, "Faden");
     name(&test, thread, "Schnur", 10);
     assert_eq!(page(&test, thread).title, "Schnur");
-    assert_eq!(test.rows("page_name"), 2, "one row per title");
+    assert_eq!(test.rows("page_name"), 3, "every rename is kept");
 }
 
 #[test]
@@ -246,4 +247,19 @@ fn the_claims_of_a_page_in_the_trash_rest_and_keep_their_state() {
     trash(&test, page_id(PAGE), false, 20);
     assert_eq!(seen(&test), (1, 1, 1, 1));
     assert_eq!(stored(&test), before);
+}
+
+#[test]
+fn a_claim_in_the_trash_makes_no_frame_linked() {
+    let (test, version) = seeded();
+    let draft = with_frame(draft(version, 1, Content::Structured(pendulum(0.5))));
+    let proposal = integrated(version, draft, &[]);
+    record(&test, 1, &proposal).unwrap();
+    let inbound = |test: &TestDb| {
+        read_both!(test, |db| wiki_repo::inbound_links(db, page_id(FRAME))
+            .unwrap())
+    };
+    assert_eq!(inbound(&test), 1);
+    trash(&test, page_id(PAGE), true, 10);
+    assert_eq!(inbound(&test), 0);
 }

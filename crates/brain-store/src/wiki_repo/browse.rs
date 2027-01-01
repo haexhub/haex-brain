@@ -113,10 +113,14 @@ pub fn pages_of_wiki(db: &mut impl Query, wiki_id: Uuid) -> StoreResult<Vec<Stor
 
 /// How many links reach the page: from other pages (structurally or in the text of one of their
 /// heads, a page counted once), and from claims that name it as their frame.
+/// A page in the trash and its claims link to none.
 pub fn inbound_links(db: &mut impl Query, page: PageId) -> StoreResult<usize> {
     let frames: i64 = db
         .query_row(
-            "SELECT count(*) FROM claim_frame WHERE frame_id = ?1",
+            &format!(
+                "SELECT count(*) FROM claim_frame f JOIN claim c ON c.id = f.claim_id
+                 WHERE f.frame_id = ?1 AND c.page_id NOT IN {TRASHED}"
+            ),
             &[&page.to_string()],
             |row| row.get(0),
         )?

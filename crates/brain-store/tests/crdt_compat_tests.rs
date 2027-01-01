@@ -16,7 +16,6 @@ const UNGUARDED: &[&str] = &[
     "wiki",
     "page",
     "archive_location_report",
-    "page_name",
     "page_trash",
 ];
 

@@ -77,7 +77,7 @@ fn create_expert(tx: &mut CrdtTransaction<'_>, name: &str) -> KbResult<StoredExp
 }
 
 /// The page that has or had this title in the wiki of `expert`, both trimmed as when the page was
-/// added. Refused while it is in the trash.
+/// added. In the trash it is refused for the user and not found for anyone else.
 pub fn find_page(
     db: &mut impl Query,
     actor: &Actor,
@@ -95,9 +95,12 @@ pub fn find_page(
     let expert = wiki_repo::find_expert(db, expert)?.ok_or_else(|| missing("expert", expert))?;
     let id =
         wiki_repo::find_page(db, expert.wiki_id, title)?.ok_or_else(|| missing("page", title))?;
-    let page = wiki_repo::page(db, id)?;
-    refuse_trashed(&page)?;
-    Ok(page)
+    let found = wiki_repo::page(db, id)?;
+    if found.trashed && !actor.may_decide() {
+        return Err(missing("page", title));
+    }
+    refuse_trashed(&found)?;
+    Ok(found)
 }
 
 /// The page with this id. One in the trash is there only for the user (FR-116).

@@ -93,12 +93,27 @@ fn two_pages_given_one_title_both_stay_and_one_holds_it() {
             name(other, rope, "Schnur", 20);
         },
         |test, thread, rope| {
-            let mut titles = [title(test, thread), title(test, rope)];
-            titles.sort();
-            assert!(
-                titles == ["Faden", "Schnur"] || titles == ["Schnur", "Seil"],
-                "{titles:?}"
-            );
+            assert_eq!(title(test, thread), "Faden");
+            assert_eq!(title(test, rope), "Schnur", "it got the title last");
+        },
+    );
+}
+
+#[test]
+fn a_title_taken_again_on_one_device_does_not_undo_the_later_rename_on_the_other() {
+    in_both_orders(
+        |one, other, thread, rope| {
+            name(one, thread, "Schnur", 10);
+            name(other, rope, "Schnur", 20);
+            name(other, rope, "Tau", 30);
+            name(one, thread, "Kordel", 40);
+            name(one, thread, "Schnur", 50);
+        },
+        |test, thread, rope| {
+            assert_eq!(title(test, thread), "Schnur");
+            assert_eq!(title(test, rope), "Tau");
+            let found = test.read(|db| wiki_repo::find_page(db, uuid(2), "Schnur"));
+            assert_eq!(found.unwrap(), Some(thread));
         },
     );
 }

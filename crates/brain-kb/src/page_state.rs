@@ -9,6 +9,7 @@ use brain_store::wiki_repo::{self, StoredPage, TrashedPage};
 use crate::access::require_user;
 use crate::env::Env;
 use crate::error::{KbError, KbResult};
+use crate::upkeep;
 
 /// Gives a page a new title, trimmed. The titles it had keep leading to it. Refused when another
 /// page has the title or had it, and for a page in the trash. The title it has now changes
@@ -40,7 +41,7 @@ pub fn rename_page(
 }
 
 /// Moves a page to the trash. Its claims rest there: they keep their state and are in no search,
-/// answer or contradiction check.
+/// answer or contradiction check. Upkeep runs with it, since a claim elsewhere may now be undisputed.
 pub fn trash_page(
     tx: &mut CrdtTransaction<'_>,
     env: &Env<'_>,
@@ -49,10 +50,12 @@ pub fn trash_page(
 ) -> KbResult<StoredPage> {
     require_user(actor, "move a page to the trash")?;
     wiki_repo::set_trashed(tx, page, true, env.clock.now())?;
+    upkeep::run(tx, env)?;
     Ok(wiki_repo::page(tx, page)?)
 }
 
-/// Takes a page out of the trash, with everything it had.
+/// Takes a page out of the trash, with everything it had. Upkeep runs with it: it finds what a claim
+/// taken in meanwhile contradicts. For a page another device restored, the next upkeep does.
 pub fn restore_page(
     tx: &mut CrdtTransaction<'_>,
     env: &Env<'_>,
@@ -61,6 +64,7 @@ pub fn restore_page(
 ) -> KbResult<StoredPage> {
     require_user(actor, "restore a page")?;
     wiki_repo::set_trashed(tx, page, false, env.clock.now())?;
+    upkeep::run(tx, env)?;
     Ok(wiki_repo::page(tx, page)?)
 }
 

@@ -158,7 +158,8 @@ pub fn search(
 }
 
 /// Where a claim comes from (FR-011): its quotes with evidence and provenance, the re-check
-/// state, credibility and, for a source with a full copy, where that copy is.
+/// state, credibility and, for a source with a full copy, where that copy is. A claim that rests in
+/// the trash is there only for the user (FR-116).
 pub fn where_from(
     db: &mut impl brain_store::db::Query,
     env: &Env<'_>,
@@ -166,7 +167,14 @@ pub fn where_from(
     claim: ClaimId,
 ) -> KbResult<ClaimView> {
     require_read(actor, "show where a claim comes from")?;
-    Ok(with_expiry_warning(claim_view(db, env, claim)?).for_actor(actor))
+    let view = claim_view(db, env, claim)?;
+    if view.claim.resting && !actor.may_decide() {
+        return Err(KbError::Store(StoreError::NotFound {
+            what: "claim",
+            id: claim.to_string(),
+        }));
+    }
+    Ok(with_expiry_warning(view).for_actor(actor))
 }
 
 /// The positions on one topic, side by side (FR-055, FR-060).

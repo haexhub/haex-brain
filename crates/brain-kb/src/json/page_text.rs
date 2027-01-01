@@ -112,10 +112,11 @@ fn statement_json(text: &str, statement: &StatementView) -> Value {
     })
 }
 
-/// A reference or an embed: the claim as its card, or `missing`.
+/// A reference or an embed: the claim as its card, `resting` or `missing`.
 fn reference_json(reference: &ClaimReference) -> Value {
     let (state, claim) = match &reference.state {
         ReferenceState::Present(view) => ("present", claim_json(view)),
+        ReferenceState::Resting => ("resting", Value::Null),
         ReferenceState::Missing => ("missing", Value::Null),
     };
     json!({
