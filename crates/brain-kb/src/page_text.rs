@@ -22,7 +22,8 @@ use brain_store::{page_fts, StoreError};
 use crate::access::{require_own, require_read, require_user};
 use crate::env::Env;
 use crate::error::{KbError, KbResult};
-use crate::pages::find_page;
+use crate::page_state::refuse_trashed;
+use crate::pages::{find_page, readable_page};
 use crate::view::{claim_view, ClaimView};
 
 /// The language of every wiki page's prose.
@@ -30,7 +31,7 @@ pub const WIKI_LANGUAGE: &str = "de";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
-    /// References at least one claim that is integrated or disagreeing.
+    /// References at least one claim that is integrated or disagreeing and does not rest.
     Verified,
     /// References no such claim; the owner's own words.
     OwnNote,
@@ -46,6 +47,8 @@ pub struct StatementView {
 
 #[derive(Debug, Clone)]
 pub enum ReferenceState {
+    /// The claim rests with its page in the trash (FR-116); only the user gets its card.
+    Resting,
     /// The claim in whatever state it is in: its status says retired or proposed, and its quotes
     /// say which sources were removed (FR-106).
     Present(Box<ClaimView>),
@@ -106,7 +109,7 @@ pub struct PageText {
     pub unlinked_mentions: Vec<StoredPage>,
 }
 
-/// Opens a page by id: its head versions with statements marked, claim cards, links, tags and
+/// Opens a page by id, for the user also one in the trash: its head versions with statements marked, claim cards, links, tags and
 /// properties, and who links to it (FR-102, FR-103, FR-105, FR-106).
 pub fn open_page(
     db: &mut impl Query,
@@ -115,7 +118,7 @@ pub fn open_page(
     page: PageId,
 ) -> KbResult<PageText> {
     require_read(actor, "open a page")?;
-    let stored = wiki_repo::page(db, page)?;
+    let stored = readable_page(db, actor, page)?;
     let rules = &env.vocabulary.language(WIKI_LANGUAGE)?.sentences;
     let mut states: BTreeMap<ClaimId, ReferenceState> = BTreeMap::new();
     let mut heads = Vec::new();
@@ -172,7 +175,7 @@ pub fn page_history(
     page: PageId,
 ) -> KbResult<Vec<StoredPageVersion>> {
     require_read(actor, "read the history of a page")?;
-    wiki_repo::page(db, page)?;
+    readable_page(db, actor, page)?;
     let mut versions = wiki_repo::page_versions(db, page)?;
     let mut known: BTreeSet<PageVersionId> = versions.iter().map(|version| version.id).collect();
     // A removed version is never a head, so each one is a parent of a later version.
@@ -228,7 +231,8 @@ fn version_view(
     for link in &parsed.links {
         links.push(LinkView {
             page: match wiki_repo::find_page(db, page.wiki_id, &link.target)? {
-                Some(id) => Some(wiki_repo::page(db, id)?),
+                Some(id) => Some(wiki_repo::page(db, id)?)
+                    .filter(|target| !target.trashed || actor.may_decide()),
                 None => None,
             },
             target: link.target.clone(),
@@ -257,6 +261,7 @@ fn reference_state(
     claim: ClaimId,
 ) -> KbResult<ReferenceState> {
     match claim_view(db, env, claim) {
+        Ok(view) if view.claim.resting && !actor.may_decide() => Ok(ReferenceState::Resting),
         Ok(view) => Ok(ReferenceState::Present(Box::new(view.for_actor(actor)))),
         Err(KbError::Store(StoreError::NotFound { .. })) => Ok(ReferenceState::Missing),
         Err(error) => Err(error),
@@ -345,6 +350,7 @@ fn append(
     let id = PageVersionId::new_random();
     let at = env.clock.now();
     db.write(|tx| {
+        refuse_trashed(&wiki_repo::page(tx, page)?)?;
         let parents = parents(tx)?;
         wiki_repo::append_page_version(
             tx,

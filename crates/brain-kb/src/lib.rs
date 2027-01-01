@@ -10,6 +10,7 @@ pub mod error;
 pub mod full_copy;
 pub mod json;
 pub mod page_search;
+pub mod page_state;
 pub mod page_text;
 pub mod pages;
 pub mod proposals;

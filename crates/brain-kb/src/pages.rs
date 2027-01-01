@@ -10,6 +10,7 @@ use brain_store::StoreError;
 
 use crate::access::{require_own, require_read};
 use crate::error::{KbError, KbResult};
+use crate::page_state::taken;
 
 #[derive(Debug, Clone)]
 pub struct PageView {
@@ -19,7 +20,7 @@ pub struct PageView {
 }
 
 /// Adds a page to the wiki of `expert`. An expert that does not exist yet is created with its
-/// one wiki (FR-001); a title that the wiki already has is refused. The ids of expert, wiki and
+/// one wiki (FR-001); a title that a page of the wiki has or had is refused (FR-115). The ids of expert, wiki and
 /// page derive from the trimmed name and title, so two devices that add the same page offline
 /// create the same rows.
 pub fn add_page(
@@ -40,10 +41,8 @@ pub fn add_page(
         Some(found) => found.wiki_id,
         None => create_expert(tx, expert)?.wiki_id,
     };
-    if wiki_repo::find_page(tx, wiki_id, title)?.is_some() {
-        return Err(KbError::Invalid(format!(
-            "the wiki of {expert} already has a page {title:?}"
-        )));
+    if let Some(holder) = wiki_repo::find_page(tx, wiki_id, title)? {
+        return Err(taken(&wiki_repo::page(tx, holder)?, title));
     }
     let id = PageId::derive(wiki_id, title);
     wiki_repo::add_page(
@@ -77,7 +76,8 @@ fn create_expert(tx: &mut CrdtTransaction<'_>, name: &str) -> KbResult<StoredExp
     })
 }
 
-/// The page with this title in the wiki of `expert`, both trimmed as when the page was added.
+/// The page that has or had this title in the wiki of `expert`, both trimmed as when the page was
+/// added. In the trash it is found only by the user (FR-116).
 pub fn find_page(
     db: &mut impl Query,
     actor: &Actor,
@@ -95,13 +95,33 @@ pub fn find_page(
     let expert = wiki_repo::find_expert(db, expert)?.ok_or_else(|| missing("expert", expert))?;
     let id =
         wiki_repo::find_page(db, expert.wiki_id, title)?.ok_or_else(|| missing("page", title))?;
-    Ok(wiki_repo::page(db, id)?)
+    let found = wiki_repo::page(db, id)?;
+    if found.trashed && !actor.may_decide() {
+        return Err(missing("page", title));
+    }
+    Ok(found)
+}
+
+/// The page with this id. One in the trash is there only for the user (FR-116).
+pub(crate) fn readable_page(
+    db: &mut impl Query,
+    actor: &Actor,
+    id: PageId,
+) -> KbResult<StoredPage> {
+    let page = wiki_repo::page(db, id)?;
+    if page.trashed && !actor.may_decide() {
+        return Err(KbError::Store(StoreError::NotFound {
+            what: "page",
+            id: id.to_string(),
+        }));
+    }
+    Ok(page)
 }
 
 pub fn page_view(db: &mut impl Query, actor: &Actor, id: PageId) -> KbResult<PageView> {
     require_read(actor, "read a page")?;
     Ok(PageView {
-        page: wiki_repo::page(db, id)?,
+        page: readable_page(db, actor, id)?,
         claims: wiki_repo::claims_of_page(db, id)?,
     })
 }

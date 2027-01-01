@@ -269,6 +269,7 @@ pub fn claim_json(view: &ClaimView) -> Value {
         "valid_from": claim.valid_from.map(time),
         "valid_to": claim.valid_to.map(time),
         "recheck": claim.recheck,
+        "resting": claim.resting,
         "content": content_json(view.content.as_ref(), view.position.as_ref()),
         "content_withheld": view.content_withheld.as_ref().map(Withheld::content_statement),
         "frames": view.frames.iter().map(frame_json).collect::<Vec<_>>(),

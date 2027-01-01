@@ -13,7 +13,12 @@ use crate::view::ClaimView;
 mod tests;
 
 pub fn page_json(page: &StoredPage) -> Value {
-    json!({ "id": page.id.to_string(), "title": page.title, "kind": name(&page.kind) })
+    json!({
+        "id": page.id.to_string(),
+        "title": page.title,
+        "kind": name(&page.kind),
+        "trashed": page.trashed,
+    })
 }
 
 /// A page with every claim it holds, by id.

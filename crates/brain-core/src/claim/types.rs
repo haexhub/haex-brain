@@ -98,6 +98,8 @@ pub struct Claim {
     pub published_at: Option<Timestamp>,
     pub recorded_at: Option<Timestamp>,
     pub derived: bool,
+    /// Its page is in the trash (FR-116). Worked out when the claim is read, never stored with it.
+    pub resting: bool,
 }
 
 impl Claim {
@@ -127,6 +129,7 @@ impl Claim {
             published_at: None,
             recorded_at: None,
             derived: false,
+            resting: false,
         })
     }
 
@@ -154,12 +157,13 @@ impl Claim {
         self.restate(ClaimStatus::Integrated, supported);
     }
 
-    /// Neither proposed nor retired: part of what the wiki says.
+    /// Neither proposed nor retired, and its page is not in the trash: part of what the wiki says.
     pub fn is_live(&self) -> bool {
-        matches!(
-            self.status,
-            ClaimStatus::Integrated | ClaimStatus::Disagreeing
-        )
+        !self.resting
+            && matches!(
+                self.status,
+                ClaimStatus::Integrated | ClaimStatus::Disagreeing
+            )
     }
 
     /// Only a live claim changes, and a superseded fact stays superseded.

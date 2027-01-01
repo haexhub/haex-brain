@@ -66,6 +66,16 @@ fn every_writer_stamps_the_rows_it_writes_to_a_synchronised_table() {
     covered.extend(stamps(&test, &["expert", "wiki", "page"], || {
         seed_wiki(&test)
     }));
+    covered.extend(stamps(&test, &["page_name", "page_trash"], || {
+        // The second time the state of the trash changes in place.
+        for (title, trashed, time) in [("Fadenpendel", true, 1), ("Pendel", false, 2)] {
+            test.write(|tx| {
+                wiki_repo::name_page(tx, page_id(PAGE), title, at(time))?;
+                wiki_repo::set_trashed(tx, page_id(PAGE), trashed, at(time))
+            })
+            .unwrap();
+        }
+    }));
     covered.extend(stamps(&test, &["page_link"], || {
         test.write(|tx| wiki_repo::add_page_link(tx, page_id(PAGE), page_id(FRAME)))
             .unwrap()

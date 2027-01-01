@@ -78,6 +78,8 @@ Added 2026-12-22 (R18). All tables are synchronised, append-only, and keyed by o
 | **PageVersionClaimRef** | `version_id`, `claim_id`, `embed` | Derived from `{{claim:id}}` and `![[claim:id]]`. No foreign key; reading resolves it to a claim, a "missing" or a "removed" marker. |
 | **PageVersionTag** | `version_id`, `tag` | Derived from `#tag` outside code. |
 | **PageVersionProperty** | `version_id`, `key`, `value`, `position` | Derived from the metadata block: flat keys, scalar values or lists (one row per value, `position` keeps the order). Nested values are refused on save. The value is plain text and carries no type; the key `type` is stored and filtered like any other and has no meaning of its own yet (FR-112). |
+| **PageName** | `id`, `title_id`, `page_id`, `title`, `named_at` | One per rename (FR-115), immutable. `title_id` derives from wiki and title as a page id does, so a link row written for that title leads here and is never rewritten. The page shows the title with the newest `named_at`, else `page.title`, which never changes: `page` has a merge index on wiki and title, and two rows with one title would be merged into one. A title belongs to the page created with it, else to the page that got it last; rows of other pages for it do not count. |
+| **PageTrash** | `id` (the page id), `trashed`, `at` | Whether the page is in the trash (FR-116); no row means it is not. A claim rests while its page is in the trash; that is computed on every read and never written to the claim. |
 | **PageFts** (`page_fts_no_sync`) | `page_id`, `vault_device_uuid`, `text` | Device-local FTS5 table of the head texts, rebuildable; written after the `known_devices` check, like `claim_fts_no_sync`. |
 
 Computed, not stored:

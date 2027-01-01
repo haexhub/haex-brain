@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::codec::{require_device, timestamp, uuid};
 use crate::db::Query;
 use crate::error::{not_found, StoreResult};
-use crate::wiki_repo::current_revision;
+use crate::wiki_repo::{current_revision, TRASHED};
 
 pub use crate::wiki_repo::lookup_key;
 
@@ -168,11 +168,13 @@ pub fn search(
         return Ok(Vec::new());
     };
     let rows = db.query_map(
-        // A synced retirement can arrive before this device rebuilds its index.
+        // A synced retirement can arrive before this device rebuilds its index, and a claim rests
+        // while its page is in the trash (FR-116).
         &format!(
             "SELECT claim_id, rank FROM claim_fts_no_sync
          JOIN claim c ON c.id = claim_id
          WHERE claim_fts_no_sync MATCH ?1 AND vault_device_uuid = ?2 AND c.status IN {LIVE}
+           AND c.page_id NOT IN {TRASHED}
          ORDER BY rank, claim_id LIMIT ?3"
         ),
         params![expression, device, i64::try_from(limit).unwrap_or(i64::MAX)],
@@ -212,7 +214,7 @@ pub fn lookup_structured(
              FROM claim_revision r
              JOIN claim c ON c.id = r.claim_id
              LEFT JOIN structured_value s ON s.claim_revision_id = r.id
-             WHERE c.status IN {LIVE}
+             WHERE c.status IN {LIVE} AND c.page_id NOT IN {TRASHED}
                AND NOT EXISTS (
                    SELECT 1 FROM claim_revision child WHERE child.parent_revision_id = r.id)
                AND r.claim_id IN (

@@ -6,10 +6,19 @@
 //! none of their own, so everything one operation writes commits or rolls back with the host's
 //! transaction (research R17).
 
+/// SQL: the ids of the pages in the trash. A macro, so that constants can be built from it.
+macro_rules! trashed_sql {
+    () => {
+        "(SELECT id FROM page_trash WHERE trashed = 1)"
+    };
+}
+pub(crate) use trashed_sql;
+
 mod browse;
 mod draft;
 mod intake;
 mod page_graph;
+mod page_state;
 mod page_text;
 mod proposals;
 mod quote_checks;
@@ -41,6 +50,8 @@ pub use page_graph::{
     tags_in_use, unlinked_mentions, Backlink, ClaimEdge, PageEdge, PageGraph, PropertyInUse,
     StoredLink, TagInUse,
 };
+pub(crate) use page_state::TRASHED;
+pub use page_state::{find_page, name_page, set_trashed, trashed_pages, TrashedPage};
 pub use page_text::{
     append_page_version, current_text, heads, page_version, page_versions, NewPageVersion,
     StoredPageVersion,
@@ -125,18 +136,6 @@ pub fn add_page(tx: &mut CrdtTransaction<'_>, page: &NewPage<'_>) -> StoreResult
     Ok(())
 }
 
-/// The page of a wiki with this title, which is how `[[Title]]` links resolve.
-pub fn find_page(db: &mut impl Query, wiki_id: Uuid, title: &str) -> StoreResult<Option<PageId>> {
-    let found: Option<String> = db.query_row(
-        "SELECT id FROM page WHERE wiki_id = ?1 AND title = ?2",
-        params![wiki_id.to_string(), title],
-        |row| row.get(0),
-    )?;
-    found
-        .map(|id| uuid("page id", &id).map(PageId::from_uuid))
-        .transpose()
-}
-
 /// Records a link between pages; recording it again changes nothing.
 pub fn add_page_link(tx: &mut CrdtTransaction<'_>, from: PageId, to: PageId) -> StoreResult<()> {
     tx.execute(
@@ -162,8 +161,12 @@ pub fn links_from(db: &mut impl Query, page: PageId) -> StoreResult<Vec<PageId>>
     .collect()
 }
 
-const CLAIM_COLUMNS: &str = "id, page_id, class, type, kind, status, evidence_status, fact_release,
-     frame_independent, recheck, valid_from, valid_to, published_at, recorded_at, derived";
+const CLAIM_COLUMNS: &str = concat!(
+    "id, page_id, class, type, kind, status, evidence_status, fact_release,
+     frame_independent, recheck, valid_from, valid_to, published_at, recorded_at, derived,
+     page_id IN ",
+    trashed_sql!()
+);
 
 fn claim_from(row: &Row<'_>) -> rusqlite::Result<StoreResult<Claim>> {
     let text = |index| row.get::<_, String>(index);
@@ -172,7 +175,7 @@ fn claim_from(row: &Row<'_>) -> rusqlite::Result<StoreResult<Claim>> {
     let evidence: Option<String> = row.get(6)?;
     let release = text(7)?;
     let times: [Option<String>; 4] = [row.get(10)?, row.get(11)?, row.get(12)?, row.get(13)?];
-    let flags: (bool, bool, bool) = (row.get(8)?, row.get(9)?, row.get(14)?);
+    let flags: [bool; 4] = [row.get(8)?, row.get(9)?, row.get(14)?, row.get(15)?];
     let build = move || -> StoreResult<Claim> {
         let [valid_from, valid_to, published_at, recorded_at] = times;
         Ok(Claim {
@@ -189,13 +192,14 @@ fn claim_from(row: &Row<'_>) -> rusqlite::Result<StoreResult<Claim>> {
                 .map(|e| parse_enum("evidence status", &e))
                 .transpose()?,
             fact_release: parse_enum("fact release", &release)?,
-            frame_independent: flags.0,
-            recheck: flags.1,
+            frame_independent: flags[0],
+            recheck: flags[1],
             valid_from: optional_timestamp("valid_from", valid_from)?,
             valid_to: optional_timestamp("valid_to", valid_to)?,
             published_at: optional_timestamp("published_at", published_at)?,
             recorded_at: optional_timestamp("recorded_at", recorded_at)?,
-            derived: flags.2,
+            derived: flags[2],
+            resting: flags[3],
         })
     };
     Ok(build())
@@ -347,11 +351,14 @@ pub(crate) fn release_as_fact(tx: &mut CrdtTransaction<'_>, id: ClaimId) -> Stor
 }
 
 /// The live claims of a wiki, reduced to what the duplicate check of intake compares. A claim is
-/// live while it is neither proposed nor retired.
+/// live while it is neither proposed nor retired and its page is not in the trash.
 pub fn existing_claims(db: &mut impl Query, wiki_id: Uuid) -> StoreResult<Vec<ExistingClaim>> {
     let live = db.query_map(
-        "SELECT c.id, c.frame_independent FROM claim c JOIN page p ON p.id = c.page_id
-         WHERE p.wiki_id = ?1 AND c.status IN ('integrated', 'disagreeing') ORDER BY c.id",
+        &format!(
+            "SELECT c.id, c.frame_independent FROM claim c JOIN page p ON p.id = c.page_id
+             WHERE p.wiki_id = ?1 AND p.id NOT IN {TRASHED}
+               AND c.status IN ('integrated', 'disagreeing') ORDER BY c.id"
+        ),
         &[&wiki_id.to_string()],
         |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
     )?;
@@ -385,6 +392,7 @@ pub fn compared_claims(db: &mut impl Query, wiki_id: Uuid) -> StoreResult<Vec<Co
         &format!(
             "SELECT {CLAIM_COLUMNS} FROM claim
              WHERE page_id IN (SELECT id FROM page WHERE wiki_id = ?1)
+               AND page_id NOT IN {TRASHED}
                AND type NOT IN ('assessment', 'opinion')
                AND status IN ('integrated', 'disagreeing')
              ORDER BY id"
