@@ -176,7 +176,7 @@ Design record: [docs/plans/2026-12-22-wiki-pages-prose-design.md](../../docs/pla
 ## Open items to settle before or during implementation
 
 1. Exact wording of the verification states shown to the user: verified on this device, verified elsewhere, and "verified on <date> against version <hash>, original no longer reachable" (FR-093, FR-098); on-demand retrieval of a full copy from the holding device is a later option (R3).
-2. Two-replica removal test including an offline device, and what the parked inbound changes retain (R5).
+2. What the parked inbound changes retain after a removal (R5). The two-replica removal test, including an offline device, is done (T135).
 3. Confirm FTS5 with a build test in the vault (R10).
 4. PDF extraction quality on the fixed fixture set; shared crate if the extraction code grows (R7).
 5. Adapter loading in the vault's llama.cpp binding (later milestone) (R13).
