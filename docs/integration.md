@@ -167,6 +167,16 @@ What the brain crates provide for pages with prose; the JSON views (T169) and th
   `search` and list prose apart from them. When only prose matched, the gaps say "only the
   owner's own text matched". No model takes part.
 
+- Renaming and the trash (FR-115, FR-116): `brain-kb::page_state` has `rename_page`, `trash_page`,
+  `restore_page` and `trashed_pages`, the user's own actions, and `0015_page_name_and_trash.sql`
+  holds their tables `page_name` and `page_trash`. `page.title` is the title a page was created
+  with; **read titles through `wiki_repo`, never from that column.** An earlier title keeps
+  leading to its page, so no text is rewritten. The claims of a page in the trash rest:
+  `Claim::resting` is set when they are read, `is_live` is false, and no search, answer or
+  contradiction check uses them. No index has to be rebuilt when a page is renamed, trashed or
+  restored, here or on another device. The JSON of a page carries `trashed`, that of a claim
+  `resting`.
+
 Left for later, none of it built: templates and nested folders; database views with a schema of
 page types; attached files; block references; whiteboards; journal pages, namespaces, tag pages,
 queries in the text and PDF marking (spec, Session 2026-12-23). The vault wiki app is its own
