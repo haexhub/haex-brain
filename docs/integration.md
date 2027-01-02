@@ -114,7 +114,12 @@ No tool removes content permanently: that is the owner action of T068a.
 
 The vault splits the group into three rights of an agent profile instead of one level:
 `knowledge.read`, `knowledge.propose` and `knowledge.user` (the user's decisions, asked for on
-every call). Its own assistant uses them; no knowledge tool is offered to external agents yet (T132).
+every call). Its own assistant uses them. An agent over the vault's MCP server, a subscription agent
+in the chat included, is offered the read and propose tools its profile gives and never the user's
+decisions; it runs under its own id, with its own browser rights and without a model's help (T132).
+Proposing needs the right to change in `knowledge.propose`, re-checking a quote that right and the
+right to change in `knowledge.read`, listing its own proposals the right to read in
+`knowledge.propose`. A checked proposal of such an agent stays pending until T189.
 
 ## Size of whole-text page versions (T173)
 
